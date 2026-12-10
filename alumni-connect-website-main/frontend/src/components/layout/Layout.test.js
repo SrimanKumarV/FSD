@@ -170,4 +170,13 @@ describe('Layout Navigation Redesign', () => {
     renderLayout({}, false, '/network');
     expect(screen.queryByRole('button', { name: 'Notifications' })).toBeNull();
   });
+
+  test('lists Events only (no separate Calendar link) and keeps Events active on /calendar', () => {
+    renderLayout({}, false, '/calendar');
+
+    const eventsLink = screen.getByRole('link', { name: 'Events' });
+    expect(eventsLink).toHaveAttribute('href', '/events');
+    expect(screen.queryByRole('link', { name: 'Calendar' })).toBeNull();
+    expect(eventsLink.className).toContain('bg-primary-100');
+  });
 });

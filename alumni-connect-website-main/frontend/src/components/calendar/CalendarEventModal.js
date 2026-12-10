@@ -21,7 +21,10 @@ export const CalendarEventModal = ({
   onClose,
   onEdit,
   onDelete,
-  isDeleting
+  isDeleting,
+  onExportAlumnex,
+  isExporting,
+  isCalendarConnected
 }) => {
   if (!isOpen || !event) return null;
 
@@ -180,6 +183,16 @@ export const CalendarEventModal = ({
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
+              </button>
+            ) : event.originalEventId && isCalendarConnected && onExportAlumnex ? (
+              <button
+                type="button"
+                onClick={() => onExportAlumnex(event.originalEventId)}
+                disabled={isExporting}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-xl transition-colors disabled:opacity-50"
+              >
+                <CalendarIcon className="w-4 h-4" />
+                <span>{isExporting ? 'Adding...' : 'Add to Google Calendar'}</span>
               </button>
             ) : (
               <div />

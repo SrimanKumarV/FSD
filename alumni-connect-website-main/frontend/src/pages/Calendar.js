@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { useQuery } from 'react-query';
+import { api } from '../utils/api';
 import { 
   useGoogleCalendarStatus, 
   useGoogleCalendarEvents, 
   useGoogleCalendarSync, 
   useCreateGoogleCalendarEvent, 
-  useDeleteGoogleCalendarEvent 
+  useDeleteGoogleCalendarEvent,
+  useExportAlumnexEvent
 } from '../hooks/useGoogleCalendar';
 import { useSocket } from '../contexts/SocketContext';
 import CalendarHeader from '../components/calendar/CalendarHeader';
@@ -17,9 +20,10 @@ import CalendarEventModal from '../components/calendar/CalendarEventModal';
 import CreateCalendarEventModal from '../components/calendar/CreateCalendarEventModal';
 import CalendarSettings from '../components/calendar/CalendarSettings';
 import UpcomingEvents from '../components/calendar/UpcomingEvents';
+import EventsHubSection from '../components/calendar/EventsHubSection';
 import toast from 'react-hot-toast';
 import { addMonths, subMonths, addWeeks, subWeeks, addDays, subDays } from 'date-fns';
-import { AlertCircle, ExternalLink, RefreshCw } from 'lucide-react';
+import { AlertCircle, Calendar as CalendarIcon, ExternalLink, RefreshCw } from 'lucide-react';
 
 const Calendar = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -71,9 +75,15 @@ const Calendar = () => {
   // Queries & Mutations
   const { data: statusData, isLoading: loadingStatus, refetch: refetchStatus } = useGoogleCalendarStatus();
   const { data: rawEvents = [], isLoading: loadingEvents, refetch: refetchEvents } = useGoogleCalendarEvents();
+  const { data: alumnexEventsResp } = useQuery(
+    ['events'],
+    () => api.get('/events', { params: { limit: 100 } }),
+    { keepPreviousData: true }
+  );
   const syncMutation = useGoogleCalendarSync();
   const createEventMutation = useCreateGoogleCalendarEvent();
   const deleteEventMutation = useDeleteGoogleCalendarEvent();
+  const exportAlumnexEventMutation = useExportAlumnexEvent();
 
   const isConnected = Boolean(statusData?.connected);
   const isReauthRequired = statusData?.status === 'reauthorization_required';
@@ -133,11 +143,32 @@ const Calendar = () => {
     }
   };
 
-  // Filter, deduplicate, and search events
+  // Merge synced Google Calendar events with local Alumnex community events, then filter and deduplicate
   const filteredEvents = useMemo(() => {
     const seenEventKeys = new Set();
+    const syncedAlumnexIds = new Set(
+      rawEvents
+        .map((evt) => evt.alumnexEventId?._id || evt.alumnexEventId)
+        .filter(Boolean)
+        .map(String)
+    );
 
-    return rawEvents.filter(evt => {
+    const localAlumnexNormalized = (alumnexEventsResp?.data?.events || [])
+      .filter((e) => !syncedAlumnexIds.has(String(e._id)))
+      .map((e) => ({
+        _id: `alumnex_${e._id}`,
+        originalEventId: e._id,
+        summary: e.title,
+        description: e.description,
+        location: e.location,
+        start: e.startDate,
+        end: e.endDate || e.startDate,
+        eventType: 'alumnex_event',
+        source: 'alumnex',
+        isAlumnexOnly: true
+      }));
+
+    return [...rawEvents, ...localAlumnexNormalized].filter(evt => {
       // 1. Source / Type filter
       if (activeFilter === 'google' && evt.source !== 'google' && evt.eventType !== 'google') return false;
       if (activeFilter === 'alumnex_event' && evt.eventType !== 'alumnex_event') return false;
@@ -163,10 +194,29 @@ const Calendar = () => {
 
       return true;
     });
-  }, [rawEvents, activeFilter, search]);
+  }, [rawEvents, alumnexEventsResp, activeFilter, search]);
 
   return (
     <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      {/* Page Title Banner */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 dark:text-white tracking-tight flex items-center gap-2.5">
+            <CalendarIcon className="w-7 h-7 text-primary-600 dark:text-primary-400" />
+            <span>Events</span>
+          </h1>
+          <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-1">
+            Manage your schedule, Google Calendar sync, community events, and coding contests in one place.
+          </p>
+        </div>
+        <a
+          href="#events-hub-section"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-bold transition-colors self-start sm:self-auto"
+        >
+          <CalendarIcon className="w-4 h-4" />
+          <span>Browse Events & Contests</span>
+        </a>
+      </div>
       {/* 0. OAuth Status / Restriction Notice Banner */}
       {oauthNotice && (
         <motion.div
@@ -305,13 +355,19 @@ const Calendar = () => {
         </div>
       </div>
 
-      {/* 5. Modals */}
+      {/* 5. Integrated Events & Coding Contests Section */}
+      <EventsHubSection isCalendarConnected={isConnected} />
+
+      {/* 6. Modals */}
       <CalendarEventModal
         event={selectedEvent}
         isOpen={isDetailsModalOpen}
         onClose={() => setIsDetailsModalOpen(false)}
         onDelete={handleDeleteEvent}
         isDeleting={deleteEventMutation.isLoading}
+        onExportAlumnex={(eventId) => exportAlumnexEventMutation.mutate({ eventId })}
+        isExporting={exportAlumnexEventMutation.isLoading}
+        isCalendarConnected={isConnected}
       />
 
       <CreateCalendarEventModal

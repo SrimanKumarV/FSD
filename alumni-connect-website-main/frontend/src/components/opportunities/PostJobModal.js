@@ -27,6 +27,11 @@ const PostJobModal = ({ onClose, onSuccess }) => {
         requirements: formData.requirements.filter(r => r.trim() !== ''),
         skills: formData.skills.filter(s => s.trim() !== '')
       };
+      if (!payload.applicationLink || !payload.applicationLink.trim()) {
+        delete payload.applicationLink;
+      } else {
+        payload.applicationLink = payload.applicationLink.trim();
+      }
       await api.post('/jobs', payload);
       toast.success('Job posted successfully!');
       if (onSuccess) onSuccess();

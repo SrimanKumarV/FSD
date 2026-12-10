@@ -1,16 +1,8 @@
 import React from 'react';
-import { useTheme } from '../contexts/ThemeContext';
-import DefaultEvents from './DefaultEvents';
-import StitchEvents from './stitch/StitchEvents';
+import Calendar from './Calendar';
 
 const Events = () => {
-  const { theme } = useTheme();
-
-  if (theme === 'stitch') {
-    return <StitchEvents />;
-  }
-
-  return <DefaultEvents />;
+  return <Calendar />;
 };
 
 export default Events;

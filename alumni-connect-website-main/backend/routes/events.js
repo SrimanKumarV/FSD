@@ -2,7 +2,7 @@ const escapeRegex = require('../utils/escapeRegex');
 const express = require('express');
 const router = express.Router();
 const { body, validationResult } = require('express-validator');
-const { protect, alumni, verified, approved } = require('../middleware/auth');
+const { protect, alumniOrAdmin, verified, approved } = require('../middleware/auth');
 const Event = require('../models/Event');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
@@ -26,7 +26,7 @@ router.get('/', async (req, res) => {
       query.$or = [
         { title: { $regex: safeQ, $options: 'i' } },
         { description: { $regex: safeQ, $options: 'i' } },
-        { organizer: { $regex: safeQ, $options: 'i' } },
+        { location: { $regex: safeQ, $options: 'i' } },
         { tags: { $in: [new RegExp(safeQ, 'i')] } }
       ];
     }
@@ -192,8 +192,8 @@ router.get('/:id', async (req, res) => {
 
 // @desc    Create new event
 // @route   POST /api/events
-// @access  Private (Alumni only)
-router.post('/', [protect, alumni, approved], [
+// @access  Private (Alumni or Admin)
+router.post('/', [protect, alumniOrAdmin, approved], [
   body('title').trim().isLength({ min: 5, max: 100 }).withMessage('Title must be 5-100 characters'),
   body('description').trim().isLength({ min: 20, max: 2000 }).withMessage('Description must be 20-2000 characters'),
   body('eventType').isIn(['workshop', 'webinar', 'conference', 'meetup', 'hackathon', 'career_fair', 'other']).withMessage('Invalid event type'),
@@ -245,6 +245,7 @@ router.post('/', [protect, alumni, approved], [
       endDate: new Date(endDate),
       timezone,
       location,
+      status: 'published',
       isVirtual,
       virtualPlatform,
       meetingLink,

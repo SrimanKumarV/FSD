@@ -89,4 +89,31 @@ describe('jobService', () => {
       expect(Notification.createNotification).toHaveBeenCalled();
     });
   });
+
+  describe('deleteJob', () => {
+    it('should allow owner to delete their posted job and clean up applications', async () => {
+      Job.findById = jest.fn().mockResolvedValue({
+        _id: 'job1',
+        postedBy: 'owner123'
+      });
+      JobApplication.deleteMany = jest.fn().mockResolvedValue({ deletedCount: 1 });
+      Job.findByIdAndDelete = jest.fn().mockResolvedValue({ _id: 'job1' });
+
+      await jobService.deleteJob({ _id: 'owner123', id: 'owner123' }, 'job1', null);
+
+      expect(JobApplication.deleteMany).toHaveBeenCalledWith({ job: 'job1' });
+      expect(Job.findByIdAndDelete).toHaveBeenCalledWith('job1');
+    });
+
+    it('should throw 403 when non-owner tries to delete a posted job', async () => {
+      Job.findById = jest.fn().mockResolvedValue({
+        _id: 'job1',
+        postedBy: 'owner123'
+      });
+
+      await expect(
+        jobService.deleteJob({ _id: 'other456', id: 'other456' }, 'job1', null)
+      ).rejects.toMatchObject({ message: 'Access denied', status: 403 });
+    });
+  });
 });

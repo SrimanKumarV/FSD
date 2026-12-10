@@ -133,7 +133,7 @@ const getInternalJobs = async (filters) => {
   }
 
   const jobs = await Job.find(query)
-    .populate('postedBy', 'name photo')
+    .populate('postedBy', 'name photo role alumniInfo.position alumniInfo.company alumniInfo.graduationYear')
     .skip(skip)
     .limit(limit)
     .sort(sortOption);
@@ -242,13 +242,14 @@ const deleteJob = async (user, jobId, io) => {
     throw err;
   }
 
-  if (job.postedBy.toString() !== user.id) {
+  if (String(job.postedBy) !== String(user._id || user.id)) {
     const err = new Error('Access denied');
     err.status = 403;
     throw err;
   }
 
-  await Job.findByIdAndDelete(jobId);
+  await JobApplication.deleteMany({ job: job._id });
+  await Job.findByIdAndDelete(String(jobId));
   
   if (io) {
     io.emit('job:deleted', { jobId });

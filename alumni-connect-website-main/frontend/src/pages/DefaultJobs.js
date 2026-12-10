@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useSocket } from '../contexts/SocketContext';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -9,6 +9,7 @@ import toast from 'react-hot-toast';
 import Button from '../components/ui/Button';
 import Modal from '../components/ui/Modal';
 import PostJobModal from '../components/jobs/PostJobModal';
+import UserAvatar from '../components/UserAvatar';
 
 const JobLogo = ({ logo, company }) => {
   const [error, setError] = useState(false);
@@ -27,7 +28,7 @@ const JobLogo = ({ logo, company }) => {
   );
 };
 
-const MyPostedJobs = ({ onSelectJob }) => {
+const MyPostedJobs = ({ onSelectJob, onDeleteJob }) => {
   const [myJobs, setMyJobs] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -71,14 +72,32 @@ const MyPostedJobs = ({ onSelectJob }) => {
       <div className="space-y-4">
         {myJobs.map(job => (
           <div key={job._id} className="p-4 border border-gray-100 dark:border-gray-700 rounded-2xl hover:border-primary-500 transition-colors bg-gray-50 dark:bg-gray-800/50 cursor-pointer" onClick={() => onSelectJob(job)}>
-            <div className="flex justify-between items-start">
-              <div>
-                <h4 className="font-bold text-gray-900 dark:text-white text-lg">{job.title}</h4>
+            <div className="flex justify-between items-start gap-2">
+              <div className="min-w-0">
+                <h4 className="font-bold text-gray-900 dark:text-white text-lg truncate">{job.title}</h4>
                 <p className="text-sm text-gray-600 dark:text-gray-400">{job.company}</p>
+                {job.postedBy?.name && (
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Posted by {job.postedBy.name}</p>
+                )}
               </div>
-              <span className={`px-2 py-1 rounded text-xs font-bold uppercase ${job.jobType === 'referral' ? 'bg-amber-100 text-amber-700' : 'bg-primary-100 text-primary-700'}`}>
-                {job.jobType}
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className={`px-2 py-1 rounded text-xs font-bold uppercase ${job.jobType === 'referral' ? 'bg-amber-100 text-amber-700' : 'bg-primary-100 text-primary-700'}`}>
+                  {job.jobType}
+                </span>
+                {onDeleteJob && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteJob(job._id);
+                    }}
+                    title="Delete Opportunity"
+                    className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
             <div className="mt-3 flex items-center justify-between text-sm text-gray-500">
               <span className="flex items-center"><Users className="w-4 h-4 mr-1"/> {job.applications?.length || 0} Apps</span>
@@ -379,6 +398,7 @@ const DefaultJobs = () => {
       case 'part-time': return 'text-blue-600 bg-blue-100';
       case 'contract': return 'text-yellow-600 bg-yellow-100';
       case 'internship': return 'text-purple-600 bg-purple-100';
+      case 'referral': return 'text-amber-700 bg-amber-100';
       default: return 'text-gray-600 bg-gray-100';
     }
   };
@@ -536,6 +556,7 @@ const DefaultJobs = () => {
                     <option value="part-time">Part Time</option>
                     <option value="contract">Contract</option>
                     <option value="internship">Internship</option>
+                    <option value="referral">Referral</option>
                     <option value="freelance">Freelance</option>
                   </select>
                 </div>
@@ -618,13 +639,20 @@ const DefaultJobs = () => {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start relative">
             
             <div className="lg:col-span-5 space-y-4 max-h-[80vh] overflow-y-auto custom-scrollbar pr-2">
-              {sortedJobs.map((job) => (
+              {sortedJobs.map((job) => {
+                const jobId = job._id || job.id;
+                const poster = typeof job.postedBy === 'object' && job.postedBy !== null ? job.postedBy : null;
+                const posterId = poster?._id || (typeof job.postedBy === 'string' ? job.postedBy : null);
+                const currentUserId = user?._id || user?.id;
+                const isOwner = Boolean(currentUserId && posterId && String(posterId) === String(currentUserId));
+
+                return (
                 <motion.div
                   whileHover={{ x: 5 }}
-                  key={job._id || job.id}
+                  key={jobId}
                   onClick={() => setSelectedJob(job)}
                   className={`glass-card rounded-2xl p-5 cursor-pointer transition-all border ${
-                    selectedJob && (selectedJob._id || selectedJob.id) === (job._id || job.id)
+                    selectedJob && (selectedJob._id || selectedJob.id) === jobId
                       ? 'border-primary-500 shadow-md bg-white/80 dark:bg-gray-800/80' 
                       : 'border-transparent hover:border-gray-200 dark:hover:border-gray-700'
                   }`}
@@ -634,12 +662,27 @@ const DefaultJobs = () => {
                       <JobLogo logo={job.companyLogo} company={job.company} />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h3 className="text-base font-bold text-gray-900 dark:text-white truncate">{job.title}</h3>
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-base font-bold text-gray-900 dark:text-white truncate">{job.title}</h3>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteJob(jobId);
+                            }}
+                            title="Delete Opportunity"
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
                       <div className="flex items-center text-sm text-gray-500 dark:text-gray-400 mt-1">
                         <Building className="w-3.5 h-3.5 mr-1 shrink-0" />
                         <span className="truncate">{job.company}</span>
                       </div>
-                      <div className="flex flex-wrap gap-2 mt-3">
+                      <div className="flex flex-wrap items-center gap-2 mt-3">
                         <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${getJobTypeColor(job.jobType || 'full-time')}`}>
                           {(job.jobType || 'full-time').replace('-', ' ')}
                         </span>
@@ -648,10 +691,20 @@ const DefaultJobs = () => {
                            job.createdAt && (Date.now() - new Date(job.createdAt).getTime()) / (1000 * 3600 * 24) >= 14 ? 'Expiring' : 'Ongoing'}
                         </span>
                       </div>
+                      {!job.isExternal && poster && (
+                        <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-gray-100 dark:border-gray-800/80">
+                          <UserAvatar src={poster.photo} name={poster.name} className="w-5 h-5 flex-shrink-0" />
+                          <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                            Posted by <span className="font-semibold text-gray-700 dark:text-gray-200">{poster.name}</span>
+                            {isOwner && ' (You)'}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </motion.div>
-              ))}
+                );
+              })}
 
               {sortedJobs.length === 0 && (
                 <div className="text-center py-12">
@@ -678,10 +731,22 @@ const DefaultJobs = () => {
                       <div>
                         <h2 className="text-2xl font-black text-gray-900 dark:text-white mb-1">{selectedJob.title}</h2>
                         <p className="text-lg font-medium text-gray-600 dark:text-gray-400">{selectedJob.company}</p>
+                        {!selectedJob.isExternal && selectedJob.postedBy?.name && (
+                          <Link
+                            to={`/users/${selectedJob.postedBy._id || selectedJob.postedBy}`}
+                            className="inline-flex items-center gap-2 mt-2 text-xs text-gray-500 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+                          >
+                            <UserAvatar src={selectedJob.postedBy.photo} name={selectedJob.postedBy.name} className="w-5 h-5" />
+                            <span>
+                              Posted by <span className="font-semibold text-gray-800 dark:text-gray-200">{selectedJob.postedBy.name}</span>
+                              {selectedJob.postedBy.role && ` (${selectedJob.postedBy.role})`}
+                            </span>
+                          </Link>
+                        )}
                       </div>
                     </div>
                     <div className="flex gap-2">
-                      {user && selectedJob.postedBy && (selectedJob.postedBy._id || selectedJob.postedBy) === (user._id || user.id) && (
+                      {user && selectedJob.postedBy && String(selectedJob.postedBy._id || selectedJob.postedBy) === String(user._id || user.id) && (
                         <>
                           <button
                             onClick={() => setJobToEdit(selectedJob)}
@@ -807,7 +872,7 @@ const DefaultJobs = () => {
                 </motion.div>
               ) : (
                 (user?.role === 'alumni' || user?.role === 'admin') ? (
-                  <MyPostedJobs onSelectJob={setSelectedJob} />
+                  <MyPostedJobs onSelectJob={setSelectedJob} onDeleteJob={handleDeleteJob} />
                 ) : (
                   <div className="glass-card rounded-3xl p-12 text-center h-[500px] flex flex-col items-center justify-center border-dashed border-2 border-gray-200 dark:border-gray-700">
                     <Briefcase className="w-16 h-16 text-gray-300 dark:text-gray-600 mb-4" />
@@ -840,10 +905,19 @@ const DefaultJobs = () => {
                         <div>
                           <h2 className="text-xl font-black text-gray-900 dark:text-white mb-1">{selectedJob.title}</h2>
                           <p className="text-md font-medium text-gray-600 dark:text-gray-400">{selectedJob.company}</p>
+                          {!selectedJob.isExternal && selectedJob.postedBy?.name && (
+                            <Link
+                              to={`/users/${selectedJob.postedBy._id || selectedJob.postedBy}`}
+                              className="inline-flex items-center gap-1.5 mt-1.5 text-xs text-gray-500 dark:text-gray-400"
+                            >
+                              <UserAvatar src={selectedJob.postedBy.photo} name={selectedJob.postedBy.name} className="w-4 h-4" />
+                              <span>Posted by <span className="font-semibold text-gray-800 dark:text-gray-200">{selectedJob.postedBy.name}</span></span>
+                            </Link>
+                          )}
                         </div>
                       </div>
                       <div className="flex gap-2">
-                        {user && selectedJob.postedBy && (selectedJob.postedBy._id || selectedJob.postedBy) === (user._id || user.id) && (
+                        {user && selectedJob.postedBy && String(selectedJob.postedBy._id || selectedJob.postedBy) === String(user._id || user.id) && (
                           <>
                             <button onClick={() => setJobToEdit(selectedJob)} className="p-2 text-gray-500 hover:text-blue-500">
                               <Edit3 className="w-5 h-5" />

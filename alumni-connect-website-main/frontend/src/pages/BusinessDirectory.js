@@ -159,31 +159,31 @@ const BusinessDirectory = () => {
   return (
     <div className="max-w-7xl mx-auto space-y-8 pb-20 px-4 sm:px-6 lg:px-8 py-6 w-full">
       
-      {/* ⭐ Alumnex Blue-Violet Hero Header ⭐ */}
+      {/* ⭐ Alumnex Adaptive Light / Dark Hero Header ⭐ */}
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
-        className="rounded-[2.5rem] overflow-hidden relative shadow-2xl border border-slate-200/80 dark:border-white/10 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white"
+        className="rounded-[2.5rem] overflow-hidden relative shadow-xl dark:shadow-2xl border border-slate-200/90 dark:border-white/10 bg-gradient-to-br from-white via-indigo-50/80 to-blue-50/90 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950 text-slate-900 dark:text-white"
       >
         {/* Glow Spheres */}
-        <div className="absolute top-0 right-0 w-[550px] h-[550px] bg-indigo-600/20 rounded-full blur-[120px] -translate-y-1/2 translate-x-1/3 pointer-events-none" />
-        <div className="absolute bottom-0 left-1/4 w-[450px] h-[450px] bg-violet-600/15 rounded-full blur-[100px] translate-y-1/3 pointer-events-none" />
-        <div className="absolute top-1/2 left-0 w-80 h-80 bg-blue-600/10 rounded-full blur-[90px] -translate-x-1/2 pointer-events-none" />
+        <div className="absolute top-0 right-0 w-[550px] h-[550px] bg-indigo-500/15 dark:bg-indigo-600/20 rounded-full blur-[120px] -translate-y-1/2 translate-x-1/3 pointer-events-none" />
+        <div className="absolute bottom-0 left-1/4 w-[450px] h-[450px] bg-violet-500/10 dark:bg-violet-600/15 rounded-full blur-[100px] translate-y-1/3 pointer-events-none" />
+        <div className="absolute top-1/2 left-0 w-80 h-80 bg-blue-500/10 dark:bg-blue-600/10 rounded-full blur-[90px] -translate-x-1/2 pointer-events-none" />
         
         <div className="relative z-10 p-8 sm:p-12 lg:p-14">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8 mb-10">
             <div className="max-w-3xl">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-500/15 border border-indigo-400/30 text-indigo-300 text-xs font-bold uppercase tracking-widest mb-5 backdrop-blur-md">
-                <Rocket className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Alumni Entrepreneurship & Ventures</span>
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-400/30 text-indigo-700 dark:text-indigo-300 text-xs font-bold uppercase tracking-widest mb-5 backdrop-blur-md">
+                <Rocket className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>Alumni Entrepreneurship &amp; Ventures</span>
               </div>
               
-              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight leading-tight mb-4">
-                Startup & <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-indigo-300 to-violet-400">Business Network</span>
+              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-slate-900 dark:text-white tracking-tight leading-tight mb-4">
+                Startup &amp; <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 dark:from-blue-400 dark:via-indigo-300 dark:to-violet-400">Business Network</span>
               </h1>
               
-              <p className="text-slate-300 text-base sm:text-lg leading-relaxed max-w-2xl font-normal">
+              <p className="text-slate-600 dark:text-slate-300 text-base sm:text-lg leading-relaxed max-w-2xl font-normal">
                 Discover disruptive companies, products, and services founded by our alumni network. Connect directly with founders, partner on projects, or land high-growth roles.
               </p>
             </div>
@@ -193,38 +193,38 @@ const BusinessDirectory = () => {
                 onClick={() => { resetForm(); setShowAddModal(true); }} 
                 className="px-7 py-4 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:via-indigo-500 hover:to-violet-500 text-white rounded-2xl font-bold shadow-lg shadow-indigo-500/30 transition-all flex items-center justify-center gap-2 text-base cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
               >
-                <Sparkles className="w-5 h-5 text-indigo-200" />
+                <Sparkles className="w-5 h-5 text-indigo-100" />
                 <span>List Your Startup</span>
                 <ChevronRight className="w-4 h-4 ml-1" />
               </button>
 
-              <div className="flex items-center justify-center gap-2 text-indigo-200 text-xs font-semibold px-2 py-1 bg-white/5 rounded-xl border border-white/10 backdrop-blur-sm">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <div className="flex items-center justify-center gap-2 text-slate-700 dark:text-indigo-200 text-xs font-semibold px-3 py-1.5 bg-white/80 dark:bg-white/5 rounded-xl border border-slate-200/80 dark:border-white/10 backdrop-blur-sm">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Verified Alumni Ecosystem</span>
               </div>
             </div>
           </div>
 
           {/* Quick Stats Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6 border-t border-white/10">
-            <div className="bg-white/5 backdrop-blur-md rounded-2xl p-4 border border-white/5">
-              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Total Startups</p>
-              <p className="text-2xl sm:text-3xl font-black text-white">{stats.total}</p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6 border-t border-slate-200/80 dark:border-white/10">
+            <div className="bg-white/80 dark:bg-white/5 backdrop-blur-md rounded-2xl p-4 border border-slate-200/70 dark:border-white/5 shadow-sm dark:shadow-none">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">Total Startups</p>
+              <p className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white">{stats.total}</p>
             </div>
-            <div className="bg-white/5 backdrop-blur-md rounded-2xl p-4 border border-white/5">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <div className="bg-white/80 dark:bg-white/5 backdrop-blur-md rounded-2xl p-4 border border-slate-200/70 dark:border-white/5 shadow-sm dark:shadow-none">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400 animate-pulse"></span>
                 <span>Hiring Now</span>
               </div>
-              <p className="text-2xl sm:text-3xl font-black text-emerald-400">{stats.hiringCount}</p>
+              <p className="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400">{stats.hiringCount}</p>
             </div>
-            <div className="bg-white/5 backdrop-blur-md rounded-2xl p-4 border border-white/5">
-              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Funded & Scaling</p>
-              <p className="text-2xl sm:text-3xl font-black text-indigo-300">{stats.funded}</p>
+            <div className="bg-white/80 dark:bg-white/5 backdrop-blur-md rounded-2xl p-4 border border-slate-200/70 dark:border-white/5 shadow-sm dark:shadow-none">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">Funded &amp; Scaling</p>
+              <p className="text-2xl sm:text-3xl font-black text-indigo-600 dark:text-indigo-300">{stats.funded}</p>
             </div>
-            <div className="bg-white/5 backdrop-blur-md rounded-2xl p-4 border border-white/5">
-              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Industry Sectors</p>
-              <p className="text-2xl sm:text-3xl font-black text-violet-300">{stats.sectors || INDUSTRIES.length - 1}</p>
+            <div className="bg-white/80 dark:bg-white/5 backdrop-blur-md rounded-2xl p-4 border border-slate-200/70 dark:border-white/5 shadow-sm dark:shadow-none">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">Industry Sectors</p>
+              <p className="text-2xl sm:text-3xl font-black text-violet-600 dark:text-violet-300">{stats.sectors || INDUSTRIES.length - 1}</p>
             </div>
           </div>
         </div>
@@ -248,7 +248,7 @@ const BusinessDirectory = () => {
             {searchTerm && (
               <button 
                 onClick={() => setSearchTerm('')} 
-                className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200"
+                className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -312,7 +312,7 @@ const BusinessDirectory = () => {
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {[1, 2, 3, 4].map(n => (
-            <div key={n} className="h-64 rounded-3xl bg-slate-800/40 border border-slate-800 animate-pulse" />
+            <div key={n} className="h-64 rounded-3xl bg-slate-200/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 animate-pulse" />
           ))}
         </div>
       ) : filteredBusinesses.length === 0 ? (
@@ -534,7 +534,7 @@ const BusinessDirectory = () => {
               </div>
               <button 
                 onClick={() => { setShowAddModal(false); resetForm(); }} 
-                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>

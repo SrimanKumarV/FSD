@@ -174,7 +174,6 @@ const Layout = ({ children }) => {
         { name: 'Career Board', href: '/career-board', icon: Compass },
         { name: 'AI Resume Analyzer', href: '/resume', icon: FileSearch },
         { name: 'Events', href: '/events', icon: Calendar },
-        { name: 'Calendar', href: '/calendar', icon: Calendar },
       ]
     },
     {
@@ -210,7 +209,10 @@ const Layout = ({ children }) => {
   // Auto-expand the navigation group containing the active route
   useEffect(() => {
     const activeGroup = navigationGroups.find(group =>
-      group.items.some(item => item.href === location.pathname)
+      group.items.some(item =>
+        item.href === location.pathname ||
+        (item.href === '/events' && location.pathname === '/calendar')
+      )
     );
     if (activeGroup) {
       setExpandedGroups(prev => (
@@ -228,6 +230,9 @@ const Layout = ({ children }) => {
   };
 
   const isActiveRoute = (href) => {
+    if (href === '/events') {
+      return location.pathname === '/events' || location.pathname === '/calendar';
+    }
     return location.pathname === href;
   };
 

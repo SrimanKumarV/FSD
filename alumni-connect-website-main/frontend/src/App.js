@@ -37,7 +37,6 @@ const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Profile = lazy(() => import('./pages/Profile'));
 const Mentorship = lazy(() => import('./pages/Mentorship'));
 const Jobs = lazy(() => import('./pages/Jobs'));
-const Events = lazy(() => import('./pages/Events'));
 const Forum = lazy(() => import('./pages/Forum'));
 
 const Chat = lazy(() => import('./pages/Chat'));
@@ -393,7 +392,7 @@ function App() {
                   <Route path="/events" element={
                     <ProtectedRoute>
                       <Layout>
-                        <Events />
+                        <Calendar />
                       </Layout>
                     </ProtectedRoute>
                   } />

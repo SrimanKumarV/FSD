@@ -14,7 +14,12 @@ const StitchLayout = ({ children }) => {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
 
-  const isActive = (path) => location.pathname === path;
+  const isActive = (path) => {
+    if (path === '/events') {
+      return location.pathname === '/events' || location.pathname === '/calendar';
+    }
+    return location.pathname === path;
+  };
   const isUserAdmin = isAdmin();
 
   useEffect(() => {

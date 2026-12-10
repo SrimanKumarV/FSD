@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { api } from '../../utils/api';
 import { toast } from 'react-hot-toast';
@@ -88,7 +88,13 @@ const StitchJobs = () => {
     );
   }
 
-  const JobCard = ({ job, type }) => (
+  const JobCard = ({ job, type }) => {
+    const poster = typeof job.postedBy === 'object' && job.postedBy !== null ? job.postedBy : null;
+    const posterId = poster?._id || (typeof job.postedBy === 'string' ? job.postedBy : null);
+    const currentUserId = user?._id || user?.id;
+    const isOwner = Boolean(currentUserId && posterId && String(posterId) === String(currentUserId));
+
+    return (
     <div onClick={() => { setSelectedJob(job); setMatchResult(null); setIsDescExpanded(false); }} className="glass-card rounded-2xl p-5 flex gap-4 group cursor-pointer hover:border-blue-500/50 transition-colors">
       {/* Company Logo */}
       <div className="w-14 h-14 rounded-xl flex-shrink-0 flex items-center justify-center text-2xl font-bold text-white" style={{ background:'linear-gradient(135deg,rgba(37,99,235,0.30),rgba(124,58,237,0.30))', border:'1px solid rgba(255,255,255,0.10)' }}>
@@ -102,9 +108,14 @@ const StitchJobs = () => {
             {type === 'referral' ? 'Internal' : 'External'}
           </span>
         </div>
-        <p className="text-xs mb-2" style={{ color:'rgba(241,245,249,0.55)' }}>
+        <p className="text-xs mb-1.5" style={{ color:'rgba(241,245,249,0.55)' }}>
           {job.company}{job.location ? ` · ${job.location}` : ''}
         </p>
+        {poster?.name && (
+          <p className="text-[11px] mb-2 text-blue-300/80">
+            Posted by <span className="font-semibold text-blue-200">{poster.name}</span>{isOwner ? ' (You)' : ''}
+          </p>
+        )}
         {/* Skills */}
         <div className="flex flex-wrap gap-1.5 mb-3">
           {(job.skills || job.requirements || []).slice(0, 4).map((s, i) => (
@@ -113,8 +124,22 @@ const StitchJobs = () => {
         </div>
         {/* Footer */}
         <div className="flex items-center justify-between pt-3" style={{ borderTop:'1px solid rgba(255,255,255,0.07)' }}>
-          <span className="text-sm font-semibold" style={{ color:'rgba(241,245,249,0.80)' }}>{job.salary || 'Competitive'}</span>
+          <span className="text-sm font-semibold" style={{ color:'rgba(241,245,249,0.80)' }}>{typeof job.salary === 'object' ? (job.salary?.min ? `$${job.salary.min.toLocaleString()}` : 'Competitive') : (job.salary || 'Competitive')}</span>
           <div className="flex gap-2">
+            {isOwner && (
+              <button
+                type="button"
+                className="p-1.5 rounded-lg hover:bg-red-500/20 text-red-400 transition-colors"
+                aria-label="Delete"
+                title="Delete Opportunity"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleDeleteJob(job._id || job.id);
+                }}
+              >
+                <span className="material-symbols-outlined text-base">delete</span>
+              </button>
+            )}
             <button className="p-1.5 rounded-lg hover:bg-white/10 transition-colors" aria-label="Save" onClick={(e) => e.stopPropagation()}>
               <span className="material-symbols-outlined text-base" style={{ color:'rgba(241,245,249,0.45)' }}>bookmark_border</span>
             </button>
@@ -125,7 +150,8 @@ const StitchJobs = () => {
         </div>
       </div>
     </div>
-  );
+    );
+  };
 
   const shown = activeTab === 'referrals' ? filter(internalJobs) : filter(externalJobs);
 
@@ -251,11 +277,19 @@ const StitchJobs = () => {
                 <div>
                   <h2 className="text-xl font-bold text-white">{selectedJob.title}</h2>
                   <p className="text-sm text-blue-300">{selectedJob.company} {selectedJob.location ? `· ${selectedJob.location}` : ''}</p>
+                  {selectedJob.postedBy?.name && (
+                    <Link
+                      to={`/users/${selectedJob.postedBy._id || selectedJob.postedBy}`}
+                      className="inline-block text-xs text-blue-200/80 hover:text-blue-200 mt-1"
+                    >
+                      Posted by {selectedJob.postedBy.name}
+                    </Link>
+                  )}
                   <p className="text-xs text-white/50 mt-1">{typeof selectedJob.salary === 'object' ? (selectedJob.salary?.min ? `$${selectedJob.salary.min.toLocaleString()}` : 'Competitive') : (selectedJob.salary || 'Competitive')}</p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                {user && selectedJob.postedBy && (selectedJob.postedBy._id || selectedJob.postedBy) === (user._id || user.id) && (
+                {user && selectedJob.postedBy && String(selectedJob.postedBy._id || selectedJob.postedBy) === String(user._id || user.id) && (
                   <>
                     {((Date.now() - new Date(selectedJob.createdAt).getTime()) / (1000 * 60 * 60) <= 24) ? (
                       <button onClick={() => setJobToEdit(selectedJob)} className="text-white/50 hover:text-blue-400 bg-white/5 hover:bg-white/10 p-2 rounded-lg transition-colors" title="Edit Job (Only available for 24 hours)">

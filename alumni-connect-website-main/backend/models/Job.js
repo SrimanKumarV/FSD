@@ -108,7 +108,7 @@ const jobSchema = new mongoose.Schema({
   },
   applicationLink: {
     type: String,
-    required: [true, 'Application link is required']
+    trim: true
   },
   applicationMethod: {
     type: String,

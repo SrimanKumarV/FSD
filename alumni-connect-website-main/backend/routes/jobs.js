@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { body, validationResult } = require('express-validator');
-const { protect, alumni, verified, approved } = require('../middleware/auth');
+const { protect, alumniOrAdmin, verified, approved } = require('../middleware/auth');
 const Job = require('../models/Job');
 const JobApplication = require('../models/JobApplication');
 const User = require('../models/User');
@@ -81,8 +81,8 @@ router.post('/parse-resume', protect, memUpload.single('resume'), async (req, re
 
 // @desc    Create new job posting
 // @route   POST /api/jobs
-// @access  Private (Alumni only)
-router.post('/', [protect, alumni, approved], [
+// @access  Private (Alumni or Admin)
+router.post('/', [protect, alumniOrAdmin, approved], [
   body('title').trim().isLength({ min: 5, max: 100 }).withMessage('Title must be 5-100 characters'),
   body('description').trim().isLength({ min: 50, max: 5000 }).withMessage('Description must be 50-5000 characters'),
   body('company').trim().isLength({ min: 2, max: 100 }).withMessage('Company name is required'),
@@ -97,8 +97,8 @@ router.post('/', [protect, alumni, approved], [
   body('salary.min').optional().isInt({ min: 0 }).withMessage('Minimum salary must be positive'),
   body('salary.max').optional().isInt({ min: 0 }).withMessage('Maximum salary must be positive'),
   body('applicationDeadline').optional().isISO8601().withMessage('Invalid deadline date'),
-  body('applicationLink').optional().isURL().withMessage('Invalid application link'),
-  body('contactEmail').optional().isEmail().withMessage('Invalid contact email')
+  body('applicationLink').optional({ checkFalsy: true }).isURL().withMessage('Invalid application link'),
+  body('contactEmail').optional({ checkFalsy: true }).isEmail().withMessage('Invalid contact email')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -111,7 +111,7 @@ router.post('/', [protect, alumni, approved], [
     res.status(201).json({ job });
   } catch (error) {
     console.error('Error creating job:', error);
-    res.status(500).json({ message: 'Server error' });
+    res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }
 });
 
@@ -147,7 +147,7 @@ router.put('/:id', protect, [
     res.json({ job });
   } catch (error) {
     console.error('Error updating job:', error);
-    res.status(500).json({ message: 'Server error' });
+    res.status(error.status || 500).json({ message: error.status ? error.message : 'Server error' });
   }
 });
 
@@ -161,7 +161,7 @@ router.delete('/:id', protect, async (req, res) => {
     res.json({ message: 'Job deleted successfully' });
   } catch (error) {
     console.error('Error deleting job:', error);
-    res.status(500).json({ message: 'Server error' });
+    res.status(error.status || 500).json({ message: error.status ? error.message : 'Server error' });
   }
 });
 
@@ -311,6 +311,7 @@ router.get('/saved', protect, async (req, res) => {
 router.get('/my-posts', protect, async (req, res) => {
   try {
     const jobs = await Job.find({ postedBy: req.user.id })
+      .populate('postedBy', 'name photo role alumniInfo.position alumniInfo.company alumniInfo.graduationYear')
       .sort({ createdAt: -1 });
 
     res.json({ jobs });

@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
-import { Briefcase, MapPin, Building, Clock, ExternalLink } from 'lucide-react';
+import { useLocation, Link } from 'react-router-dom';
+import { Briefcase, MapPin, Building, Clock, ExternalLink, Trash2, User as UserIcon } from 'lucide-react';
 import api from '../../utils/api';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../contexts/AuthContext';
 import PostJobModal from '../../components/opportunities/PostJobModal';
+import UserAvatar from '../../components/UserAvatar';
 
 const CareerBoard = () => {
   const { user } = useAuth();
@@ -13,6 +14,7 @@ const CareerBoard = () => {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showPostModal, setShowPostModal] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
 
   useEffect(() => {
     fetchJobs();
@@ -25,7 +27,7 @@ const CareerBoard = () => {
   const fetchJobs = async () => {
     try {
       setLoading(true);
-      const res = await api.get('/jobs');
+      const res = await api.get('/jobs', { params: { limit: 50 } });
       setJobs(res.data.jobs || []);
     } catch (error) {
       toast.error('Failed to load opportunities');
@@ -34,12 +36,28 @@ const CareerBoard = () => {
     }
   };
 
+  const handleDeleteJob = async (jobId) => {
+    if (!window.confirm('Are you sure you want to delete this posted opportunity?')) return;
+    setDeletingId(jobId);
+    try {
+      await api.delete(`/jobs/${jobId}`);
+      toast.success('Opportunity deleted successfully');
+      setJobs(prev => prev.filter(j => String(j._id || j.id) !== String(jobId)));
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to delete opportunity');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const filteredJobs = jobs.filter(job => {
-    if (activeTab === 'jobs') return job.jobType === 'full-time' || job.jobType === 'part-time' || job.jobType === 'contract';
+    if (activeTab === 'jobs') return job.jobType === 'full-time' || job.jobType === 'part-time' || job.jobType === 'contract' || job.jobType === 'freelance';
     if (activeTab === 'internships') return job.jobType === 'internship';
     if (activeTab === 'referrals') return job.jobType === 'referral';
     return true; // fallback
   });
+
+  const currentUserId = user?._id || user?.id;
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8">
@@ -81,10 +99,18 @@ const CareerBoard = () => {
           {filteredJobs.length === 0 ? (
             <div className="text-center py-12 text-gray-500 dark:text-gray-400">No {activeTab} available at the moment.</div>
           ) : (
-            filteredJobs.map(job => (
-              <div key={job._id} className="bg-white dark:bg-gray-800 p-6 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm hover:shadow-md transition">
+            filteredJobs.map(job => {
+              const jobId = job._id || job.id;
+              const poster = typeof job.postedBy === 'object' && job.postedBy !== null ? job.postedBy : null;
+              const posterId = poster?._id || (typeof job.postedBy === 'string' ? job.postedBy : null);
+              const isOwner = Boolean(currentUserId && posterId && String(posterId) === String(currentUserId));
+              const posterRoleLabel = poster?.role ? poster.role.charAt(0).toUpperCase() + poster.role.slice(1) : 'Alumni';
+              const posterTitle = [poster?.alumniInfo?.position, poster?.alumniInfo?.company].filter(Boolean).join(' at ');
+
+              return (
+              <div key={jobId} className="bg-white dark:bg-gray-800 p-6 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm hover:shadow-md transition">
                 <div className="flex justify-between items-start flex-col sm:flex-row gap-4">
-                  <div className="flex items-start space-x-4">
+                  <div className="flex items-start space-x-4 min-w-0 flex-1">
                     <div className="w-12 h-12 bg-gray-100 dark:bg-gray-700 rounded-lg flex items-center justify-center shrink-0">
                       {job.companyLogo ? (
                         <img src={job.companyLogo} alt={job.company} className="w-10 h-10 object-contain rounded" />
@@ -92,16 +118,28 @@ const CareerBoard = () => {
                         <Building className="w-6 h-6 text-gray-500 dark:text-gray-400" />
                       )}
                     </div>
-                    <div>
-                      <h3 className="text-xl font-bold text-gray-900 dark:text-white">{job.title}</h3>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-xl font-bold text-gray-900 dark:text-white">{job.title}</h3>
+                        {isOwner && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                            Posted by you
+                          </span>
+                        )}
+                      </div>
                       <div className="flex flex-wrap items-center gap-4 mt-2 text-sm text-gray-600 dark:text-gray-300">
                         <span className="flex items-center"><Building className="w-4 h-4 mr-1 text-gray-500"/> {job.company}</span>
                         <span className="flex items-center"><MapPin className="w-4 h-4 mr-1 text-gray-500"/> {job.location} {job.isRemote && '(Remote)'}</span>
                         <span className="flex items-center"><Briefcase className="w-4 h-4 mr-1 text-gray-500"/> <span className="capitalize">{job.jobType}</span></span>
                         <span className="flex items-center"><Clock className="w-4 h-4 mr-1 text-gray-500"/> {new Date(job.createdAt).toLocaleDateString()}</span>
                       </div>
+                      {job.description && (
+                        <p className="text-sm text-gray-600 dark:text-gray-300 mt-3 line-clamp-2">
+                          {job.description}
+                        </p>
+                      )}
                       {job.skills && job.skills.length > 0 && (
-                        <div className="flex flex-wrap gap-2 mt-4">
+                        <div className="flex flex-wrap gap-2 mt-3">
                           {job.skills.map((skill, idx) => (
                             <span key={idx} className="bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 text-xs px-2 py-1 rounded">
                               {skill}
@@ -109,22 +147,67 @@ const CareerBoard = () => {
                           ))}
                         </div>
                       )}
+
+                      {/* Posted By attribution */}
+                      <div className="mt-4 pt-3 border-t border-gray-100 dark:border-gray-700/70 flex items-center gap-2.5 flex-wrap">
+                        {poster ? (
+                          <Link
+                            to={`/users/${posterId}`}
+                            className="inline-flex items-center gap-2 group hover:opacity-90 transition-opacity"
+                          >
+                            <UserAvatar src={poster.photo} name={poster.name} className="w-6 h-6 flex-shrink-0" />
+                            <span className="text-xs text-gray-500 dark:text-gray-400">
+                              Posted by{' '}
+                              <span className="font-semibold text-gray-800 dark:text-gray-200 group-hover:text-primary-600 dark:group-hover:text-primary-400">
+                                {poster.name}
+                              </span>
+                            </span>
+                            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
+                              {posterRoleLabel}
+                            </span>
+                            {posterTitle && (
+                              <span className="text-xs text-gray-500 dark:text-gray-400 hidden sm:inline">
+                                • {posterTitle}
+                              </span>
+                            )}
+                          </Link>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+                            <UserIcon className="w-3.5 h-3.5" />
+                            Posted by Alumni Member
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+                    {isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteJob(jobId)}
+                        disabled={deletingId === jobId}
+                        aria-label={`Delete ${job.title}`}
+                        title="Delete posted opportunity"
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg font-medium text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/60 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors disabled:opacity-50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span>{deletingId === jobId ? 'Deleting...' : 'Delete'}</span>
+                      </button>
+                    )}
                     {job.applicationLink ? (
                       <a href={job.applicationLink} target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto text-center bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 px-6 py-2 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors flex items-center justify-center gap-2">
                         Apply External <ExternalLink className="w-4 h-4" />
                       </a>
                     ) : (
-                      <button className="w-full sm:w-auto bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 px-6 py-2 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
+                      <a href={job.contactEmail ? `mailto:${job.contactEmail}?subject=${encodeURIComponent(`Application for ${job.title}`)}` : undefined} className="w-full sm:w-auto text-center bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 px-6 py-2 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
                         Apply Now
-                      </button>
+                      </a>
                     )}
                   </div>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
       )}

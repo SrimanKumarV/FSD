@@ -32,13 +32,12 @@ function validateEnv() {
   }
 
   // 3. ENCRYPTION_KEY
-  let encryptionKey = (process.env.ENCRYPTION_KEY || process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY)?.trim();
+  const encryptionKey = (process.env.ENCRYPTION_KEY || process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY)?.trim();
   if (!encryptionKey) {
-    // Generate a secure crypto-random 32-byte key for this instance to prevent boot crash
-    const runtimeEncKey = crypto.randomBytes(32).toString('hex');
-    process.env.ENCRYPTION_KEY = runtimeEncKey;
-    encryptionKey = runtimeEncKey;
-    console.warn('[ConfigCheck] NOTICE: Dedicated ENCRYPTION_KEY environment variable is missing. Generated secure runtime key. Add ENCRYPTION_KEY to your hosting provider settings to persist encrypted tokens.');
+    // Do NOT overwrite process.env.ENCRYPTION_KEY with a random per-boot key, because
+    // persisted chat messages encrypted with an ephemeral key would become unreadable
+    // after the next container restart.
+    console.warn('[ConfigCheck] Warning: Dedicated ENCRYPTION_KEY (or GOOGLE_CALENDAR_ENCRYPTION_KEY) is not set. Set ENCRYPTION_KEY in your hosting provider settings for dedicated key management.');
   }
 
   // 4. Optional Service Diagnostics (Safe, masked logs only)

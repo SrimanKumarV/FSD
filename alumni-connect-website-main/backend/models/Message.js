@@ -1,15 +1,83 @@
 const mongoose = require('mongoose');
 
 const crypto = require('crypto');
-const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'default_secret_key_32_chars_long!'; 
+const LEGACY_DEFAULT_CHAT_SECRET = 'default_secret_key_32_chars_long!';
 const IV_LENGTH = 16;
 
+function deriveCbcKey(secret) {
+  return Buffer.from(String(secret).padEnd(32, '0').slice(0, 32), 'utf8');
+}
+
+function getPrimaryChatSecret() {
+  const envKey = process.env.ENCRYPTION_KEY && process.env.ENCRYPTION_KEY.trim();
+  if (envKey) return envKey;
+  const calKey = process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY && process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY.trim();
+  if (calKey) return calKey;
+  return LEGACY_DEFAULT_CHAT_SECRET;
+}
+
+function getDecryptionKeyBuffers() {
+  const rawSecrets = [];
+  const addSecret = (val) => {
+    if (val && typeof val === 'string' && val.trim()) {
+      rawSecrets.push(val.trim());
+    }
+  };
+
+  addSecret(process.env.ENCRYPTION_KEY);
+  addSecret(process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY);
+  addSecret(process.env.LEGACY_ENCRYPTION_KEY);
+  addSecret(process.env.OLD_ENCRYPTION_KEY);
+  if (process.env.LEGACY_ENCRYPTION_KEYS) {
+    process.env.LEGACY_ENCRYPTION_KEYS.split(',').forEach(addSecret);
+  }
+  addSecret(process.env.JWT_SECRET);
+  addSecret(LEGACY_DEFAULT_CHAT_SECRET);
+
+  const buffers = [];
+  const seenHex = new Set();
+  const pushBuffer = (buf) => {
+    if (!buf || buf.length !== 32) return;
+    const hex = buf.toString('hex');
+    if (!seenHex.has(hex)) {
+      seenHex.add(hex);
+      buffers.push(buf);
+    }
+  };
+
+  for (const secret of [...new Set(rawSecrets)]) {
+    // 1. Standard Message.js derivation: UTF-8 padded/sliced to 32 bytes
+    pushBuffer(deriveCbcKey(secret));
+    // 2. Raw 32-byte hex key (in case a 64-char hex secret was hex-decoded)
+    if (/^[0-9a-fA-F]{64}$/.test(secret)) {
+      pushBuffer(Buffer.from(secret, 'hex'));
+    }
+    // 3. SHA-256 hash derivation (in case a key was derived via SHA-256)
+    pushBuffer(crypto.createHash('sha256').update(secret).digest());
+  }
+
+  return buffers;
+}
+
+function isValidDecryptedText(buf, strictControlCheck) {
+  if (!buf || buf.length === 0) return true;
+  const str = buf.toString('utf8');
+  if (Buffer.compare(Buffer.from(str, 'utf8'), buf) !== 0) {
+    return false;
+  }
+  if (strictControlCheck && /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(str)) {
+    return false;
+  }
+  return true;
+}
+
 function encrypt(text) {
-  if (!text) return text;
+  if (!text || typeof text !== 'string') return text;
   try {
     const iv = crypto.randomBytes(IV_LENGTH);
-    const cipher = crypto.createCipheriv('aes-256-cbc', Buffer.from(ENCRYPTION_KEY.padEnd(32, '0').slice(0, 32)), iv);
-    let encrypted = cipher.update(text);
+    const key = deriveCbcKey(getPrimaryChatSecret());
+    const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
+    let encrypted = cipher.update(text, 'utf8');
     encrypted = Buffer.concat([encrypted, cipher.final()]);
     return iv.toString('hex') + ':' + encrypted.toString('hex');
   } catch (err) {
@@ -18,16 +86,38 @@ function encrypt(text) {
 }
 
 function decrypt(text) {
-  if (!text) return text;
+  if (!text || typeof text !== 'string') return text;
   try {
     const textParts = text.split(':');
     if (textParts.length !== 2) return text;
-    const iv = Buffer.from(textParts[0], 'hex');
-    const encryptedText = Buffer.from(textParts[1], 'hex');
-    const decipher = crypto.createDecipheriv('aes-256-cbc', Buffer.from(ENCRYPTION_KEY.padEnd(32, '0').slice(0, 32)), iv);
-    let decrypted = decipher.update(encryptedText);
-    decrypted = Buffer.concat([decrypted, decipher.final()]);
-    return decrypted.toString();
+    const [ivHex, encryptedHex] = textParts;
+    if (
+      !/^[0-9a-fA-F]{32}$/.test(ivHex) ||
+      encryptedHex.length < 32 ||
+      encryptedHex.length % 2 !== 0 ||
+      !/^[0-9a-fA-F]+$/.test(encryptedHex)
+    ) {
+      return text;
+    }
+
+    const iv = Buffer.from(ivHex, 'hex');
+    const encryptedText = Buffer.from(encryptedHex, 'hex');
+    const keyBuffers = getDecryptionKeyBuffers();
+
+    for (let i = 0; i < keyBuffers.length; i++) {
+      try {
+        const decipher = crypto.createDecipheriv('aes-256-cbc', keyBuffers[i], iv);
+        let decrypted = decipher.update(encryptedText);
+        decrypted = Buffer.concat([decrypted, decipher.final()]);
+        if (isValidDecryptedText(decrypted, i > 0)) {
+          return decrypted.toString('utf8');
+        }
+      } catch (keyErr) {
+        // Try next candidate key
+      }
+    }
+
+    return text;
   } catch (err) {
     return text;
   }

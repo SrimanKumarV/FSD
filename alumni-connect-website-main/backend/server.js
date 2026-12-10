@@ -251,11 +251,44 @@ app.get('/', (req, res) => {
   res.send('Alumni Portal Server is up and running!');
 });
 
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
+  const mongoState = mongoose.connection.readyState;
+  const mongoHealthy = mongoState === 1;
+  let redisStats = null;
+  try {
+    if (typeof cache.getDiagnostics === 'function') {
+      redisStats = await cache.getDiagnostics();
+    }
+  } catch (err) {
+    redisStats = { mode: 'unknown', connected: false, status: 'failing', error: err.message };
+  }
+
+  const mem = process.memoryUsage();
+  const os = require('os');
+  const overallStatus = mongoHealthy
+    ? (redisStats?.status === 'failing' ? 'degraded' : 'ok')
+    : 'degraded';
+
   res.status(200).json({
-    status: 'ok',
-    message: 'Alumnex Connect API is live',
+    status: overallStatus,
+    service: 'alumnex-backend',
+    instance: process.env.RENDER_SERVICE_NAME || process.env.RENDER_EXTERNAL_URL || os.hostname(),
+    externalUrl: process.env.RENDER_EXTERNAL_URL || null,
     uptime: process.uptime(),
+    uptimeSeconds: Math.round(process.uptime()),
+    nodeVersion: process.version,
+    memory: {
+      rssMb: Math.round(mem.rss / (1024 * 1024)),
+      heapUsedMb: Math.round(mem.heapUsed / (1024 * 1024)),
+      heapTotalMb: Math.round(mem.heapTotal / (1024 * 1024))
+    },
+    dependencies: {
+      mongodb: {
+        status: mongoHealthy ? 'healthy' : 'failing',
+        readyState: mongoState
+      },
+      redis: redisStats
+    },
     timestamp: new Date().toISOString()
   });
 });

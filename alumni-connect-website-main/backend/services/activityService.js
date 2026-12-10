@@ -590,10 +590,31 @@ async function getWeeklyAnalytics(userId, timezone = 'Asia/Kolkata') {
     };
   }
 
+  const categoryRollup = {
+    coding: { activeDays: 0, count: 0 },
+    learning: { activeDays: 0, count: 0 },
+    project: { activeDays: 0, count: 0 },
+    career: { activeDays: 0, count: 0 }
+  };
+
+  for (const day of days) {
+    for (const cat of ['coding', 'learning', 'project', 'career']) {
+      const catCount = day.categories?.[cat] || 0;
+      if (catCount > 0) {
+        categoryRollup[cat].activeDays += 1;
+        categoryRollup[cat].count += catCount;
+      }
+    }
+  }
+
   return {
     days,
     activeDaysCount,
     totalActivities: totalActivitiesThisWeek,
+    coding: categoryRollup.coding,
+    learning: categoryRollup.learning,
+    project: categoryRollup.project,
+    career: categoryRollup.career,
     period: { start: currentWeekDays[0], end: currentWeekDays[currentWeekDays.length - 1] },
     comparison
   };
@@ -993,7 +1014,62 @@ async function completeGoal(userId, goalId, timezone = 'Asia/Kolkata') {
 }
 
 async function getWeeklySummary(userId, timezone = 'Asia/Kolkata') {
-  return getWeeklyAnalytics(userId, timezone);
+  const [weekly, overallStreak, consistency, todaysPlan] = await Promise.all([
+    getWeeklyAnalytics(userId, timezone),
+    calculateOverallStreak(userId, timezone),
+    getConsistencyScore(userId, timezone),
+    getTodaysPlan(userId, timezone)
+  ]);
+
+  const startDate = weekly.period?.start;
+  const endDate = weekly.period?.end;
+
+  let weekRecords = [];
+  if (startDate && endDate) {
+    weekRecords = await ActivityRecord.find({
+      userId,
+      date: { $gte: startDate, $lte: endDate },
+      completed: true
+    })
+      .sort({ date: -1, createdAt: -1 })
+      .populate('goalId', 'title category platform')
+      .lean();
+  }
+
+  const distinctGoalIds = new Set(
+    weekRecords.filter(r => r.goalId?._id || r.goalId).map(r => (r.goalId._id || r.goalId).toString())
+  );
+
+  const highlightTitles = [];
+  const seenTitles = new Set();
+  for (const rec of weekRecords) {
+    const label = rec.sourceTitle || rec.title || rec.goalId?.title;
+    if (label && !seenTitles.has(label)) {
+      seenTitles.add(label);
+      highlightTitles.push({
+        title: label,
+        category: rec.category || rec.goalId?.category || 'coding',
+        date: rec.date
+      });
+      if (highlightTitles.length >= 5) break;
+    }
+  }
+
+  return {
+    ...weekly,
+    goalsCompleted: weekly.totalActivities || weekRecords.length,
+    distinctGoalsCompleted: distinctGoalIds.size,
+    currentStreak: overallStreak?.current || 0,
+    longestStreak: overallStreak?.longest || 0,
+    consistencyScore: consistency?.score ?? 0,
+    consistencyGrade: consistency?.grade || 'Starting',
+    todaysPlan: {
+      total: todaysPlan?.total || 0,
+      completed: todaysPlan?.completed || 0,
+      remaining: todaysPlan?.remaining || 0
+    },
+    recentHighlights: highlightTitles
+  };
 }
 
 module.exports = {

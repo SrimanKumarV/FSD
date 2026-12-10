@@ -14,15 +14,39 @@ const { notificationDispatcher, NOTIFICATION_TYPES } = require('../services/noti
 // @access  Private
 router.get('/', protect, async (req, res) => {
   try {
-    const { type, isRead, priority, page = 1, limit = 20, sort = 'latest' } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const { type, category, isRead, priority, page = 1, limit = 50, sort = 'latest' } = req.query;
+    const parsedLimit = Math.min(Math.max(1, parseInt(limit, 10) || 50), 200);
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+    const skip = (parsedPage - 1) * parsedLimit;
 
     let query = { recipient: req.user.id };
 
     // Filters
-    if (type) query.type = type;
+    if (type) query.type = String(type);
+    if (category === 'activity') {
+      query.$or = [
+        {
+          type: {
+            $in: [
+              'activity-reminder',
+              'activity-milestone',
+              'activity-streak-warning',
+              'activity-weekly-summary',
+              'streak-at-risk',
+              'streak-milestone',
+              'goal-reminder',
+              'goal-completed',
+              'weekly-activity-summary',
+              'dev-activity-update'
+            ]
+          }
+        },
+        { 'metadata.category': { $in: ['activity', 'streakAlert', 'milestoneAlert', 'dailyReminder', 'goalCompletion', 'weeklySummary', 'platformUpdates'] } },
+        { actionUrl: { $regex: '^/activity' } }
+      ];
+    }
     if (isRead !== undefined) query.isRead = isRead === 'true';
-    if (priority) query.priority = priority;
+    if (priority) query.priority = String(priority);
 
     // Sorting
     let sortOption = {};
@@ -46,7 +70,7 @@ router.get('/', protect, async (req, res) => {
     const notifications = await Notification.find(query)
       .populate('sender', 'name photo role')
       .skip(skip)
-      .limit(parseInt(limit))
+      .limit(parsedLimit)
       .sort(sortOption);
 
     const total = await Notification.countDocuments(query);
@@ -54,11 +78,11 @@ router.get('/', protect, async (req, res) => {
     res.json({
       notifications,
       pagination: {
-        current: parseInt(page),
-        pages: Math.ceil(total / parseInt(limit)),
+        current: parsedPage,
+        pages: Math.ceil(total / parsedLimit),
         total,
-        hasNext: parseInt(page) * parseInt(limit) < total,
-        hasPrev: parseInt(page) > 1
+        hasNext: parsedPage * parsedLimit < total,
+        hasPrev: parsedPage > 1
       }
     });
   } catch (error) {

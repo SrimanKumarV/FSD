@@ -228,38 +228,68 @@ const getStreakMilestoneTemplate = (user, milestone, streakType = 'activity') =>
  */
 const getWeeklyActivitySummaryTemplate = (user, summary = {}) => {
   const portalUrl = getPortalUrl();
+  const codingDays = summary.coding?.activeDays || 0;
+  const learningDays = summary.learning?.activeDays || 0;
+  const projectDays = summary.project?.activeDays || 0;
+  const careerDays = summary.career?.activeDays || 0;
+  const activeDaysCount = summary.activeDaysCount || 0;
+  const goalsCompleted = summary.goalsCompleted ?? summary.totalActivities ?? 0;
+  const longestStreak = summary.longestStreak || 0;
+  const currentStreak = summary.currentStreak || 0;
+  const consistencyScore = summary.consistencyScore ?? null;
+  const highlights = Array.isArray(summary.recentHighlights) ? summary.recentHighlights : [];
+  const percentChange = summary.comparison?.percentChange;
 
   return `
     <div style="${baseStyle}">
       <div style="${headerStyle}">
-        <h1 style="margin: 0; font-size: 22px; font-weight: 700;">📊 Your Weekly Activity Summary</h1>
+        <h1 style="margin: 0; font-size: 22px; font-weight: 700;">📊 Your Live Weekly Activity Summary</h1>
         <p style="margin: 8px 0 0 0; font-size: 14px; opacity: 0.9;">${summary.period?.start || ''} → ${summary.period?.end || ''}</p>
       </div>
       <div style="${bodyStyle}">
-        <p style="font-size: 15px; color: #374151; margin: 0 0 20px 0;">Hi <strong>${user.name}</strong>, here's how your week went:</p>
+        <p style="font-size: 15px; color: #374151; margin: 0 0 16px 0;">Hi <strong>${user.name}</strong>, here is your live Activity Intelligence summary for the week (${activeDaysCount}/7 active days):</p>
+
+        ${percentChange ? `
+          <div style="background: #eef2ff; border-left: 4px solid #4f46e5; padding: 10px 14px; border-radius: 0 8px 8px 0; margin-bottom: 16px; font-size: 13px; color: #312e81;">
+            Week-over-week change: <strong>${percentChange}</strong> compared to last week${consistencyScore !== null ? ` &bull; Consistency Score: <strong>${consistencyScore}/100</strong>` : ''}.
+          </div>
+        ` : (consistencyScore !== null ? `
+          <div style="background: #eef2ff; border-left: 4px solid #4f46e5; padding: 10px 14px; border-radius: 0 8px 8px 0; margin-bottom: 16px; font-size: 13px; color: #312e81;">
+            Consistency Score: <strong>${consistencyScore}/100</strong> (${summary.consistencyGrade || 'Active'}) &bull; Current Streak: <strong>${currentStreak} day${currentStreak === 1 ? '' : 's'}</strong>
+          </div>
+        ` : '')}
         
         <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
           <tr>
             <td style="padding: 12px; background: #eff6ff; border-radius: 8px 0 0 0; text-align: center; width: 50%;">
-              <div style="font-size: 24px; font-weight: 700; color: #1e40af;">${summary.coding?.activeDays || 0}/7</div>
-              <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">Coding Days</div>
+              <div style="font-size: 24px; font-weight: 700; color: #1e40af;">${codingDays}/7</div>
+              <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">Coding Days (${summary.coding?.count || 0} logs)</div>
             </td>
             <td style="padding: 12px; background: #f0fdf4; border-radius: 0 8px 0 0; text-align: center; width: 50%;">
-              <div style="font-size: 24px; font-weight: 700; color: #166534;">${summary.learning?.activeDays || 0}/7</div>
-              <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">Learning Days</div>
+              <div style="font-size: 24px; font-weight: 700; color: #166534;">${learningDays}/7</div>
+              <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">Learning Days (${summary.learning?.count || 0} logs)</div>
             </td>
           </tr>
           <tr>
             <td style="padding: 12px; background: #fef3c7; border-radius: 0 0 0 8px; text-align: center;">
-              <div style="font-size: 24px; font-weight: 700; color: #92400e;">${summary.goalsCompleted || 0}</div>
-              <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">Goals Completed</div>
+              <div style="font-size: 24px; font-weight: 700; color: #92400e;">${goalsCompleted}</div>
+              <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">Completed Activities (${projectDays + careerDays} proj/career days)</div>
             </td>
             <td style="padding: 12px; background: #faf5ff; border-radius: 0 0 8px 0; text-align: center;">
-              <div style="font-size: 24px; font-weight: 700; color: #7c3aed;">🔥 ${summary.longestStreak || 0}</div>
-              <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">Longest Streak</div>
+              <div style="font-size: 24px; font-weight: 700; color: #7c3aed;">🔥 ${currentStreak} / ${longestStreak}</div>
+              <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">Current / Best Streak</div>
             </td>
           </tr>
         </table>
+
+        ${highlights.length > 0 ? `
+          <div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px; margin-bottom: 20px;">
+            <p style="margin: 0 0 8px 0; font-size: 13px; font-weight: 700; color: #111827;">Recent Verified Highlights</p>
+            <ul style="margin: 0; padding-left: 18px; font-size: 13px; color: #374151; line-height: 1.6;">
+              ${highlights.map(item => `<li><strong>${item.title}</strong> (${item.date})</li>`).join('')}
+            </ul>
+          </div>
+        ` : ''}
         
         <div style="text-align: center; margin: 24px 0;">
           <a href="${portalUrl}/activity" style="${btnStyle}">View Full Activity Hub →</a>

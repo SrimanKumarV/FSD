@@ -74,10 +74,17 @@ const Admin = () => {
     { enabled: !!user }
   );
 
-  // Fetch users for management
+  // Fetch all matching users for User Management
   const { data: usersData, isLoading: usersLoading } = useQuery(
     ['admin-users', filters],
-    () => api.get('/admin/users', { params: filters }).then(res => res.data),
+    () => api.get('/admin/users', {
+      params: {
+        role: filters.role || undefined,
+        status: filters.status || undefined,
+        q: filters.search || undefined,
+        limit: 'all'
+      }
+    }).then(res => res.data),
     { enabled: !!user }
   );
 
@@ -554,6 +561,7 @@ const UsersTab = ({ data, loading, filters, setFilters, onApproveUser, onSuspend
             <option value="admin">Admin</option>
             <option value="alumni">Alumni</option>
             <option value="student">Student</option>
+            <option value="college">College</option>
           </select>
           <select
             value={filters.status}
@@ -577,7 +585,9 @@ const UsersTab = ({ data, loading, filters, setFilters, onApproveUser, onSuspend
       >
         <div className="px-6 py-5 border-b border-gray-200/50 dark:border-gray-700/50 flex justify-between items-center bg-white/30 dark:bg-gray-800/30">
           <h3 className="text-lg font-bold text-gray-900 dark:text-white">User Directory</h3>
-          <span className="text-sm text-gray-500 dark:text-gray-400">{data?.users?.length || 0} users found</span>
+          <span className="text-sm font-medium text-gray-500 dark:text-gray-400">
+            Showing {data?.users?.length || 0} of {data?.pagination?.total ?? (data?.users?.length || 0)} users
+          </span>
         </div>
         
         {loading ? (

@@ -51,10 +51,16 @@ const mockClient = {
   quit: async () => {}
 };
 
+const mockMetrics = { hits: 0, misses: 0, sets: 0, errors: 0 };
+
 const mockCache = {
   get: async (key) => {
     const item = cleanExpiredMemoryKey(key);
-    if (!item) return undefined;
+    if (!item) {
+      mockMetrics.misses++;
+      return undefined;
+    }
+    mockMetrics.hits++;
     try {
       return JSON.parse(item.value);
     } catch {
@@ -62,6 +68,7 @@ const mockCache = {
     }
   },
   set: async (key, value, ttl = 1800) => {
+    mockMetrics.sets++;
     memoryStore.set(key, {
       value: JSON.stringify(value),
       expiresAt: ttl ? Date.now() + ttl * 1000 : null
@@ -109,6 +116,22 @@ const mockCache = {
     }
     return false;
   },
+  getDiagnostics: async () => {
+    const totalLookups = mockMetrics.hits + mockMetrics.misses;
+    return {
+      mode: 'memory-fallback',
+      configured: false,
+      connected: true,
+      status: process.env.NODE_ENV === 'production' ? 'degraded' : 'healthy',
+      latencyMs: 0,
+      keysCount: memoryStore.size,
+      hits: mockMetrics.hits,
+      misses: mockMetrics.misses,
+      sets: mockMetrics.sets,
+      errors: mockMetrics.errors,
+      hitRatePercent: totalLookups > 0 ? Math.round((mockMetrics.hits / totalLookups) * 100) : 100
+    };
+  },
   client: mockClient
 };
 
@@ -142,20 +165,30 @@ const initRealRedis = () => {
     end
   `;
 
+  const redisMetrics = { hits: 0, misses: 0, sets: 0, errors: 0 };
+
   return {
     get: async (key) => {
       try {
         const value = await redisClient.get(key);
-        return value ? JSON.parse(value) : undefined;
+        if (!value) {
+          redisMetrics.misses++;
+          return undefined;
+        }
+        redisMetrics.hits++;
+        return JSON.parse(value);
       } catch (err) {
+        redisMetrics.errors++;
         return undefined;
       }
     },
     set: async (key, value, ttl = 1800) => {
       try {
         await redisClient.set(key, JSON.stringify(value), { EX: ttl });
+        redisMetrics.sets++;
         return true;
       } catch (err) {
+        redisMetrics.errors++;
         return false;
       }
     },
@@ -229,6 +262,46 @@ const initRealRedis = () => {
         console.warn(`[Cache] releaseLock error on key ${lockKey}:`, err.message);
         return false;
       }
+    },
+    getDiagnostics: async () => {
+      const configured = Boolean(process.env.REDIS_URL);
+      const isOpen = Boolean(redisClient.isReady || redisClient.isOpen);
+      const started = Date.now();
+      let pingOk = false;
+      let latencyMs = null;
+      let keysCount = null;
+      let lastError = null;
+
+      if (isOpen && typeof redisClient.ping === 'function') {
+        try {
+          const pong = await redisClient.ping();
+          latencyMs = Date.now() - started;
+          pingOk = pong === 'PONG' || Boolean(pong);
+          if (typeof redisClient.dbSize === 'function') {
+            keysCount = await redisClient.dbSize();
+          }
+        } catch (err) {
+          latencyMs = Date.now() - started;
+          lastError = err.message;
+          redisMetrics.errors++;
+        }
+      }
+
+      const totalLookups = redisMetrics.hits + redisMetrics.misses;
+      return {
+        mode: 'redis',
+        configured,
+        connected: pingOk,
+        status: pingOk ? 'healthy' : configured ? 'failing' : 'degraded',
+        latencyMs,
+        keysCount,
+        hits: redisMetrics.hits,
+        misses: redisMetrics.misses,
+        sets: redisMetrics.sets,
+        errors: redisMetrics.errors,
+        hitRatePercent: totalLookups > 0 ? Math.round((redisMetrics.hits / totalLookups) * 100) : 100,
+        lastError
+      };
     },
     client: redisClient
   };

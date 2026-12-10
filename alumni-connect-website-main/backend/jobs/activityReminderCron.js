@@ -407,7 +407,11 @@ const runWeeklySummaries = async () => {
 
         const summary = await getWeeklySummary(pref.userId, tz);
 
-        if (summary.goalsCompleted === 0 && summary.coding?.activeDays === 0 && summary.learning?.activeDays === 0) {
+        if (
+          (summary.goalsCompleted || 0) === 0 &&
+          (summary.totalActivities || 0) === 0 &&
+          (summary.activeDaysCount || 0) === 0
+        ) {
           results.skipped++;
           continue;
         }
@@ -416,7 +420,7 @@ const runWeeklySummaries = async () => {
           const html = getWeeklyActivitySummaryTemplate(user, summary);
           await sendEmail({
             email: user.email,
-            subject: '📊 Your Alumnex Weekly Activity Summary',
+            subject: `📊 Your Live Weekly Summary (${summary.activeDaysCount || 0}/7 Active Days, 🔥 ${summary.currentStreak || 0}d Streak)`,
             message: html
           });
         }
@@ -426,9 +430,9 @@ const runWeeklySummaries = async () => {
             recipient: pref.userId,
             type: 'activity-weekly-summary',
             title: '📊 Weekly Activity Summary',
-            content: `This week: ${summary.goalsCompleted} goals completed, ${summary.coding?.activeDays || 0}/7 coding days, ${summary.learning?.activeDays || 0}/7 learning days.`,
+            content: `This week: ${summary.activeDaysCount || 0}/7 active days, ${summary.goalsCompleted || 0} completions (${summary.coding?.activeDays || 0}/7 coding, ${summary.learning?.activeDays || 0}/7 learning), 🔥 ${summary.currentStreak || 0}d streak.`,
             priority: 'low',
-            metadata: { source: 'system', category: 'activity' },
+            metadata: { source: 'system', category: 'weeklySummary' },
             actionUrl: '/activity',
             dedupKey: summaryDedupKey
           });

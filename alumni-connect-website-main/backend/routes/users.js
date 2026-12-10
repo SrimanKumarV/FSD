@@ -117,20 +117,24 @@ router.get('/dashboard', protect, async (req, res) => {
 router.get('/search', protect, searchLimiter, async (req, res) => {
   try {
     const { q, role, industry, location, skills, company, country, college } = req.query;
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.min(Math.max(1, parseInt(req.query.limit) || 10), 50);
-    const skip = (page - 1) * limit;
+    const rawLimit = String(req.query.limit || '').trim().toLowerCase();
+    const fetchAll = rawLimit === 'all';
+    const page = fetchAll ? 1 : Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = fetchAll ? 0 : Math.min(Math.max(1, parseInt(req.query.limit, 10) || 100), 1000);
+    const skip = fetchAll ? 0 : (page - 1) * limit;
 
     const blockedIds = await getMutuallyBlockedUserIds(req.user);
     const excludedIds = [req.user.id, ...blockedIds];
 
     let query = { 
       _id: { $nin: excludedIds },
-      isVerified: true 
-    }; // Exclude current user, blocked accounts, and require verification
+      isVerified: true,
+      isActive: { $ne: false },
+      isSuspended: { $ne: true }
+    }; // Exclude current user, blocked, inactive, suspended, and unverified accounts
 
     const ALLOWED_ROLES = ['alumni', 'student', 'faculty', 'college', 'admin'];
-    if (role && typeof role === 'string' && ALLOWED_ROLES.includes(role)) {
+    if (role && typeof role === 'string' && role !== 'all' && ALLOWED_ROLES.includes(role)) {
       query.role = role;
     }
 
@@ -184,22 +188,27 @@ router.get('/search', protect, searchLimiter, async (req, res) => {
       }
     }
 
-    const users = await User.find(query)
+    let usersQuery = User.find(query)
       .select('-password')
-      .skip(skip)
-      .limit(limit)
       .sort({ name: 1 });
 
-    const total = await User.countDocuments(query);
+    if (!fetchAll && limit > 0) {
+      usersQuery = usersQuery.skip(skip).limit(limit);
+    }
+
+    const [users, total] = await Promise.all([
+      usersQuery,
+      User.countDocuments(query)
+    ]);
     const sanitizedUsers = users.map(u => (typeof u.getPublicProfile === 'function' ? u.getPublicProfile() : u));
 
     res.json({
       users: sanitizedUsers,
       pagination: {
         current: page,
-        pages: Math.ceil(total / limit),
+        pages: fetchAll || limit === 0 ? 1 : Math.ceil(total / limit),
         total,
-        hasNext: page * limit < total,
+        hasNext: !fetchAll && limit > 0 ? page * limit < total : false,
         hasPrev: page > 1
       }
     });

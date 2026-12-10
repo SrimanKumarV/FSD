@@ -1,8 +1,39 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { Bell, Check } from 'lucide-react';
+import { Bell, Check, Flame } from 'lucide-react';
 import { useNotifications } from '../contexts/NotificationContext';
 import { useNavigate } from 'react-router-dom';
+
+const ACTIVITY_NOTIFICATION_TYPES = new Set([
+  'activity-reminder',
+  'activity-milestone',
+  'activity-streak-warning',
+  'activity-weekly-summary',
+  'streak-at-risk',
+  'streak-milestone',
+  'goal-reminder',
+  'goal-completed',
+  'weekly-activity-summary',
+  'dev-activity-update'
+]);
+
+const ACTIVITY_METADATA_CATEGORIES = new Set([
+  'activity',
+  'streakAlert',
+  'milestoneAlert',
+  'dailyReminder',
+  'goalCompletion',
+  'weeklySummary',
+  'platformUpdates'
+]);
+
+export const isActivityIntelligenceNotification = (notification) => {
+  if (!notification) return false;
+  if (ACTIVITY_NOTIFICATION_TYPES.has(notification.type)) return true;
+  if (ACTIVITY_METADATA_CATEGORIES.has(notification.metadata?.category)) return true;
+  if (typeof notification.actionUrl === 'string' && notification.actionUrl.startsWith('/activity')) return true;
+  return false;
+};
 
 const Notifications = () => {
   const { 
@@ -17,14 +48,17 @@ const Notifications = () => {
 
   const TABS = [
     { id: 'all', label: 'All' },
+    { id: 'activity', label: 'Activity Intelligence' },
     { id: 'social', label: 'Social' },
     { id: 'chat', label: 'Chat' },
     { id: 'system', label: 'System' }
   ];
 
-  const filteredNotifications = notifications?.filter(notification => {
-    if (activeTab === 'all') return true;
-    switch (activeTab) {
+  const matchesTab = (notification, tabId) => {
+    if (tabId === 'all') return true;
+    switch (tabId) {
+      case 'activity':
+        return isActivityIntelligenceNotification(notification);
       case 'social':
         return [
           'forum-reply', 'forum-like', 'forum_reply',
@@ -32,7 +66,7 @@ const Notifications = () => {
           'connection-request', 'connection-accepted', 'profile-view'
         ].includes(notification.type);
       case 'chat':
-        return ['message-received'].includes(notification.type);
+        return ['message-received', 'chat-message'].includes(notification.type);
       case 'system':
         return [
           'system-announcement', 'admin-approval', 'admin-rejection',
@@ -42,10 +76,30 @@ const Notifications = () => {
       default:
         return true;
     }
-  }) || [];
+  };
+
+  const tabCounts = useMemo(() => {
+    const counts = { all: 0, activity: 0, social: 0, chat: 0, system: 0 };
+    (notifications || []).forEach((n) => {
+      counts.all += 1;
+      if (isActivityIntelligenceNotification(n)) counts.activity += 1;
+      if (matchesTab(n, 'social')) counts.social += 1;
+      if (matchesTab(n, 'chat')) counts.chat += 1;
+      if (matchesTab(n, 'system')) counts.system += 1;
+    });
+    return counts;
+  }, [notifications]);
+
+  const filteredNotifications = (notifications || []).filter((n) => matchesTab(n, activeTab));
+
   const handleNotificationClick = (notification) => {
     if (!notification.isRead) markAsRead(notification._id);
-    
+
+    if (isActivityIntelligenceNotification(notification)) {
+      navigate(notification.actionUrl || '/activity');
+      return;
+    }
+
     // Route based on notification type
     switch (notification.type) {
       case 'follow_request':
@@ -61,6 +115,7 @@ const Notifications = () => {
         navigate('/forum');
         break;
       case 'message-received':
+      case 'chat-message':
         navigate('/chat');
         break;
       case 'mentorship-request':
@@ -80,6 +135,9 @@ const Notifications = () => {
         navigate('/contests');
         break;
       default:
+        if (notification.actionUrl && notification.actionUrl.startsWith('/')) {
+          navigate(notification.actionUrl);
+        }
         break;
     }
   };
@@ -114,13 +172,25 @@ const Notifications = () => {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all duration-200 ${
+                className={`px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all duration-200 flex items-center gap-2 ${
                   activeTab === tab.id
                     ? 'bg-primary-600 text-white shadow-md'
                     : 'text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
                 }`}
               >
-                {tab.label}
+                {tab.id === 'activity' && <Flame className="w-3.5 h-3.5" />}
+                <span>{tab.label}</span>
+                {tabCounts[tab.id] > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 text-[11px] font-bold rounded-full ${
+                      activeTab === tab.id
+                        ? 'bg-white/20 text-white'
+                        : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
+                    }`}
+                  >
+                    {tabCounts[tab.id]}
+                  </span>
+                )}
               </button>
             ))}
           </div>

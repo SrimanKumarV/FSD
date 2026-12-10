@@ -32,10 +32,16 @@ const DefaultNetwork = () => {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Fetch users
+  // Fetch all users in selected category
   const { data, isLoading } = useQuery(
     ['network-users', debouncedSearch, activeTab],
-    () => api.get(`/users/search?q=${debouncedSearch}&role=${activeTab}`),
+    () => api.get('/users/search', {
+      params: {
+        q: debouncedSearch || undefined,
+        role: activeTab === 'all' ? undefined : activeTab,
+        limit: 'all'
+      }
+    }),
     {
       keepPreviousData: true
     }
@@ -292,15 +298,24 @@ const DefaultNetwork = () => {
             />
           </div>
           
-          <div className="max-w-md">
-            <Tabs 
-              tabs={[
-                { id: 'student', label: 'Students', icon: <GraduationCap size={16} /> },
-                { id: 'alumni', label: 'Alumni', icon: <Briefcase size={16} /> }
-              ]} 
-              activeTab={activeTab} 
-              onChange={setActiveTab} 
-            />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="max-w-xl">
+              <Tabs 
+                tabs={[
+                  { id: 'student', label: 'Students', icon: <GraduationCap size={16} /> },
+                  { id: 'alumni', label: 'Alumni', icon: <Briefcase size={16} /> },
+                  { id: 'college', label: 'Colleges', icon: <Building2 size={16} /> },
+                  { id: 'all', label: 'All Members', icon: <Globe size={16} /> }
+                ]} 
+                activeTab={activeTab} 
+                onChange={setActiveTab} 
+              />
+            </div>
+            {!isLoading && (
+              <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                Showing {data?.data?.users?.length || 0} of {data?.data?.pagination?.total ?? (data?.data?.users?.length || 0)} members
+              </span>
+            )}
           </div>
         </div>
       </div>

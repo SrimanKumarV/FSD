@@ -91,9 +91,44 @@ const getWeeklyEngagementTemplate = (recipient, data = {}, isInactive = false, d
   const firstName = (recipient.name || 'there').split(' ')[0];
   const role = recipient.role || 'student';
   const roleName = role.charAt(0).toUpperCase() + role.slice(1);
-  const { recentJobs = [], recentProjects = [], upcomingEvents = [], featuredMentors = [] } = data;
+  const { recentJobs = [], recentProjects = [], upcomingEvents = [], featuredMentors = [], personalDigest = null } = data;
 
   const dateStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const ws = personalDigest?.weeklySummary || null;
+  const unreadNotifications = personalDigest?.unreadNotifications ?? 0;
+  const unreadMessages = personalDigest?.unreadMessages ?? 0;
+  const pendingFollowRequests = personalDigest?.pendingFollowRequests ?? 0;
+  const newJobsSinceVisit = personalDigest?.newJobsSinceVisit ?? recentJobs.length;
+  const newCollegePeers = personalDigest?.newCollegePeers ?? 0;
+  const missingFields = personalDigest?.missingProfileFields || [];
+
+  const lastSeenText = personalDigest?.lastActiveAt
+    ? new Date(personalDigest.lastActiveAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    : 'recent sign-in';
+
+  // Live action items derived from real account state (not static text)
+  const liveActions = [];
+  if (unreadMessages > 0) {
+    liveActions.push(`<strong>${unreadMessages} Unread Message${unreadMessages === 1 ? '' : 's'}:</strong> You have pending messages in <a href="${portalUrl}/chat" style="color:#4f46e5;">Chat</a>.`);
+  }
+  if (pendingFollowRequests > 0) {
+    liveActions.push(`<strong>${pendingFollowRequests} Pending Follow Request${pendingFollowRequests === 1 ? '' : 's'}:</strong> Respond to peers waiting in your <a href="${portalUrl}/network" style="color:#4f46e5;">Network</a>.`);
+  }
+  if (ws?.todaysPlan?.remaining > 0) {
+    liveActions.push(`<strong>${ws.todaysPlan.remaining} Goal${ws.todaysPlan.remaining === 1 ? '' : 's'} Remaining Today:</strong> Complete today's plan in <a href="${portalUrl}/activity" style="color:#4f46e5;">Activity Hub</a> to keep your ${ws.currentStreak || 0}-day streak going.`);
+  }
+  if (missingFields.length > 0) {
+    liveActions.push(`<strong>Profile Incomplete:</strong> Add your ${missingFields.join(', ')} in <a href="${portalUrl}/profile" style="color:#4f46e5;">Profile</a> so peers and mentors can find you.`);
+  }
+  if (newJobsSinceVisit > 0) {
+    liveActions.push(`<strong>${newJobsSinceVisit} New Job &amp; Internship Opening${newJobsSinceVisit === 1 ? '' : 's'}:</strong> Browse fresh listings on the <a href="${portalUrl}/jobs" style="color:#4f46e5;">Job Board</a>.`);
+  }
+  if (upcomingEvents.length > 0) {
+    liveActions.push(`<strong>${upcomingEvents.length} Upcoming Event${upcomingEvents.length === 1 ? '' : 's'}:</strong> Next up is "${upcomingEvents[0].title}".`);
+  }
+  if (liveActions.length === 0) {
+    liveActions.push(`Explore ${featuredMentors.length > 0 ? `${featuredMentors.length} active alumni mentors` : 'the community directory'} and check this week's discussions on the <a href="${portalUrl}/forum" style="color:#4f46e5;">Forum</a>.`);
+  }
 
   return `
 <!DOCTYPE html>
@@ -113,9 +148,9 @@ const getWeeklyEngagementTemplate = (recipient, data = {}, isInactive = false, d
           <!-- Header Banner -->
           <tr>
             <td style="background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%); padding: 36px 30px; text-align: center; color: #ffffff;">
-              <div style="font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; opacity: 0.9; margin-bottom: 6px;">Alumnex Connect • Weekly Pulse</div>
-              <h1 style="margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.5px; color: #ffffff;">🎓 Stay Connected & Keep Growing</h1>
-              <p style="margin: 8px 0 0 0; font-size: 14px; opacity: 0.85;">Edition: ${dateStr}</p>
+              <div style="font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; opacity: 0.9; margin-bottom: 6px;">Alumnex Connect • Live Weekly Pulse</div>
+              <h1 style="margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.5px; color: #ffffff;">🎓 Your Personal Network &amp; Activity Catch-Up</h1>
+              <p style="margin: 8px 0 0 0; font-size: 14px; opacity: 0.85;">${dateStr}</p>
             </td>
           </tr>
 
@@ -127,49 +162,61 @@ const getWeeklyEngagementTemplate = (recipient, data = {}, isInactive = false, d
               </p>
 
               ${isInactive ? `
-              <!-- Inactivity Notice Banner -->
+              <!-- Live Inactivity Notice Banner -->
               <div style="background-color: #eff6ff; border-left: 4px solid #3b82f6; border-radius: 8px; padding: 16px 18px; margin-bottom: 24px;">
                 <p style="margin: 0; font-size: 15px; font-weight: 700; color: #1e40af;">
-                  👋 We noticed you haven't visited Alumnex Connect in ${daysInactive >= 7 ? `${daysInactive} days` : 'over a week'}!
+                  👋 You have been away for ${daysInactive} day${daysInactive === 1 ? '' : 's'} (last active ${lastSeenText})
                 </p>
-                <p style="margin: 6px 0 0 0; font-size: 14px; color: #3b82f6; line-height: 1.5;">
-                  Your peer network and alumni community have been actively sharing new opportunities, project updates, and career advice. Take a moment to catch up on what you've missed!
+                <p style="margin: 6px 0 0 0; font-size: 14px; color: #1d4ed8; line-height: 1.5;">
+                  While you were away: <strong>${newJobsSinceVisit}</strong> new job/internship openings, <strong>${unreadMessages}</strong> unread message${unreadMessages === 1 ? '' : 's'}, <strong>${unreadNotifications}</strong> unread notification${unreadNotifications === 1 ? '' : 's'}${newCollegePeers > 0 ? `, and <strong>${newCollegePeers}</strong> new peers from ${recipient.college}` : ''}.
                 </p>
               </div>
               ` : `
-              <!-- Active User Greeting -->
+              <!-- Live Active User Pulse -->
               <div style="background-color: #f0fdf4; border-left: 4px solid #22c55e; border-radius: 8px; padding: 14px 18px; margin-bottom: 24px;">
                 <p style="margin: 0; font-size: 14px; color: #166534; line-height: 1.5;">
-                  ⚡ Here is your curated weekly digest with active opportunities, community highlights, and suggestions tailored for your <strong>${roleName}</strong> journey.
+                  ⚡ Here is your live <strong>${roleName}</strong> digest: <strong>${unreadNotifications}</strong> unread alert${unreadNotifications === 1 ? '' : 's'}, <strong>${unreadMessages}</strong> unread message${unreadMessages === 1 ? '' : 's'}, and <strong>${newJobsSinceVisit}</strong> new opportunities since your last visit.
                 </p>
               </div>
               `}
 
-              <!-- Personalized Suggestions & Reminders Section -->
-              <div style="background: #f8fafc; border-radius: 12px; padding: 20px; border: 1px solid #e2e8f0; margin-bottom: 26px;">
-                <h3 style="margin: 0 0 14px 0; font-size: 16px; color: #0f172a; font-weight: 700; display: flex; align-items: center;">
-                  📌 Smart Reminders & Suggestions for You
+              ${ws ? `
+              <!-- Live Weekly Activity Intelligence Scorecard -->
+              <div style="margin-bottom: 24px;">
+                <h3 style="margin: 0 0 10px 0; font-size: 15px; color: #0f172a; font-weight: 700;">
+                  🔥 Live Activity Intelligence Summary (${ws.period?.start || ''} → ${ws.period?.end || ''})
                 </h3>
-                
-                ${role === 'student' ? `
-                <ul style="margin: 0; padding-left: 20px; color: #334155; font-size: 14px; line-height: 1.7;">
-                  <li><strong>Connect with Alumni Mentors:</strong> Get 1-on-1 interview advice, resume feedback, and career guidance from senior alumni.</li>
-                  <li><strong>Explore the Job & Internship Board:</strong> Alumni regularly post exclusive internships and entry-level referrals.</li>
-                  <li><strong>Contest Arena & Leaderboard:</strong> Solve programming contests, complete mandatory tasks, and boost your campus ranking.</li>
-                  <li><strong>Keep Your Profile Updated:</strong> Make sure your skills, GitHub link, and resume are current so mentors and recruiters can discover you.</li>
+                <table width="100%" cellspacing="6" cellpadding="0" style="border-collapse: separate;">
+                  <tr>
+                    <td style="background:#eef2ff; padding:12px; border-radius:10px; text-align:center; width:25%;">
+                      <div style="font-size:20px; font-weight:800; color:#4338ca;">${ws.activeDaysCount || 0}/7</div>
+                      <div style="font-size:11px; color:#475569; margin-top:2px;">Active Days</div>
+                    </td>
+                    <td style="background:#ecfdf5; padding:12px; border-radius:10px; text-align:center; width:25%;">
+                      <div style="font-size:20px; font-weight:800; color:#047857;">${ws.goalsCompleted || 0}</div>
+                      <div style="font-size:11px; color:#475569; margin-top:2px;">Activities</div>
+                    </td>
+                    <td style="background:#fffbeb; padding:12px; border-radius:10px; text-align:center; width:25%;">
+                      <div style="font-size:20px; font-weight:800; color:#b45309;">${ws.currentStreak || 0}d</div>
+                      <div style="font-size:11px; color:#475569; margin-top:2px;">Current Streak</div>
+                    </td>
+                    <td style="background:#faf5ff; padding:12px; border-radius:10px; text-align:center; width:25%;">
+                      <div style="font-size:20px; font-weight:800; color:#7e22ce;">${ws.consistencyScore ?? 0}/100</div>
+                      <div style="font-size:11px; color:#475569; margin-top:2px;">Consistency</div>
+                    </td>
+                  </tr>
+                </table>
+              </div>
+              ` : ''}
+
+              <!-- Live Personalized Actions -->
+              <div style="background: #f8fafc; border-radius: 12px; padding: 20px; border: 1px solid #e2e8f0; margin-bottom: 26px;">
+                <h3 style="margin: 0 0 12px 0; font-size: 16px; color: #0f172a; font-weight: 700;">
+                  📌 Live Action Items for Your Account
+                </h3>
+                <ul style="margin: 0; padding-left: 20px; color: #334155; font-size: 14px; line-height: 1.75;">
+                  ${liveActions.map(item => `<li>${item}</li>`).join('')}
                 </ul>
-                ` : role === 'alumni' ? `
-                <ul style="margin: 0; padding-left: 20px; color: #334155; font-size: 14px; line-height: 1.7;">
-                  <li><strong>Support a Junior:</strong> Check if any students in your department requested mentorship or have questions about industry transitions.</li>
-                  <li><strong>Post an Opportunity:</strong> Hiring at your company? Post an internship or referral to help talented students from your alma mater.</li>
-                  <li><strong>Alumni Directory:</strong> Reconnect with batchmates from your graduation year and grow your professional circle.</li>
-                </ul>
-                ` : `
-                <ul style="margin: 0; padding-left: 20px; color: #334155; font-size: 14px; line-height: 1.7;">
-                  <li><strong>Monitor Campus Growth:</strong> Review new alumni registrations and pending verification requests.</li>
-                  <li><strong>Institutional Events:</strong> Share campus workshops, webinars, and placement updates with students.</li>
-                </ul>
-                `}
               </div>
 
               ${recentJobs && recentJobs.length > 0 ? `

@@ -87,6 +87,21 @@ router.get('/timeline', protect, async (req, res) => {
 // ANALYTICS & HEATMAP
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+// @desc    Get live weekly activity summary
+// @route   GET /api/activity/weekly-summary
+// @access  Private
+router.get('/weekly-summary', protect, async (req, res) => {
+  try {
+    const prefs = await ReminderPreference.findOne({ userId: req.user._id });
+    const timezone = prefs?.timezone || 'Asia/Kolkata';
+    const summary = await activityService.getWeeklySummary(req.user._id, timezone);
+    res.json({ success: true, summary });
+  } catch (error) {
+    console.error('[Activity] Weekly summary error:', error.message);
+    return sendUserSafeError(res, error, { provider: 'activity-hub', operation: 'weekly-summary', userId: req.user._id });
+  }
+});
+
 // @desc    Get detailed activity analytics and heatmap
 // @route   GET /api/activity/analytics
 // @access  Private
@@ -605,32 +620,51 @@ router.get('/admin/analytics', protect, admin, async (req, res) => {
 // ADMIN — TEST EMAIL
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-// @desc    Send a test activity reminder email (admin only)
+// @desc    Send a live activity summary or reminder email (admin only)
 // @route   POST /api/activity/admin/test-email
 // @access  Private (Admin)
 router.post('/admin/test-email', protect, admin, async (req, res) => {
   try {
     const sendEmail = require('../utils/sendEmail');
-    const { getDailyReminderTemplate } = require('../utils/activityEmailTemplates');
+    const {
+      getDailyReminderTemplate,
+      getWeeklyActivitySummaryTemplate
+    } = require('../utils/activityEmailTemplates');
 
-    const testGoals = [
-      { title: 'Complete one LeetCode problem', target: 'Easy or Medium' },
-      { title: 'Duolingo daily lesson', target: '15 minutes' },
-      { title: 'Review DBMS notes', target: '30 minutes' }
-    ];
+    const prefs = await ReminderPreference.findOne({ userId: req.user._id }).lean();
+    const timezone = prefs?.timezone || 'Asia/Kolkata';
+    const emailType = req.body?.type || 'weekly-summary';
 
-    const html = getDailyReminderTemplate(req.user, testGoals, { currentStreak: 7 });
+    if (emailType === 'daily-reminder') {
+      const [todaysPlan, overallStreak] = await Promise.all([
+        activityService.getTodaysPlan(req.user._id, timezone),
+        activityService.calculateOverallStreak(req.user._id, timezone)
+      ]);
+      const pendingGoals = (todaysPlan.goals || [])
+        .filter(g => !g.completed)
+        .map(g => ({ title: g.title, target: g.target || `${g.estimatedMinutes || 20} mins` }));
+      const html = getDailyReminderTemplate(req.user, pendingGoals, { currentStreak: overallStreak?.current || 0 });
+      const result = await sendEmail({
+        email: req.user.email,
+        subject: `🔔 Live Daily Activity Reminder (${pendingGoals.length} Pending)`,
+        message: html
+      });
+      return res.json({ message: 'Live daily reminder email sent successfully', result, pendingCount: pendingGoals.length });
+    }
+
+    const summary = await activityService.getWeeklySummary(req.user._id, timezone);
+    const html = getWeeklyActivitySummaryTemplate(req.user, summary);
 
     const result = await sendEmail({
       email: req.user.email,
-      subject: '🔔 [TEST] Your Alumnex Daily Activity Reminder',
+      subject: `📊 Your Live Weekly Activity Summary (${summary.activeDaysCount || 0}/7 Active Days)`,
       message: html
     });
 
-    res.json({ message: 'Test email sent successfully', result });
+    res.json({ message: 'Live weekly activity summary email sent successfully', result, summary });
   } catch (error) {
     console.error('[Activity] Test email error:', error.message);
-    res.status(500).json({ message: 'Failed to send test email', error: error.message });
+    res.status(500).json({ message: 'Failed to send live activity email', error: error.message });
   }
 });
 

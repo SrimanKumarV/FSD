@@ -25,12 +25,18 @@ const StitchNetwork = () => {
   }, [searchQuery]);
 
   // Determine role filter based on active tab
-  const roleFilter = activeTab === 'startup' ? '' : activeTab;
+  const roleFilter = (activeTab === 'startup' || activeTab === 'all') ? '' : activeTab;
 
-  // Fetch users
+  // Fetch all users in selected category
   const { data, isLoading } = useQuery(
-    ['network-users', debouncedSearch, roleFilter],
-    () => api.get(`/users/search?q=${debouncedSearch}&role=${roleFilter}`),
+    ['network-users', debouncedSearch, roleFilter, activeTab],
+    () => api.get('/users/search', {
+      params: {
+        q: debouncedSearch || undefined,
+        role: roleFilter || undefined,
+        limit: 'all'
+      }
+    }),
     {
       keepPreviousData: true
     }
@@ -107,24 +113,33 @@ const StitchNetwork = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 overflow-x-auto pb-2 custom-scrollbar">
-        {[
-          ['student', '🎓 Student Network'],
-          ['alumni', '👔 Alumni Network'],
-          ['startup', '🚀 Startup & Business Network']
-        ].map(([key, label]) => (
-          <button
-            key={key}
-            onClick={() => setActiveTab(key)}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap"
-            style={activeTab === key
-              ? { background:'linear-gradient(135deg,#2563eb,#7c3aed)', color:'#fff', boxShadow:'0 4px 15px rgba(37,99,235,0.35)' }
-              : { background:'rgba(255,255,255,0.06)', color:'rgba(241,245,249,0.65)', border:'1px solid rgba(255,255,255,0.09)' }
-            }
-          >
-            {label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-2 overflow-x-auto pb-2 custom-scrollbar">
+          {[
+            ['student', '🎓 Student Network'],
+            ['alumni', '👔 Alumni Network'],
+            ['college', '🏛️ Colleges'],
+            ['startup', '🚀 Startup & Business Network'],
+            ['all', '🌐 All Members']
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => setActiveTab(key)}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap"
+              style={activeTab === key
+                ? { background:'linear-gradient(135deg,#2563eb,#7c3aed)', color:'#fff', boxShadow:'0 4px 15px rgba(37,99,235,0.35)' }
+                : { background:'rgba(255,255,255,0.06)', color:'rgba(241,245,249,0.65)', border:'1px solid rgba(255,255,255,0.09)' }
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {!isLoading && (
+          <span className="text-xs font-semibold text-on-surface-variant">
+            Showing {data?.data?.users?.length || 0} of {data?.data?.pagination?.total ?? (data?.data?.users?.length || 0)} members
+          </span>
+        )}
       </div>
       
       {/* Search & Filters Container */}

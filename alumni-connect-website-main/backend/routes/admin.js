@@ -66,24 +66,46 @@ router.get('/dashboard', [protect, admin], async (req, res) => {
 router.get('/users', [protect, admin], async (req, res) => {
   try {
     const {
-      role, status, isApproved, isVerified, q, page = 1, limit = 20, sort = 'newest'
+      role, status, isApproved, isVerified, q, search, page = 1, limit = 'all', sort = 'newest'
     } = req.query;
 
     let query = {};
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const rawLimit = String(limit || 'all').trim().toLowerCase();
+    const fetchAll = rawLimit === 'all';
+    const parsedPage = fetchAll ? 1 : Math.max(1, parseInt(page, 10) || 1);
+    const parsedLimit = fetchAll ? 0 : Math.min(Math.max(1, parseInt(limit, 10) || 100), 1000);
+    const skip = fetchAll ? 0 : (parsedPage - 1) * parsedLimit;
 
     // Filters
-    if (role) query.role = role;
-    if (status) query.status = status;
+    const ALLOWED_ROLES = ['alumni', 'student', 'faculty', 'college', 'admin'];
+    if (role && typeof role === 'string' && ALLOWED_ROLES.includes(role)) {
+      query.role = role;
+    }
+
+    if (status && typeof status === 'string') {
+      if (status === 'suspended') {
+        query.isSuspended = true;
+      } else if (status === 'pending') {
+        query.isApproved = false;
+      } else if (status === 'active') {
+        query.isSuspended = { $ne: true };
+        query.isActive = { $ne: false };
+      } else if (['online', 'offline', 'away'].includes(status)) {
+        query.status = status;
+      }
+    }
+
     if (isApproved !== undefined) query.isApproved = isApproved === 'true';
     if (isVerified !== undefined) query.isVerified = isVerified === 'true';
 
-    // Search query
-    if (q && typeof q === 'string') {
-      const safeQ = escapeRegex(q.trim());
+    // Search query (accept both q and search parameters)
+    const searchQuery = typeof q === 'string' && q.trim() ? q : (typeof search === 'string' ? search : '');
+    if (searchQuery.trim()) {
+      const safeQ = escapeRegex(searchQuery.trim());
       query.$or = [
         { name: { $regex: safeQ, $options: 'i' } },
         { email: { $regex: safeQ, $options: 'i' } },
+        { college: { $regex: safeQ, $options: 'i' } },
         { 'alumniInfo.company': { $regex: safeQ, $options: 'i' } },
         { 'alumniInfo.industry': { $regex: safeQ, $options: 'i' } }
       ];
@@ -108,22 +130,27 @@ router.get('/users', [protect, admin], async (req, res) => {
         sortOption = { createdAt: -1 };
     }
 
-    const users = await User.find(query)
-      .select('-password')
-      .skip(skip)
-      .limit(parseInt(limit))
+    let usersQuery = User.find(query)
+      .select('-password -resetPasswordOtp -resetPasswordExpires -resetPasswordOtpAttempts -verificationOtp -verificationOtpExpires -verificationOtpAttempts -twoFactorOtp -twoFactorOtpExpires -twoFactorOtpAttempts -deleteAccountOtp -deleteAccountExpires -deleteAccountOtpAttempts')
       .sort(sortOption);
 
-    const total = await User.countDocuments(query);
+    if (!fetchAll && parsedLimit > 0) {
+      usersQuery = usersQuery.skip(skip).limit(parsedLimit);
+    }
+
+    const [users, total] = await Promise.all([
+      usersQuery,
+      User.countDocuments(query)
+    ]);
 
     res.json({
       users,
       pagination: {
-        current: parseInt(page),
-        pages: Math.ceil(total / parseInt(limit)),
+        current: parsedPage,
+        pages: fetchAll || parsedLimit === 0 ? 1 : Math.ceil(total / parsedLimit),
         total,
-        hasNext: parseInt(page) * parseInt(limit) < total,
-        hasPrev: parseInt(page) > 1
+        hasNext: !fetchAll && parsedLimit > 0 ? parsedPage * parsedLimit < total : false,
+        hasPrev: parsedPage > 1
       }
     });
   } catch (error) {
@@ -854,8 +881,49 @@ router.post('/trigger-weekly-engagement', [protect, admin], async (req, res) => 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 const incidentService = require('../services/incidentService');
+const fleetMonitorService = require('../services/fleetMonitorService');
 const AdminIncident = require('../models/AdminIncident');
 const { redactSensitiveData } = require('../utils/errorClassification');
+
+/**
+ * @desc    Probe and monitor all 3 backend servers, Redis caches, and frontend server
+ * @route   GET /api/admin/fleet-health
+ * @access  Private (Admin only)
+ */
+router.get('/fleet-health', [protect, admin], async (req, res) => {
+  try {
+    const fleet = await fleetMonitorService.getFleetHealth({
+      currentHost: req.get('host'),
+      protocol: req.headers['x-forwarded-proto'] || req.protocol || 'https'
+    });
+    res.json({ success: true, ...fleet });
+  } catch (error) {
+    console.error('[Admin] Error probing fleet health:', error);
+    res.status(500).json({ success: false, message: 'Failed to retrieve fleet monitoring telemetry' });
+  }
+});
+
+/**
+ * @desc    Run an immediate on-demand probe across the infrastructure fleet
+ * @route   POST /api/admin/fleet-health/probe
+ * @access  Private (Admin only)
+ */
+router.post('/fleet-health/probe', [protect, admin], async (req, res) => {
+  try {
+    const fleet = await fleetMonitorService.getFleetHealth({
+      currentHost: req.get('host'),
+      protocol: req.headers['x-forwarded-proto'] || req.protocol || 'https'
+    });
+    res.json({
+      success: true,
+      message: `Live fleet probe complete (${fleet.summary.backendsHealthy}/${fleet.summary.backendsTotal} backends healthy)`,
+      ...fleet
+    });
+  } catch (error) {
+    console.error('[Admin] Error during manual fleet probe:', error);
+    res.status(500).json({ success: false, message: 'Failed to execute live fleet probe' });
+  }
+});
 
 /**
  * @desc    Get overall System Health and status across all external integrations
@@ -985,6 +1053,17 @@ router.post('/system-health/test-integration', [protect, admin], async (req, res
         healthy: isConnected,
         readyState: mongoose.connection.readyState,
         message: isConnected ? 'MongoDB connected and operational' : 'MongoDB connection not ready'
+      };
+    } else if (provider === 'redis') {
+      const cache = require('../utils/cache');
+      const diag = typeof cache.getDiagnostics === 'function' ? await cache.getDiagnostics() : { status: 'unknown' };
+      result = {
+        provider,
+        healthy: diag.status === 'healthy',
+        ...diag,
+        message: diag.mode === 'redis'
+          ? (diag.connected ? `Redis PING succeeded (${diag.latencyMs}ms)` : 'Redis configured but disconnected')
+          : 'Running in local in-memory fallback cache mode'
       };
     }
 

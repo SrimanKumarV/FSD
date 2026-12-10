@@ -3,8 +3,84 @@ const User = require('../models/User');
 const Project = require('../models/Project');
 const Job = require('../models/Job');
 const Event = require('../models/Event');
+const Notification = require('../models/Notification');
+const Message = require('../models/Message');
+const ReminderPreference = require('../models/ReminderPreference');
+const activityService = require('../services/activityService');
 const sendEmail = require('../utils/sendEmail');
 const { getWeeklyEngagementTemplate } = require('../utils/emailTemplates');
+
+/**
+ * Build live per-user telemetry for weekly & inactivity digest emails
+ */
+async function buildLivePersonalDigest(user, sinceDate, dynamicData) {
+  if (!user?._id) {
+    return {
+      isLiveUser: false,
+      unreadNotifications: 0,
+      unreadMessages: 0,
+      pendingFollowRequests: 0,
+      newJobsSinceVisit: dynamicData.newJobsThisWeekCount || dynamicData.recentJobs?.length || 0,
+      newProjectsSinceVisit: dynamicData.newProjectsThisWeekCount || dynamicData.recentProjects?.length || 0,
+      upcomingEventsCount: dynamicData.upcomingEvents?.length || 0,
+      newCollegePeers: 0,
+      weeklySummary: null,
+      missingProfileFields: []
+    };
+  }
+
+  const prefs = await ReminderPreference.findOne({ userId: user._id }).select('timezone').lean();
+  const tz = prefs?.timezone || 'Asia/Kolkata';
+
+  const [
+    unreadNotifications,
+    unreadMessages,
+    newJobsSinceVisit,
+    newProjectsSinceVisit,
+    newCollegePeers,
+    weeklySummary
+  ] = await Promise.all([
+    Notification.countDocuments({ recipient: user._id, isRead: false }),
+    Message.countDocuments({
+      receiver: user._id,
+      isGlobal: { $ne: true },
+      'readBy.user': { $ne: user._id },
+      isDeleted: { $ne: true }
+    }),
+    Job.countDocuments({ status: 'active', createdAt: { $gte: sinceDate } }),
+    Project.countDocuments({ createdAt: { $gte: sinceDate } }),
+    user.college
+      ? User.countDocuments({
+          _id: { $ne: user._id },
+          college: user.college,
+          isActive: true,
+          createdAt: { $gte: sinceDate }
+        })
+      : Promise.resolve(0),
+    activityService.getWeeklySummary(user._id, tz).catch(() => null)
+  ]);
+
+  const missingProfileFields = [];
+  if (!user.department) missingProfileFields.push('department');
+  if (!Array.isArray(user.skills) || user.skills.length === 0) missingProfileFields.push('skills');
+  if (!user.bio || !user.bio.trim()) missingProfileFields.push('bio');
+
+  return {
+    isLiveUser: true,
+    lastActiveAt: user.lastActive || null,
+    unreadNotifications,
+    unreadMessages,
+    pendingFollowRequests: Array.isArray(user.followRequests) ? user.followRequests.length : 0,
+    connectionsCount: Array.isArray(user.connections) ? user.connections.length : 0,
+    followersCount: Array.isArray(user.followers) ? user.followers.length : 0,
+    newJobsSinceVisit,
+    newProjectsSinceVisit,
+    upcomingEventsCount: dynamicData.upcomingEvents?.length || 0,
+    newCollegePeers,
+    weeklySummary,
+    missingProfileFields
+  };
+}
 
 /**
  * Run the weekly engagement & inactivity digest job
@@ -42,50 +118,22 @@ const runWeeklyEngagementJob = async ({
     const oneWeekAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
     const sixDaysAgo = new Date(now - 6 * 24 * 60 * 60 * 1000);
 
-    // 1. Fetch dynamic platform highlights
-    // Active jobs (prefer recent, fallback to latest active)
-    let recentJobs = await Job.find({ status: 'active', createdAt: { $gte: oneWeekAgo } })
-      .sort({ createdAt: -1 })
-      .limit(3)
-      .lean();
+    // 1. Fetch live platform highlights
+    let [recentJobs, newJobsThisWeekCount, recentProjects, newProjectsThisWeekCount, upcomingEvents, featuredMentors] = await Promise.all([
+      Job.find({ status: 'active', createdAt: { $gte: oneWeekAgo } }).sort({ createdAt: -1 }).limit(3).lean(),
+      Job.countDocuments({ status: 'active', createdAt: { $gte: oneWeekAgo } }),
+      Project.find({ createdAt: { $gte: oneWeekAgo } }).populate('user', 'name').sort({ createdAt: -1 }).limit(3).lean(),
+      Project.countDocuments({ createdAt: { $gte: oneWeekAgo } }),
+      Event.find({ status: 'published', startDate: { $gte: new Date() } }).sort({ startDate: 1 }).limit(3).lean(),
+      User.find({ role: 'alumni', 'alumniInfo.availableForMentorship': true }).select('name department alumniInfo').limit(3).lean()
+    ]);
+
     if (recentJobs.length === 0) {
-      recentJobs = await Job.find({ status: 'active' })
-        .sort({ createdAt: -1 })
-        .limit(3)
-        .lean();
+      recentJobs = await Job.find({ status: 'active' }).sort({ createdAt: -1 }).limit(3).lean();
     }
-
-    // Projects (prefer recent, fallback to latest)
-    let recentProjects = await Project.find({ createdAt: { $gte: oneWeekAgo } })
-      .populate('user', 'name')
-      .sort({ createdAt: -1 })
-      .limit(3)
-      .lean();
     if (recentProjects.length === 0) {
-      recentProjects = await Project.find()
-        .populate('user', 'name')
-        .sort({ createdAt: -1 })
-        .limit(3)
-        .lean();
+      recentProjects = await Project.find().populate('user', 'name').sort({ createdAt: -1 }).limit(3).lean();
     }
-
-    // Upcoming published events
-    const upcomingEvents = await Event.find({ 
-      status: 'published', 
-      startDate: { $gte: new Date() } 
-    })
-      .sort({ startDate: 1 })
-      .limit(3)
-      .lean();
-
-    // Featured mentors
-    const featuredMentors = await User.find({ 
-      role: 'alumni', 
-      'alumniInfo.availableForMentorship': true 
-    })
-      .select('name department alumniInfo')
-      .limit(3)
-      .lean();
 
     const envUrl = process.env.PORTAL_URL || process.env.FRONTEND_URL;
     let portalUrl = 'https://alumnex-connect.onrender.com';
@@ -97,7 +145,9 @@ const runWeeklyEngagementJob = async ({
 
     const dynamicData = {
       recentJobs,
+      newJobsThisWeekCount,
       recentProjects,
+      newProjectsThisWeekCount,
       upcomingEvents,
       featuredMentors,
       portalUrl
@@ -109,19 +159,20 @@ const runWeeklyEngagementJob = async ({
     if (testEmail) {
       query.email = testEmail.toLowerCase().trim();
     } else {
-      // Respect user's weekly digest preference (default is true if not explicitly set to false)
       query['emailPreferences.weeklyDigest'] = { $ne: false };
     }
 
-    let users = await User.find(query).select('name email role lastActive lastEngagementEmailSent emailPreferences college department');
+    let users = await User.find(query)
+      .select('name email role lastActive lastEngagementEmailSent emailPreferences college department skills bio followRequests connections followers createdAt')
+      .lean();
 
-    // If testEmail was specified but doesn't exist in DB, create a temporary preview recipient
+    // If testEmail doesn't match an existing user record, create preview recipient with live platform metrics
     if (testEmail && users.length === 0) {
       users = [{
-        name: 'Test Administrator',
+        name: 'Preview Member',
         email: testEmail.toLowerCase().trim(),
         role: 'student',
-        lastActive: new Date(now - 10 * 24 * 60 * 60 * 1000), // simulate 10 days inactive
+        lastActive: new Date(now - 8 * 24 * 60 * 60 * 1000),
         emailPreferences: { weeklyDigest: true }
       }];
     }
@@ -129,22 +180,20 @@ const runWeeklyEngagementJob = async ({
     results.totalEligible = users.length;
     console.log(`[Weekly Digest] Found ${users.length} eligible recipients.`);
 
-    // 3. Process each user with safe throttling
+    // 3. Process each user with live per-user metrics and safe throttling
     for (let i = 0; i < users.length; i++) {
       const user = users[i];
 
-      // Check for inactivity (lastActive < 7 days ago or missing)
       const lastActiveTime = user.lastActive ? new Date(user.lastActive).getTime() : 0;
       const isInactive = !user.lastActive || (now - lastActiveTime) >= 7 * 24 * 60 * 60 * 1000;
-      const daysInactive = user.lastActive 
-        ? Math.floor((now - lastActiveTime) / (24 * 60 * 60 * 1000))
-        : 7;
+      const daysInactive = user.lastActive
+        ? Math.max(0, Math.floor((now - lastActiveTime) / (24 * 60 * 60 * 1000)))
+        : (user.createdAt ? Math.max(1, Math.floor((now - new Date(user.createdAt).getTime()) / (24 * 60 * 60 * 1000))) : 7);
 
       if (isInactive) {
         results.inactiveUsersCount++;
       }
 
-      // Skip if already sent within the past 6 days, unless forceAll or testEmail
       if (!forceAll && !testEmail && user.lastEngagementEmailSent) {
         const lastSentTime = new Date(user.lastEngagementEmailSent).getTime();
         if (lastSentTime >= sixDaysAgo.getTime()) {
@@ -153,12 +202,21 @@ const runWeeklyEngagementJob = async ({
         }
       }
 
-      const dateStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      const subject = isInactive
-        ? `👋 We missed you on Alumnex Connect! Here's your weekly catch-up`
-        : `⚡ Your Alumnex Connect Weekly Pulse & Opportunities (${dateStr})`;
+      const sinceDate = user.lastActive && lastActiveTime > 0 ? new Date(lastActiveTime) : oneWeekAgo;
+      const personalDigest = await buildLivePersonalDigest(user, sinceDate, dynamicData);
 
-      const htmlMessage = getWeeklyEngagementTemplate(user, dynamicData, isInactive, daysInactive);
+      const dateStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const activeDays = personalDigest.weeklySummary?.activeDaysCount ?? 0;
+      const subject = isInactive
+        ? `👋 ${daysInactive} days away — ${personalDigest.newJobsSinceVisit} new opportunities & ${personalDigest.unreadNotifications} updates waiting`
+        : `⚡ Your Live Weekly Pulse (${activeDays}/7 Active Days, ${personalDigest.newJobsSinceVisit} New Openings) • ${dateStr}`;
+
+      const htmlMessage = getWeeklyEngagementTemplate(
+        user,
+        { ...dynamicData, personalDigest },
+        isInactive,
+        daysInactive
+      );
 
       if (dryRun) {
         console.log(`[Weekly Digest Dry-Run] Would send to ${user.email} (Inactive: ${isInactive}, Days: ${daysInactive})`);

@@ -84,15 +84,11 @@ const StitchDashboard = () => {
             Here's what's happening in your alumni network and personal momentum today.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 pr-14 sm:pr-16">
           <div className="glass-card rounded-full px-4 py-2.5 flex items-center gap-2 border border-white/10">
             <span className="material-symbols-outlined text-sm" style={{ color: 'rgba(241,245,249,0.45)' }}>search</span>
             <input className="bg-transparent border-none outline-none text-sm w-40 text-white placeholder:text-slate-500" placeholder="Search network..." />
           </div>
-          <Link to="/notifications" className="glass-card p-2.5 rounded-full relative hover:scale-105 transition-transform border border-white/10 hover:no-underline flex items-center justify-center">
-            <span className="material-symbols-outlined text-white">notifications</span>
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full" />
-          </Link>
         </div>
       </div>
 

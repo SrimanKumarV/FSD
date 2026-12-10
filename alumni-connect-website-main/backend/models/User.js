@@ -279,6 +279,10 @@ const userSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'
   }],
+  blockedUsers: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }],
 
   // Timestamps
   lastActive: {
@@ -496,7 +500,8 @@ userSchema.pre('deleteOne', { document: true, query: false }, async function (ne
         connections: userId,
         followers: userId,
         following: userId,
-        followRequests: userId
+        followRequests: userId,
+        blockedUsers: userId
       }
     });
 

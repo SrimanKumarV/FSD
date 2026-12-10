@@ -1,17 +1,19 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useMutation } from 'react-query';
+import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import {
   MapPin, Briefcase, MessageSquare, Users,
   Activity, Code, GitCommit, Trophy, TrendingUp,
   ExternalLink, Zap, Target, FolderGit2, Globe, Building2,
-  AlertTriangle, X, FileText, UserX, ArrowLeft
+  AlertTriangle, X, FileText, UserX, ArrowLeft,
+  UserPlus, UserCheck, UserMinus, Ban, MoreHorizontal, Clock, ShieldOff
 } from 'lucide-react';
 import { api } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
 import DefaultAvatar from '../components/DefaultAvatar';
+import BlockUserModal from '../components/BlockUserModal';
 import {
   RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -90,8 +92,11 @@ const UserProfile = () => {
   const { id } = useParams();
   const { user: me } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('about');
   const [showReportModal, setShowReportModal] = useState(false);
+  const [showBlockModal, setShowBlockModal] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [reportReason, setReportReason] = useState('');
   const [reportDetails, setReportDetails] = useState('');
 
@@ -102,25 +107,35 @@ const UserProfile = () => {
     { enabled: !!id, retry: false }
   );
 
-  // Fetch their dev stats
+  // Fetch current user's connections to determine follow / follower state
+  const myId = me?._id || me?.id;
+  const { data: myConnData } = useQuery(
+    ['user-connections', myId],
+    () => api.get(`/users/${myId}/connections`),
+    { enabled: !!myId }
+  );
+
+  const isBlockedByMe = !!profileData?.data?.isBlockedByMe;
+
+  // Fetch their dev stats (skip when blocked)
   const { data: devData } = useQuery(
     ['dev-activity-public', id],
     () => api.get(`/dev-activity/public/${id}`),
-    { enabled: !!id, retry: false }
+    { enabled: !!id && !isBlockedByMe, retry: false }
   );
 
-  // Fetch connections count
+  // Fetch connections count (skip when blocked)
   const { data: connData, isLoading: connLoading } = useQuery(
     ['user-connections', id],
     () => api.get(`/users/${id}/connections`),
-    { enabled: !!id }
+    { enabled: !!id && !isBlockedByMe }
   );
 
-  // Fetch user projects
+  // Fetch user projects (skip when blocked)
   const { data: projectsData, isLoading: projectsLoading } = useQuery(
     ['user-projects', id],
     () => api.get(`/projects/user/${id}`).then(res => res.data),
-    { enabled: !!id }
+    { enabled: !!id && !isBlockedByMe }
   );
 
   const lastUserRef = useRef(null);
@@ -152,7 +167,89 @@ const UserProfile = () => {
     { name: 'Hard', value: stats.leetcode.hardSolved || 0, fill: '#ef4444' },
   ] : [];
 
-  const isOwnProfile = me?._id === id;
+  const isOwnProfile = myId === id;
+  const isFollowing = (myConnData?.data?.following || []).some(u => (u._id || u) === id);
+  const isFollower = (myConnData?.data?.followers || []).some(u => (u._id || u) === id);
+  const isRequested = (targetUser?.followRequests || []).some(reqId => String(reqId) === String(myId));
+
+  const invalidateRelationshipQueries = () => {
+    queryClient.invalidateQueries(['user-profile', id]);
+    queryClient.invalidateQueries(['user-connections', id]);
+    queryClient.invalidateQueries(['user-connections', myId]);
+    queryClient.invalidateQueries(['network-users']);
+    queryClient.invalidateQueries(['blocked-users']);
+    queryClient.invalidateQueries(['user-chats']);
+  };
+
+  const followMutation = useMutation(
+    () => api.post(`/users/${id}/follow`),
+    {
+      onSuccess: (res) => {
+        toast.success(res.data?.message || 'Follow updated');
+        invalidateRelationshipQueries();
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to follow user')
+    }
+  );
+
+  const cancelFollowMutation = useMutation(
+    () => api.post(`/users/${id}/cancel-follow`),
+    {
+      onSuccess: () => {
+        toast.success('Follow request cancelled');
+        invalidateRelationshipQueries();
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to cancel request')
+    }
+  );
+
+  const unfollowMutation = useMutation(
+    () => api.post(`/users/${id}/unfollow`),
+    {
+      onSuccess: () => {
+        toast.success(`Unfollowed ${targetUser?.name || 'user'}`);
+        setShowMoreMenu(false);
+        invalidateRelationshipQueries();
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to unfollow user')
+    }
+  );
+
+  const removeFollowerMutation = useMutation(
+    () => api.post(`/users/${id}/remove-follower`),
+    {
+      onSuccess: () => {
+        toast.success(`Removed ${targetUser?.name || 'user'} from followers`);
+        setShowMoreMenu(false);
+        invalidateRelationshipQueries();
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to remove follower')
+    }
+  );
+
+  const blockMutation = useMutation(
+    () => api.post(`/users/${id}/block`),
+    {
+      onSuccess: () => {
+        toast.success(`Blocked ${targetUser?.name || 'user'}`);
+        setShowBlockModal(false);
+        setShowMoreMenu(false);
+        invalidateRelationshipQueries();
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to block user')
+    }
+  );
+
+  const unblockMutation = useMutation(
+    () => api.post(`/users/${id}/unblock`),
+    {
+      onSuccess: () => {
+        toast.success(`Unblocked ${targetUser?.name || 'user'}`);
+        invalidateRelationshipQueries();
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to unblock user')
+    }
+  );
 
   const reportUserMutation = useMutation(
     (data) => api.post(`/users/${id}/report`, data),
@@ -303,24 +400,122 @@ const UserProfile = () => {
 
             {/* Actions */}
             {!isOwnProfile && (
-              <div className="flex flex-col gap-2">
-                <button
-                  onClick={() => navigate('/chat', { state: { startChatWith: targetUser.email } })}
-                  className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-xl transition-colors"
-                >
-                  <MessageSquare className="w-4 h-4" /> Message
-                </button>
-                <button
-                  onClick={() => setShowReportModal(true)}
-                  className="flex items-center justify-center gap-2 px-4 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-500 text-sm font-semibold rounded-xl transition-colors border border-red-500/20"
-                >
-                  <AlertTriangle className="w-4 h-4" /> Report
-                </button>
+              <div className="flex flex-wrap sm:flex-col items-center sm:items-end gap-2 relative">
+                {isBlockedByMe ? (
+                  <button
+                    onClick={() => unblockMutation.mutate()}
+                    disabled={unblockMutation.isLoading}
+                    className="flex items-center gap-2 px-4 py-2 bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-sm font-semibold rounded-xl transition-colors"
+                  >
+                    <ShieldOff className="w-4 h-4" />
+                    {unblockMutation.isLoading ? 'Unblocking...' : 'Unblock'}
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2 flex-wrap justify-center sm:justify-end">
+                    {/* Follow / Unfollow / Cancel Request Button */}
+                    {isFollowing ? (
+                      <button
+                        onClick={() => unfollowMutation.mutate()}
+                        disabled={unfollowMutation.isLoading}
+                        className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400 text-slate-800 dark:text-slate-200 text-sm font-semibold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors"
+                        title="Click to unfollow"
+                      >
+                        <UserCheck className="w-4 h-4" />
+                        {unfollowMutation.isLoading ? 'Updating...' : 'Following'}
+                      </button>
+                    ) : isRequested ? (
+                      <button
+                        onClick={() => cancelFollowMutation.mutate()}
+                        disabled={cancelFollowMutation.isLoading}
+                        className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-sm font-semibold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors"
+                        title="Click to cancel request"
+                      >
+                        <Clock className="w-4 h-4" />
+                        {cancelFollowMutation.isLoading ? 'Cancelling...' : 'Requested'}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => followMutation.mutate()}
+                        disabled={followMutation.isLoading}
+                        className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-xl transition-colors shadow-sm"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        {followMutation.isLoading ? 'Sending...' : isFollower ? 'Follow Back' : 'Follow'}
+                      </button>
+                    )}
+
+                    <button
+                      onClick={() => navigate('/chat', { state: { startChatWith: targetUser.email } })}
+                      className="flex items-center gap-2 px-4 py-2 bg-slate-900 dark:bg-white/10 hover:bg-slate-800 dark:hover:bg-white/20 text-white text-sm font-semibold rounded-xl transition-colors"
+                    >
+                      <MessageSquare className="w-4 h-4" /> Message
+                    </button>
+
+                    {/* Instagram-style More Menu (Unfollow, Remove Follower, Block, Report) */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowMoreMenu(prev => !prev)}
+                        aria-label="More user options"
+                        className="p-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors"
+                      >
+                        <MoreHorizontal className="w-5 h-5" />
+                      </button>
+
+                      {showMoreMenu && (
+                        <>
+                          <div className="fixed inset-0 z-30" onClick={() => setShowMoreMenu(false)} />
+                          <div className="absolute right-0 mt-2 w-48 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl py-1.5 z-40">
+                            {isFollowing && (
+                              <button
+                                type="button"
+                                onClick={() => unfollowMutation.mutate()}
+                                className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors"
+                              >
+                                <UserMinus className="w-4 h-4" /> Unfollow
+                              </button>
+                            )}
+                            {isFollower && (
+                              <button
+                                type="button"
+                                onClick={() => removeFollowerMutation.mutate()}
+                                className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors"
+                              >
+                                <UserX className="w-4 h-4" /> Remove Follower
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowMoreMenu(false);
+                                setShowBlockModal(true);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 font-medium transition-colors"
+                            >
+                              <Ban className="w-4 h-4" /> Block User
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowMoreMenu(false);
+                                setShowReportModal(true);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-colors"
+                            >
+                              <AlertTriangle className="w-4 h-4" /> Report User
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* Follower stats */}
+          {/* Follower stats (hidden while user is blocked) */}
+          {!isBlockedByMe && (
           <div className="flex flex-wrap gap-6 mt-6 pt-6 border-t border-slate-100 dark:border-white/5">
             <div className="text-center">
               {connLoading ? (
@@ -345,9 +540,33 @@ const UserProfile = () => {
               </div>
             )}
           </div>
+          )}
         </div>
       </motion.div>
 
+      {isBlockedByMe ? (
+        <div className="rounded-3xl p-8 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-md">
+          <div className="w-14 h-14 mx-auto mb-3 rounded-full bg-red-50 dark:bg-red-900/20 text-red-500 flex items-center justify-center">
+            <Ban className="w-7 h-7" />
+          </div>
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-1">
+            You blocked {targetUser.name}
+          </h3>
+          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mb-5">
+            You can&apos;t follow, message, or view each other&apos;s posts and activity while blocked.
+          </p>
+          <button
+            type="button"
+            onClick={() => unblockMutation.mutate()}
+            disabled={unblockMutation.isLoading}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition-colors"
+          >
+            <ShieldOff className="w-4 h-4" />
+            {unblockMutation.isLoading ? 'Unblocking...' : 'Unblock User'}
+          </button>
+        </div>
+      ) : (
+      <>
       {/* ── Tabs ── */}
       <div className="flex border-b border-slate-200 dark:border-slate-700/50 gap-1 overflow-x-auto whitespace-nowrap custom-scrollbar">
         {tabs.map(tab => (
@@ -552,6 +771,17 @@ const UserProfile = () => {
           ))}
         </motion.div>
       )}
+      </>
+      )}
+
+      {/* ── Block Confirmation Modal ── */}
+      <BlockUserModal
+        isOpen={showBlockModal}
+        targetUser={targetUser}
+        isLoading={blockMutation.isLoading}
+        onClose={() => setShowBlockModal(false)}
+        onConfirm={() => blockMutation.mutate()}
+      />
 
       {/* ── Report Modal ── */}
       <AnimatePresence>

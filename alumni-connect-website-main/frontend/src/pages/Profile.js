@@ -18,12 +18,16 @@ import {
   FolderGit2,
   ExternalLink,
   Code,
-  Building2
+  Building2,
+  UserMinus,
+  Ban
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { api } from '../utils/api';
 import UserAvatar from '../components/UserAvatar';
+import BlockUserModal from '../components/BlockUserModal';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from 'react-query';
+import { useQuery, useQueryClient } from 'react-query';
 import DefaultAvatar from '../components/DefaultAvatar';
 
 import { useProfile } from '../contexts/ProfileContext';
@@ -57,7 +61,10 @@ const Profile = () => {
   const [activeTab, setActiveTab] = useState('about');
   const [network, setNetwork] = useState({ followers: [], following: [] });
   const [networkLoading, setNetworkLoading] = useState(true);
+  const [userToBlock, setUserToBlock] = useState(null);
+  const [blockingUser, setBlockingUser] = useState(false);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const fileInputRef = useRef(null);
 
   const handleFileSelect = async (e) => {
@@ -92,6 +99,58 @@ const Profile = () => {
       console.error('Error fetching network:', error);
     } finally {
       setNetworkLoading(false);
+    }
+  };
+
+  const handleUnfollowFromProfile = async (targetUser) => {
+    try {
+      await api.post(`/users/${targetUser._id}/unfollow`);
+      setNetwork(prev => ({
+        ...prev,
+        following: prev.following.filter(u => u._id !== targetUser._id)
+      }));
+      queryClient.invalidateQueries(['user-connections']);
+      queryClient.invalidateQueries(['network-users']);
+      toast.success(`Unfollowed ${targetUser.name}`);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to unfollow user');
+    }
+  };
+
+  const handleRemoveFollower = async (follower) => {
+    try {
+      await api.post(`/users/${follower._id}/remove-follower`);
+      setNetwork(prev => ({
+        ...prev,
+        followers: prev.followers.filter(u => u._id !== follower._id)
+      }));
+      queryClient.invalidateQueries(['user-connections']);
+      queryClient.invalidateQueries(['network-users']);
+      toast.success(`Removed ${follower.name} from followers`);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to remove follower');
+    }
+  };
+
+  const handleConfirmBlockFromProfile = async () => {
+    if (!userToBlock) return;
+    try {
+      setBlockingUser(true);
+      await api.post(`/users/${userToBlock._id}/block`);
+      setNetwork(prev => ({
+        followers: prev.followers.filter(u => u._id !== userToBlock._id),
+        following: prev.following.filter(u => u._id !== userToBlock._id)
+      }));
+      queryClient.invalidateQueries(['user-connections']);
+      queryClient.invalidateQueries(['network-users']);
+      queryClient.invalidateQueries(['blocked-users']);
+      queryClient.invalidateQueries(['user-chats']);
+      toast.success(`Blocked ${userToBlock.name}`);
+      setUserToBlock(null);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to block user');
+    } finally {
+      setBlockingUser(false);
     }
   };
 
@@ -747,12 +806,29 @@ const Profile = () => {
                           </p>
                         </div>
                       </div>
-                      <button
-                        onClick={() => navigate('/chat', { state: { startChatWith: follower.email } })}
-                        className="p-2 bg-primary/10 text-primary hover:bg-primary hover:text-white rounded-lg transition-colors"
-                      >
-                        <MessageSquare className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <button
+                          onClick={() => navigate('/chat', { state: { startChatWith: follower.email } })}
+                          title="Message"
+                          className="p-2 bg-primary/10 text-primary hover:bg-primary hover:text-white rounded-lg transition-colors"
+                        >
+                          <MessageSquare className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleRemoveFollower(follower)}
+                          className="px-2.5 py-1.5 text-xs font-semibold bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400 rounded-lg transition-colors"
+                          title="Remove follower"
+                        >
+                          Remove
+                        </button>
+                        <button
+                          onClick={() => setUserToBlock(follower)}
+                          className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
+                          title="Block user"
+                        >
+                          <Ban className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -783,12 +859,29 @@ const Profile = () => {
                           </p>
                         </div>
                       </div>
-                      <button
-                        onClick={() => navigate('/chat', { state: { startChatWith: followingUser.email } })}
-                        className="p-2 bg-primary/10 text-primary hover:bg-primary hover:text-white rounded-lg transition-colors"
-                      >
-                        <MessageSquare className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <button
+                          onClick={() => navigate('/chat', { state: { startChatWith: followingUser.email } })}
+                          title="Message"
+                          className="p-2 bg-primary/10 text-primary hover:bg-primary hover:text-white rounded-lg transition-colors"
+                        >
+                          <MessageSquare className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleUnfollowFromProfile(followingUser)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400 rounded-lg transition-colors"
+                          title="Unfollow user"
+                        >
+                          <UserMinus className="w-3.5 h-3.5" /> Unfollow
+                        </button>
+                        <button
+                          onClick={() => setUserToBlock(followingUser)}
+                          className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
+                          title="Block user"
+                        >
+                          <Ban className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -899,6 +992,14 @@ const Profile = () => {
         )}
 
       </div>
+
+      <BlockUserModal
+        isOpen={Boolean(userToBlock)}
+        targetUser={userToBlock}
+        isLoading={blockingUser}
+        onClose={() => setUserToBlock(null)}
+        onConfirm={handleConfirmBlockFromProfile}
+      />
     </div>
   );
 };

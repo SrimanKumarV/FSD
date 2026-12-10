@@ -24,6 +24,7 @@ import AnimatedOTP from '../components/AnimatedOTP';
 import { isAndroidApp, checkForUpdate, getCurrentAppInfo } from '../services/updateService';
 import GoogleCalendarSettingsCard from '../components/settings/GoogleCalendarSettingsCard';
 import NotificationSettingsCard from '../components/settings/NotificationSettingsCard';
+import BlockedUsersCard from '../components/settings/BlockedUsersCard';
 
 const Settings = () => {
   const { user, logout } = useAuth();
@@ -571,6 +572,9 @@ const Settings = () => {
 
           {/* Google Calendar Integration */}
           <GoogleCalendarSettingsCard />
+
+          {/* Privacy & Blocked Accounts */}
+          <BlockedUsersCard />
 
           {/* About Alumnex Connect & App Updates */}
           {/* About Alumnex Connect & App Updates */}

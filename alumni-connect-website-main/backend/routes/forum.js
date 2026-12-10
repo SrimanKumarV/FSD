@@ -2,9 +2,10 @@ const escapeRegex = require('../utils/escapeRegex');
 const express = require('express');
 const router = express.Router();
 const { body, validationResult } = require('express-validator');
-const { protect, verified, approved } = require('../middleware/auth');
+const { protect, optionalAuth, verified, approved } = require('../middleware/auth');
 const ForumPost = require('../models/ForumPost');
 const User = require('../models/User');
+const { getMutuallyBlockedUserIds } = require('../utils/blockHelper');
 const Notification = require('../models/Notification');
 const sendEmail = require('../utils/sendEmail');
 const { callAIWithFallback } = require('../utils/aiHelper');
@@ -13,7 +14,7 @@ const { containsProfanity } = require('../utils/moderation');
 // @desc    Get all forum posts with filters
 // @route   GET /api/forum
 // @access  Public
-router.get('/', async (req, res) => {
+router.get('/', optionalAuth, async (req, res) => {
   try {
     let {
       q, search, category, postType, author, tags, status, sort = 'latest',
@@ -44,6 +45,23 @@ router.get('/', async (req, res) => {
       query.tags = { $in: tagArray };
     }
     if (status) query.status = status;
+
+    // Hide posts authored by blocked users (or users who blocked the viewer)
+    if (req.user) {
+      const blockedIds = await getMutuallyBlockedUserIds(req.user);
+      if (blockedIds.length > 0) {
+        if (query.author) {
+          if (blockedIds.includes(String(query.author))) {
+            return res.json({
+              posts: [],
+              pagination: { current: parseInt(page), pages: 0, total: 0, hasNext: false, hasPrev: false }
+            });
+          }
+        } else {
+          query.author = { $nin: blockedIds };
+        }
+      }
+    }
 
     // Sorting
     let sortOption = {};
@@ -111,8 +129,9 @@ router.get('/feed', protect, async (req, res) => {
     const { page = 1, limit = 20 } = req.query;
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
-    // Get posts from users the current user follows
-    const followingIds = currentUser.following || [];
+    // Get posts from users the current user follows (excluding blocked users)
+    const blockedSet = new Set(await getMutuallyBlockedUserIds(currentUser));
+    const followingIds = (currentUser.following || []).filter(id => !blockedSet.has(id.toString()));
 
     const posts = await ForumPost.find({
       author: { $in: followingIds },

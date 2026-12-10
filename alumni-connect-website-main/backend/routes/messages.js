@@ -7,6 +7,7 @@ const User = require('../models/User');
 const ChatGroup = require('../models/ChatGroup');
 const Notification = require('../models/Notification');
 const sendEmail = require('../utils/sendEmail');
+const { getBlockRelationship } = require('../utils/blockHelper');
 
 router.get('/global', protect, async (req, res) => {
   try {
@@ -36,6 +37,7 @@ router.get('/conversation/:userId', protect, async (req, res) => {
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     let isGroup = false;
+    let blockState = { blockedByViewer: false, blockedByTarget: false };
     if (userId.startsWith('group_')) {
       isGroup = true;
       const groupId = userId.replace('group_', '');
@@ -51,6 +53,7 @@ router.get('/conversation/:userId', protect, async (req, res) => {
       if (!targetUser) {
         return res.status(404).json({ message: 'User not found' });
       }
+      blockState = await getBlockRelationship(req.user, targetUser);
     }
 
     // For now, allow messaging between any users
@@ -62,7 +65,11 @@ router.get('/conversation/:userId', protect, async (req, res) => {
       parseInt(limit)
     );
 
-    res.json({ messages });
+    res.json({
+      messages,
+      blockedByMe: blockState.blockedByViewer,
+      blockedByOther: blockState.blockedByTarget
+    });
   } catch (error) {
     console.error('Error fetching conversation:', error);
     res.status(500).json({ message: 'Server error' });
@@ -90,6 +97,14 @@ router.post('/start-chat', protect, [
 
     if (targetUser._id.toString() === req.user.id) {
       return res.status(400).json({ message: 'Cannot start a chat with yourself' });
+    }
+
+    const { blockedByViewer, blockedByTarget } = await getBlockRelationship(req.user, targetUser);
+    if (blockedByViewer) {
+      return res.status(403).json({ message: 'You have blocked this user. Unblock them to start a chat.' });
+    }
+    if (blockedByTarget) {
+      return res.status(403).json({ message: 'You cannot message this user.' });
     }
 
     const isConnected = targetUser.connections && targetUser.connections.includes(req.user.id);
@@ -221,6 +236,14 @@ router.post('/', [protect, verified], [
       return res.status(400).json({ message: 'Cannot send message to yourself' });
     }
 
+    const { blockedByViewer, blockedByTarget } = await getBlockRelationship(req.user, receiverUser);
+    if (blockedByViewer) {
+      return res.status(403).json({ message: 'You have blocked this user. Unblock them to send messages.' });
+    }
+    if (blockedByTarget) {
+      return res.status(403).json({ message: 'You cannot send messages to this user.' });
+    }
+
     const isConnected = receiverUser.connections && receiverUser.connections.includes(req.user.id);
     const isFollower = receiverUser.followers && receiverUser.followers.includes(req.user.id);
     const isFollowing = req.user.followers && req.user.followers.includes(receiverUser._id);
@@ -307,15 +330,34 @@ router.get('/conversations', protect, async (req, res) => {
 
       const otherId = msg.sender.toString() === req.user.id ? msg.receiver : msg.sender;
       if (!otherId) return null;
-      const otherUser = await User.findById(otherId).select('name photo role isOnline status');
-      const currentUser = await User.findById(req.user.id).select('name photo role isOnline status');
-      
+      const otherUser = await User.findById(otherId).select('name photo role isOnline status blockedUsers');
+      const currentUser = await User.findById(req.user.id).select('name photo role isOnline status blockedUsers');
+      const { blockedByViewer, blockedByTarget } = await getBlockRelationship(currentUser, otherUser);
+      const safeOtherUser = otherUser ? {
+        _id: otherUser._id,
+        name: otherUser.name,
+        photo: otherUser.photo,
+        role: otherUser.role,
+        isOnline: otherUser.isOnline,
+        status: otherUser.status
+      } : null;
+      const safeCurrentUser = currentUser ? {
+        _id: currentUser._id,
+        name: currentUser.name,
+        photo: currentUser.photo,
+        role: currentUser.role,
+        isOnline: currentUser.isOnline,
+        status: currentUser.status
+      } : null;
+
       return {
         _id: conv._id,
         isGroup: false,
-        participants: [currentUser, otherUser].filter(Boolean),
+        participants: [safeCurrentUser, safeOtherUser].filter(Boolean),
         lastMessage: msg,
-        unreadCount: conv.unreadCount
+        unreadCount: conv.unreadCount,
+        blockedByMe: blockedByViewer,
+        blockedByOther: blockedByTarget
       };
     }));
     
@@ -522,6 +564,9 @@ router.post('/:id/forward', protect, [
 
       // Check if trying to forward to self
       if (receiverId === req.user.id) continue;
+
+      const { isBlocked } = await getBlockRelationship(req.user, receiverUser);
+      if (isBlocked) continue;
 
       const conversationId = Message.generateConversationId(req.user.id, receiverId);
 

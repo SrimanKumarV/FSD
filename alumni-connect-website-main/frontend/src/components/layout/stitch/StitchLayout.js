@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useNotifications } from '../../../contexts/NotificationContext';
 import UserAvatar from '../../UserAvatar';
@@ -9,10 +9,62 @@ const StitchLayout = ({ children }) => {
   const { user, logout, isAdmin } = useAuth();
   const { unreadCount } = useNotifications();
   const location = useLocation();
+  const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef(null);
 
   const isActive = (path) => location.pathname === path;
   const isUserAdmin = isAdmin();
+
+  useEffect(() => {
+    setUserMenuOpen(false);
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setUserMenuOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mediaQuery = window.matchMedia('(min-width: 1024px), (orientation: landscape) and (min-width: 560px)');
+    const handleViewportChange = (event) => {
+      if (event.matches) setMobileMenuOpen(false);
+    };
+    if (mediaQuery.matches) setMobileMenuOpen(false);
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleViewportChange);
+      return () => mediaQuery.removeEventListener('change', handleViewportChange);
+    }
+    mediaQuery.addListener(handleViewportChange);
+    return () => mediaQuery.removeListener(handleViewportChange);
+  }, []);
+
+  useEffect(() => {
+    if (!userMenuOpen) return undefined;
+    const handleOutsideClick = (event) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target)) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('click', handleOutsideClick);
+    return () => document.removeEventListener('click', handleOutsideClick);
+  }, [userMenuOpen]);
+
+  const handleLogout = () => {
+    setUserMenuOpen(false);
+    setMobileMenuOpen(false);
+    logout();
+    navigate('/');
+  };
 
   const navItems = [
     { name: 'Dashboard', path: '/dashboard', icon: 'home' },
@@ -50,27 +102,14 @@ const StitchLayout = ({ children }) => {
             <h1 className="text-headline-md font-headline-md font-extrabold text-primary truncate">
               Alumnex Connect
             </h1>
-            <div className="flex items-center gap-1">
-              <Link
-                to="/notifications"
-                onClick={() => setMobileMenuOpen(false)}
-                className="relative p-1.5 rounded-full hover:bg-surface-container-high transition-colors"
-                title="Notifications"
-              >
-                <span className="material-symbols-outlined text-on-surface-variant">notifications</span>
-                {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-red-500" />
-                )}
-              </Link>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="alumnex-mobile-only p-1"
-                aria-label="Close menu"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              className="alumnex-mobile-only p-1"
+              aria-label="Close menu"
+            >
+              <span className="material-symbols-outlined">close</span>
+            </button>
           </div>
 
           <div className="flex-1 flex flex-col gap-1.5 overflow-y-auto custom-scrollbar">
@@ -115,29 +154,104 @@ const StitchLayout = ({ children }) => {
           </div>
 
           {/* Profile Picture & Name last in the left navigation bar */}
-          <div className="mt-auto flex flex-col gap-2 pt-3 border-t border-white/30">
-            <Link
-              to="/profile"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-2.5 px-3 py-2 hover:bg-surface-container-high rounded-xl transition-colors"
-            >
-              <UserAvatar src={user?.photo} name={user?.name} className="w-9 h-9 flex-shrink-0" />
-              <div className="flex flex-col min-w-0">
-                <span className="font-body-bold text-on-surface text-sm truncate notranslate">
-                  {user?.name || 'User'}
-                </span>
-                <span className="text-caption-xs text-on-surface-variant capitalize truncate">
-                  {user?.role || 'Guest'}
-                </span>
+          <div ref={userMenuRef} className="relative mt-auto pt-3 border-t border-white/20 flex-shrink-0">
+            {userMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Account menu"
+                className="absolute bottom-full left-0 right-0 mb-2 z-50 max-h-[min(22rem,60dvh)] overflow-y-auto custom-scrollbar rounded-2xl bg-[#111528]/95 backdrop-blur-xl border border-white/15 py-1.5 shadow-2xl"
+              >
+                <div className="px-3.5 py-2.5 border-b border-white/10 flex items-center gap-2.5">
+                  <UserAvatar src={user?.photo} name={user?.name} className="w-8 h-8 flex-shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-white truncate notranslate">{user?.name || 'User'}</p>
+                    <p className="text-xs text-slate-400 truncate capitalize">{user?.email || user?.role || 'Guest'}</p>
+                  </div>
+                </div>
+                <div className="py-1">
+                  <Link
+                    to="/profile"
+                    role="menuitem"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-slate-200 hover:bg-white/10 rounded-xl mx-1 transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">person</span>
+                    <span>View / Edit Profile</span>
+                  </Link>
+                  <Link
+                    to="/settings"
+                    role="menuitem"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-slate-200 hover:bg-white/10 rounded-xl mx-1 transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">settings</span>
+                    <span>Settings</span>
+                  </Link>
+                  <Link
+                    to="/notifications"
+                    role="menuitem"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex items-center justify-between px-3.5 py-2.5 text-sm text-slate-200 hover:bg-white/10 rounded-xl mx-1 transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span className="material-symbols-outlined text-[18px]">notifications</span>
+                      <span>Notifications</span>
+                    </span>
+                    {unreadCount > 0 && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-red-500 text-white">
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    )}
+                  </Link>
+                </div>
+                <div className="my-1 border-t border-white/10" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleLogout}
+                  className="flex items-center gap-2.5 w-[calc(100%-0.5rem)] text-left px-3.5 py-2.5 text-sm text-red-400 hover:bg-red-500/15 rounded-xl mx-1 transition-colors font-medium"
+                >
+                  <span className="material-symbols-outlined text-[18px]">logout</span>
+                  <span>Sign out</span>
+                </button>
               </div>
-            </Link>
+            )}
+
             <button
               type="button"
-              onClick={logout}
-              className="flex items-center gap-3 text-on-surface-variant hover:bg-error-container hover:text-error transition-all duration-200 px-4 py-2 rounded-xl text-left"
+              aria-label="Account menu"
+              aria-haspopup="menu"
+              aria-expanded={userMenuOpen}
+              onClick={() => setUserMenuOpen((prev) => !prev)}
+              className="w-full flex items-center justify-between gap-2.5 px-3 py-2 hover:bg-surface-container-high rounded-xl transition-colors text-left"
             >
-              <span className="material-symbols-outlined">logout</span>
-              <span>Log out</span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <UserAvatar src={user?.photo} name={user?.name} className="w-9 h-9 flex-shrink-0" />
+                <div className="flex flex-col min-w-0">
+                  <span className="font-body-bold text-on-surface text-sm truncate notranslate">
+                    {user?.name || 'User'}
+                  </span>
+                  <span className="text-caption-xs text-on-surface-variant capitalize truncate">
+                    {user?.role || 'Guest'}
+                  </span>
+                </div>
+              </div>
+              <span
+                className={`material-symbols-outlined text-on-surface-variant text-[18px] transition-transform duration-200 ${
+                  userMenuOpen ? 'rotate-180' : ''
+                }`}
+              >
+                expand_less
+              </span>
             </button>
           </div>
         </nav>
@@ -150,6 +264,24 @@ const StitchLayout = ({ children }) => {
           />
         )}
 
+        {/* Dashboard-only Top-Right Floating Notification Bell */}
+        {location.pathname === '/dashboard' && (
+          <Link
+            to="/notifications"
+            aria-label="Notifications"
+            title="Notifications"
+            style={{ top: 'max(0.875rem, calc(var(--alumnex-safe-top, 0px) + 0.5rem))' }}
+            className="fixed right-4 sm:right-6 z-40 w-11 h-11 rounded-full flex items-center justify-center bg-[#111528]/90 backdrop-blur-xl border border-white/15 text-white shadow-lg hover:scale-105 active:scale-95 transition-all"
+          >
+            <span className="material-symbols-outlined text-[22px]">notifications</span>
+            {unreadCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[1.15rem] h-[1.15rem] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[#111528]">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
+          </Link>
+        )}
+
         {/* Main Content Area (no top bar) */}
         <main className="alumnex-main-shell alumnex-main-body flex-1 px-4 md:px-8 overflow-y-auto w-full mx-auto min-h-screen">
           {children}
@@ -158,7 +290,7 @@ const StitchLayout = ({ children }) => {
         <MobileBottomNav
           onMenuClick={() => setMobileMenuOpen(true)}
           unreadChatCount={0}
-          unreadNotificationCount={unreadCount}
+          unreadNotificationCount={0}
         />
       </div>
     </div>

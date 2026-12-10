@@ -6,6 +6,7 @@ const { protect, optionalAuth, verified, approved, canAccessResource } = require
 const { otpSendLimiter, otpVerifyLimiter, searchLimiter } = require('../middleware/rateLimiters');
 const escapeRegex = require('../utils/escapeRegex');
 const { safeFetchHtml } = require('../utils/ssrfValidator');
+const { getBlockRelationship, getMutuallyBlockedUserIds } = require('../utils/blockHelper');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const Mentorship = require('../models/Mentorship');
@@ -120,10 +121,13 @@ router.get('/search', protect, searchLimiter, async (req, res) => {
     const limit = Math.min(Math.max(1, parseInt(req.query.limit) || 10), 50);
     const skip = (page - 1) * limit;
 
+    const blockedIds = await getMutuallyBlockedUserIds(req.user);
+    const excludedIds = [req.user.id, ...blockedIds];
+
     let query = { 
-      _id: { $ne: req.user.id },
+      _id: { $nin: excludedIds },
       isVerified: true 
-    }; // Exclude current user and require verification
+    }; // Exclude current user, blocked accounts, and require verification
 
     const ALLOWED_ROLES = ['alumni', 'student', 'faculty', 'college', 'admin'];
     if (role && typeof role === 'string' && ALLOWED_ROLES.includes(role)) {
@@ -205,6 +209,25 @@ router.get('/search', protect, searchLimiter, async (req, res) => {
   }
 });
 
+// @desc    Get users blocked by the current user
+// @route   GET /api/users/blocked
+// @access  Private
+router.get('/blocked', protect, async (req, res) => {
+  try {
+    const currentUser = await User.findById(req.user.id)
+      .populate('blockedUsers', 'name photo role location college bio');
+
+    if (!currentUser) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    res.json({ blockedUsers: currentUser.blockedUsers || [] });
+  } catch (error) {
+    console.error('Error fetching blocked users:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 // @desc    Get user profile by ID
 // @route   GET /api/users/:id
 // @access  Public (for basic info), Private (for detailed info)
@@ -227,9 +250,27 @@ router.get('/:id', optionalAuth, async (req, res) => {
       return res.json({ user: typeof user.getPrivateProfile === 'function' ? user.getPrivateProfile() : user.toObject() });
     }
 
+    if (req.user) {
+      const { blockedByViewer, blockedByTarget } = await getBlockRelationship(req.user, user);
+      if (blockedByTarget) {
+        return res.status(404).json({ message: 'User not found' });
+      }
+      if (blockedByViewer) {
+        return res.json({
+          user: {
+            _id: user._id,
+            name: user.name,
+            photo: user.photo,
+            role: user.role
+          },
+          isBlockedByMe: true
+        });
+      }
+    }
+
     // Return explicit allowlist public profile for all other users
     const publicProfile = typeof user.getPublicProfile === 'function' ? user.getPublicProfile() : user.toObject();
-    res.json({ user: publicProfile });
+    res.json({ user: publicProfile, isBlockedByMe: false });
   } catch (error) {
     console.error('Error fetching user profile:', error);
     res.status(500).json({ message: 'Server error' });
@@ -494,6 +535,11 @@ router.post('/:id/connect', protect, async (req, res) => {
       return res.status(400).json({ message: 'Cannot connect with yourself' });
     }
 
+    const { isBlocked } = await getBlockRelationship(req.user, targetUser);
+    if (isBlocked) {
+      return res.status(403).json({ message: 'Cannot connect with this user' });
+    }
+
     if (targetUser.connections.includes(req.user.id)) {
       return res.status(400).json({ message: 'Already connected' });
     }
@@ -568,11 +614,30 @@ router.get('/:id/connections', protect, async (req, res) => {
     }
 
     const isOwnerOrAdmin = req.user.id === req.params.id || req.user._id?.toString() === req.params.id || req.user.role === 'admin';
+    if (!isOwnerOrAdmin) {
+      const { blockedByViewer, blockedByTarget } = await getBlockRelationship(req.user, user);
+      if (blockedByTarget) {
+        return res.status(404).json({ message: 'User not found' });
+      }
+      if (blockedByViewer) {
+        return res.json({
+          connections: [],
+          followers: [],
+          following: [],
+          followRequests: [],
+          isBlockedByMe: true
+        });
+      }
+    }
+
+    const blockedSet = new Set(await getMutuallyBlockedUserIds(req.user));
+    const filterBlocked = (arr) => (arr || []).filter(u => u && !blockedSet.has((u._id || u).toString()));
+
     res.json({ 
-      connections: user.connections,
-      followers: user.followers,
-      following: user.following,
-      followRequests: isOwnerOrAdmin ? user.followRequests : []
+      connections: filterBlocked(user.connections),
+      followers: filterBlocked(user.followers),
+      following: filterBlocked(user.following),
+      followRequests: isOwnerOrAdmin ? filterBlocked(user.followRequests) : []
     });
   } catch (error) {
     console.error('Error fetching connections:', error);
@@ -601,6 +666,10 @@ router.post('/:id/follow', protect, async (req, res) => {
     }
 
     const currentUser = await User.findById(req.user.id);
+    const { isBlocked } = await getBlockRelationship(currentUser, targetUser);
+    if (isBlocked) {
+      return res.status(403).json({ message: 'Cannot follow this user' });
+    }
     
     // Check if this is a follow back (targetUser already follows currentUser)
     const isFollowBack = currentUser.followers && currentUser.followers.some(id => id.toString() === targetUser._id.toString());
@@ -627,7 +696,7 @@ router.post('/:id/follow', protect, async (req, res) => {
         relatedData: { userId: req.user.id }
       });
 
-      return res.json({ message: 'Followed back successfully (Auto-synced)' });
+      return res.json({ message: 'Followed back successfully (Auto-synced)', status: 'following' });
     }
 
     // Normal flow: send a follow request
@@ -644,7 +713,7 @@ router.post('/:id/follow', protect, async (req, res) => {
       relatedData: { userId: req.user.id }
     });
 
-    res.json({ message: 'Follow request sent successfully' });
+    res.json({ message: 'Follow request sent successfully', status: 'requested' });
   } catch (error) {
     console.error('Follow error:', error);
     res.status(500).json({ message: 'Server error' });
@@ -656,7 +725,7 @@ router.post('/:id/follow', protect, async (req, res) => {
 // @access  Private
 router.post('/:id/accept-follow', protect, async (req, res) => {
   try {
-    const requesterId = req.params.id;
+    const requesterId = String(req.params.id);
     const currentUser = await User.findById(req.user.id);
     
     if (!currentUser.followRequests) currentUser.followRequests = [];
@@ -665,6 +734,13 @@ router.post('/:id/accept-follow', protect, async (req, res) => {
     const hasRequest = currentUser.followRequests.some(id => id.toString() === requesterId);
     if (!hasRequest) {
       return res.status(400).json({ message: 'No follow request found' });
+    }
+
+    const { isBlocked } = await getBlockRelationship(currentUser, requesterId);
+    if (isBlocked) {
+      currentUser.followRequests = currentUser.followRequests.filter(id => id.toString() !== requesterId);
+      await currentUser.save();
+      return res.status(403).json({ message: 'Cannot accept follow request from a blocked user' });
     }
 
     currentUser.followRequests = currentUser.followRequests.filter(id => id.toString() !== requesterId);
@@ -727,24 +803,37 @@ router.post('/:id/decline-follow', protect, async (req, res) => {
   }
 });
 
+// @desc    Cancel a pending follow request
+// @route   POST /api/users/:id/cancel-follow
+// @access  Private
+router.post('/:id/cancel-follow', protect, async (req, res) => {
+  try {
+    const targetId = String(req.params.id);
+    const targetUser = await User.findById(targetId);
+    if (!targetUser) return res.status(404).json({ message: 'User not found' });
+
+    await User.updateOne({ _id: targetId }, { $pull: { followRequests: req.user._id || req.user.id } });
+    res.json({ message: 'Follow request cancelled' });
+  } catch (error) {
+    console.error('Cancel follow error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 // @desc    Unfollow a user
 // @route   POST /api/users/:id/unfollow
 // @access  Private
 router.post('/:id/unfollow', protect, async (req, res) => {
   try {
-    const targetUser = await User.findById(String(req.params.id));
+    const targetId = String(req.params.id);
+    const targetUser = await User.findById(targetId);
     if (!targetUser) return res.status(404).json({ message: 'User not found' });
 
-    if (targetUser.followers) {
-      targetUser.followers = targetUser.followers.filter(id => id.toString() !== req.user.id);
-      await targetUser.save();
-    }
-
-    const currentUser = await User.findById(req.user.id);
-    if (currentUser.following) {
-      currentUser.following = currentUser.following.filter(id => id.toString() !== targetUser._id.toString());
-      await currentUser.save();
-    }
+    const currentUserId = req.user._id || req.user.id;
+    await Promise.all([
+      User.updateOne({ _id: targetId }, { $pull: { followers: currentUserId, followRequests: currentUserId } }),
+      User.updateOne({ _id: currentUserId }, { $pull: { following: targetUser._id } })
+    ]);
 
     res.json({ message: 'Unfollowed successfully' });
   } catch (error) {
@@ -752,6 +841,102 @@ router.post('/:id/unfollow', protect, async (req, res) => {
     res.status(500).json({ message: 'Server error' });
   }
 });
+
+// @desc    Remove a follower (Instagram-style "Remove" in Followers list)
+// @route   POST /api/users/:id/remove-follower
+// @access  Private
+router.post('/:id/remove-follower', protect, async (req, res) => {
+  try {
+    const followerId = String(req.params.id);
+    const followerUser = await User.findById(followerId);
+    if (!followerUser) return res.status(404).json({ message: 'User not found' });
+
+    const currentUserId = req.user._id || req.user.id;
+    await Promise.all([
+      User.updateOne({ _id: currentUserId }, { $pull: { followers: followerUser._id, followRequests: followerUser._id } }),
+      User.updateOne({ _id: followerUser._id }, { $pull: { following: currentUserId } })
+    ]);
+
+    res.json({ message: 'Follower removed successfully' });
+  } catch (error) {
+    console.error('Remove follower error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @desc    Block a user (Instagram-style: adds to blockedUsers and severs follow/connection ties both ways)
+// @route   POST /api/users/:id/block
+// @access  Private
+router.post('/:id/block', protect, async (req, res) => {
+  try {
+    const targetId = String(req.params.id);
+    const currentUserId = req.user._id || req.user.id;
+
+    if (targetId === currentUserId.toString()) {
+      return res.status(400).json({ message: 'Cannot block yourself' });
+    }
+
+    const targetUser = await User.findById(targetId);
+    if (!targetUser) return res.status(404).json({ message: 'User not found' });
+
+    await Promise.all([
+      User.updateOne(
+        { _id: currentUserId },
+        {
+          $addToSet: { blockedUsers: targetUser._id },
+          $pull: {
+            followers: targetUser._id,
+            following: targetUser._id,
+            followRequests: targetUser._id,
+            connections: targetUser._id
+          }
+        }
+      ),
+      User.updateOne(
+        { _id: targetUser._id },
+        {
+          $pull: {
+            followers: currentUserId,
+            following: currentUserId,
+            followRequests: currentUserId,
+            connections: currentUserId
+          }
+        }
+      )
+    ]);
+
+    res.json({ success: true, message: 'User blocked successfully', isBlocked: true });
+  } catch (error) {
+    console.error('Block user error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @desc    Unblock a user
+// @route   POST /api/users/:id/unblock  (also DELETE /api/users/:id/block)
+// @access  Private
+async function handleUnblockUser(req, res) {
+  try {
+    const targetId = String(req.params.id);
+    const currentUserId = req.user._id || req.user.id;
+
+    const targetUser = await User.findById(targetId);
+    if (!targetUser) return res.status(404).json({ message: 'User not found' });
+
+    await User.updateOne(
+      { _id: currentUserId },
+      { $pull: { blockedUsers: targetUser._id } }
+    );
+
+    res.json({ success: true, message: 'User unblocked successfully', isBlocked: false });
+  } catch (error) {
+    console.error('Unblock user error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+}
+
+router.post('/:id/unblock', protect, handleUnblockUser);
+router.delete('/:id/block', protect, handleUnblockUser);
 
 // @desc    Report a user
 // @route   POST /api/users/:id/report
@@ -926,13 +1111,14 @@ router.delete('/me', [
     // 5. Delete notifications
     await Notification.deleteMany({ $or: [{ sender: userId }, { recipient: userId }] });
 
-    // 6. Remove user from all connections/followers arrays across all other users
+    // 6. Remove user from all connections/followers/blocked arrays across all other users
     await User.updateMany({}, {
       $pull: {
         connections: userId,
         followers: userId,
         following: userId,
-        followRequests: userId
+        followRequests: userId,
+        blockedUsers: userId
       }
     });
 

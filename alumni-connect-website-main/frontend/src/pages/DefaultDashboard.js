@@ -145,7 +145,7 @@ const DefaultDashboard = () => {
       >
         <div className="absolute top-0 right-0 w-80 h-80 bg-white/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/3 pointer-events-none"></div>
         <div className="absolute bottom-0 left-1/3 w-64 h-64 bg-violet-400/20 rounded-full blur-2xl translate-y-1/2 pointer-events-none"></div>
-        <div className="relative z-10">
+        <div className="relative z-10 pr-12 sm:pr-14">
           <h1 className="text-3xl font-bold mb-2 tracking-tight" style={{ textShadow: '0 2px 4px rgba(0,0,0,0.25)' }}>
             Welcome back, {user?.name}!
           </h1>

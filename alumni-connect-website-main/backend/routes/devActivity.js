@@ -21,8 +21,12 @@ const cheerio = require('cheerio');
 router.get('/public/:userId', protect, async (req, res) => {
   try {
     const User = require('../models/User');
-    const targetUser = await User.findById(req.params.userId).select('email name photo');
+    const { getBlockRelationship } = require('../utils/blockHelper');
+    const targetUser = await User.findById(req.params.userId).select('email name photo blockedUsers');
     if (!targetUser) return res.status(404).json({ message: 'User not found' });
+
+    const { isBlocked } = await getBlockRelationship(req.user, targetUser);
+    if (isBlocked) return res.status(404).json({ message: 'User not found' });
 
     const profile = await DevProfile.findOne({ email: targetUser.email });
     if (!profile) return res.status(404).json({ message: 'No dev profile found' });

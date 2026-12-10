@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { useNavigate } from 'react-router-dom';
-import { Search, UserPlus, UserCheck, MessageSquare, MapPin, Briefcase, GraduationCap, Globe, Building2 } from 'lucide-react';
+import { Search, UserPlus, UserCheck, MessageSquare, MapPin, Briefcase, GraduationCap, Globe, Building2, Ban, Clock } from 'lucide-react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { api } from '../utils/api';
@@ -9,6 +9,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSocket } from '../contexts/SocketContext';
 import DefaultAvatar from '../components/DefaultAvatar';
 import UserAvatar from '../components/UserAvatar';
+import BlockUserModal from '../components/BlockUserModal';
 import Container from '../components/ui/layout/Container';
 import Grid from '../components/ui/layout/Grid';
 import Avatar from '../components/ui/data-display/Avatar';
@@ -23,6 +24,7 @@ const DefaultNetwork = () => {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [recentlyAccepted, setRecentlyAccepted] = useState([]);
   const [activeTab, setActiveTab] = useState('student');
+  const [userToBlock, setUserToBlock] = useState(null);
 
   // Debounce search
   React.useEffect(() => {
@@ -61,28 +63,14 @@ const DefaultNetwork = () => {
     !followingIds.includes(u._id) && !connectionIds.includes(u._id)
   );
 
-  // Follow mutation — optimistic
+  // Follow mutation
   const followMutation = useMutation(
     (userId) => api.post(`/users/${userId}/follow`),
     {
       onMutate: async (userId) => {
-        // Snapshot for rollback
         const prevConnections = queryClient.getQueryData(['user-connections', currentUser?._id]);
         const prevNetwork = queryClient.getQueriesData(['network-users']);
 
-        // Optimistically add to following or mark as requested
-        queryClient.setQueryData(['user-connections', currentUser?._id], (old) => {
-          if (!old?.data) return old;
-          return {
-            ...old,
-            data: {
-              ...old.data,
-              following: [...(old.data.following || []), { _id: userId }]
-            }
-          };
-        });
-
-        // Optimistically update followRequests on the user card
         queryClient.setQueriesData(['network-users'], (old) => {
           if (!old?.data?.users) return old;
           return {
@@ -98,11 +86,12 @@ const DefaultNetwork = () => {
           };
         });
 
-        toast.success('Request sent successfully');
         return { prevConnections, prevNetwork };
       },
+      onSuccess: (res) => {
+        toast.success(res.data?.message || 'Follow request sent successfully');
+      },
       onError: (error, userId, context) => {
-        // Rollback
         if (context?.prevConnections) {
           queryClient.setQueryData(['user-connections', currentUser?._id], context.prevConnections);
         }
@@ -118,6 +107,21 @@ const DefaultNetwork = () => {
     }
   );
 
+  // Cancel pending follow request
+  const cancelFollowMutation = useMutation(
+    (userId) => api.post(`/users/${userId}/cancel-follow`),
+    {
+      onSuccess: () => {
+        toast.success('Follow request cancelled');
+        queryClient.invalidateQueries(['user-connections', currentUser?._id]);
+        queryClient.invalidateQueries(['network-users']);
+      },
+      onError: (error) => {
+        toast.error(error.response?.data?.message || 'Failed to cancel follow request');
+      }
+    }
+  );
+
   // Unfollow mutation — optimistic
   const unfollowMutation = useMutation(
     (userId) => api.post(`/users/${userId}/unfollow`),
@@ -125,7 +129,6 @@ const DefaultNetwork = () => {
       onMutate: async (userId) => {
         const prevConnections = queryClient.getQueryData(['user-connections', currentUser?._id]);
 
-        // Optimistically remove from following
         queryClient.setQueryData(['user-connections', currentUser?._id], (old) => {
           if (!old?.data) return old;
           return {
@@ -153,11 +156,30 @@ const DefaultNetwork = () => {
     }
   );
 
+  // Block user mutation
+  const blockMutation = useMutation(
+    (userId) => api.post(`/users/${userId}/block`),
+    {
+      onSuccess: () => {
+        toast.success(`Blocked ${userToBlock?.name || 'user'}`);
+        setUserToBlock(null);
+        queryClient.invalidateQueries(['user-connections', currentUser?._id]);
+        queryClient.invalidateQueries(['network-users']);
+        queryClient.invalidateQueries(['suggested-users']);
+        queryClient.invalidateQueries(['blocked-users']);
+        queryClient.invalidateQueries(['user-chats']);
+      },
+      onError: (error) => {
+        toast.error(error.response?.data?.message || 'Failed to block user');
+      }
+    }
+  );
+
   const handleFollowToggle = (userId, isFollowing, isRequested) => {
     if (isFollowing) {
       unfollowMutation.mutate(userId);
     } else if (isRequested) {
-      toast('Follow request already sent', { icon: 'ℹ️' });
+      cancelFollowMutation.mutate(userId);
     } else {
       followMutation.mutate(userId);
     }
@@ -505,31 +527,32 @@ const DefaultNetwork = () => {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-3 mt-auto pt-4 border-t border-gray-100 dark:border-gray-800/50 relative z-10">
+                  <div className="flex items-center gap-2 mt-auto pt-4 border-t border-gray-100 dark:border-gray-800/50 relative z-10">
                     <button
                       onClick={(e) => { e.stopPropagation(); handleFollowToggle(user._id, isFollowing, isRequested); }}
-                      disabled={followMutation.isLoading || unfollowMutation.isLoading}
-                      className={`flex-1 flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-semibold transition-all shadow-sm active:scale-95 ${
+                      disabled={followMutation.isLoading || unfollowMutation.isLoading || cancelFollowMutation.isLoading}
+                      title={isFollowing ? 'Click to unfollow' : isRequested ? 'Click to cancel request' : 'Follow user'}
+                      className={`flex-1 flex items-center justify-center px-3 py-2.5 rounded-xl text-sm font-semibold transition-all shadow-sm active:scale-95 ${
                         isFollowing
-                          ? 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800/80 dark:text-gray-300 dark:hover:bg-gray-700'
+                          ? 'bg-gray-100 text-gray-700 hover:bg-red-50 hover:text-red-600 dark:bg-gray-800/80 dark:text-gray-300 dark:hover:bg-red-900/20 dark:hover:text-red-400'
                           : isRequested
-                          ? 'bg-gray-100 text-gray-500 cursor-not-allowed dark:bg-gray-800/80 dark:text-gray-400'
+                          ? 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-800/80 dark:text-gray-300 dark:hover:bg-gray-700'
                           : 'bg-primary-600 text-white hover:bg-primary-700 hover:shadow-md'
                       }`}
                     >
                       {isFollowing ? (
                         <>
-                          <UserCheck className="w-4 h-4 mr-2" />
+                          <UserCheck className="w-4 h-4 mr-1.5" />
                           Following
                         </>
                       ) : isRequested ? (
                         <>
-                          <UserCheck className="w-4 h-4 mr-2" />
+                          <Clock className="w-4 h-4 mr-1.5" />
                           Requested
                         </>
                       ) : (
                         <>
-                          <UserPlus className="w-4 h-4 mr-2" />
+                          <UserPlus className="w-4 h-4 mr-1.5" />
                           Follow
                         </>
                       )}
@@ -540,6 +563,13 @@ const DefaultNetwork = () => {
                       title="Message"
                     >
                       <MessageSquare className="w-5 h-5" />
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setUserToBlock(user); }}
+                      className="p-2.5 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-900/20 rounded-xl transition-all shadow-sm border border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 active:scale-95"
+                      title="Block user"
+                    >
+                      <Ban className="w-5 h-5" />
                     </button>
                   </div>
                 </motion.div>
@@ -553,6 +583,14 @@ const DefaultNetwork = () => {
           </Grid>
         )}
       </div>
+
+      <BlockUserModal
+        isOpen={Boolean(userToBlock)}
+        targetUser={userToBlock}
+        isLoading={blockMutation.isLoading}
+        onClose={() => setUserToBlock(null)}
+        onConfirm={() => userToBlock && blockMutation.mutate(userToBlock._id)}
+      />
     </Container>
   );
 };

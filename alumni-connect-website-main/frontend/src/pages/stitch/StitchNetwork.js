@@ -6,6 +6,7 @@ import { api } from '../../utils/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
 import UserAvatar from '../../components/UserAvatar';
+import BlockUserModal from '../../components/BlockUserModal';
 
 const StitchNetwork = () => {
   const { user: currentUser } = useAuth();
@@ -15,6 +16,7 @@ const StitchNetwork = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [activeTab, setActiveTab] = useState('student'); // 'student', 'alumni', 'startup'
+  const [userToBlock, setUserToBlock] = useState(null);
 
   // Debounce search
   React.useEffect(() => {
@@ -43,15 +45,53 @@ const StitchNetwork = () => {
 
   const followingIds = connectionsData?.data?.following?.map(f => f._id) || [];
   
-  // Follow mutation
+  // Follow / Unfollow / Cancel / Block mutations
   const followMutation = useMutation(
     (userId) => api.post(`/users/${userId}/follow`),
     {
+      onSuccess: (res) => {
+        toast.success(res.data?.message || 'Request sent successfully');
+        queryClient.invalidateQueries(['user-connections', currentUser?._id]);
+        queryClient.invalidateQueries(['network-users']);
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to follow user')
+    }
+  );
+
+  const cancelFollowMutation = useMutation(
+    (userId) => api.post(`/users/${userId}/cancel-follow`),
+    {
       onSuccess: () => {
-        toast.success('Request sent successfully');
+        toast.success('Follow request cancelled');
         queryClient.invalidateQueries(['user-connections', currentUser?._id]);
         queryClient.invalidateQueries(['network-users']);
       }
+    }
+  );
+
+  const unfollowMutation = useMutation(
+    (userId) => api.post(`/users/${userId}/unfollow`),
+    {
+      onSuccess: () => {
+        toast.success('Unfollowed successfully');
+        queryClient.invalidateQueries(['user-connections', currentUser?._id]);
+        queryClient.invalidateQueries(['network-users']);
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to unfollow user')
+    }
+  );
+
+  const blockMutation = useMutation(
+    (userId) => api.post(`/users/${userId}/block`),
+    {
+      onSuccess: () => {
+        toast.success(`Blocked ${userToBlock?.name || 'user'}`);
+        setUserToBlock(null);
+        queryClient.invalidateQueries(['user-connections', currentUser?._id]);
+        queryClient.invalidateQueries(['network-users']);
+        queryClient.invalidateQueries(['blocked-users']);
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to block user')
     }
   );
 
@@ -176,11 +216,16 @@ const StitchNetwork = () => {
                   {user.skills?.join(', ')}
                 </p>
                 
-                <div className="mt-auto flex gap-3">
+                <div className="mt-auto flex gap-2">
                   <button 
-                    onClick={(e) => { e.stopPropagation(); if(!isFollowing && !isRequested) followMutation.mutate(user._id); }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isFollowing) unfollowMutation.mutate(user._id);
+                      else if (isRequested) cancelFollowMutation.mutate(user._id);
+                      else followMutation.mutate(user._id);
+                    }}
                     className={`flex-1 font-body-sm text-body-sm font-medium py-2 rounded-lg transition-colors ${
-                      isFollowing ? 'bg-surface-container-high text-on-surface' :
+                      isFollowing ? 'bg-surface-container-high text-on-surface hover:bg-error-container hover:text-error' :
                       isRequested ? 'bg-surface-container text-on-surface-variant' :
                       'bg-primary text-on-primary hover:bg-primary/90'
                     }`}
@@ -192,6 +237,13 @@ const StitchNetwork = () => {
                     className="flex-1 border border-outline text-on-surface font-body-sm text-body-sm font-medium py-2 rounded-lg hover:bg-surface-container transition-colors flex justify-center items-center"
                   >
                     Message
+                  </button>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); setUserToBlock(user); }}
+                    title="Block user"
+                    className="px-3 border border-outline/40 text-error hover:bg-error-container rounded-lg transition-colors flex justify-center items-center"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">block</span>
                   </button>
                 </div>
               </div>
@@ -205,6 +257,14 @@ const StitchNetwork = () => {
           )}
         </div>
       )}
+
+      <BlockUserModal
+        isOpen={Boolean(userToBlock)}
+        targetUser={userToBlock}
+        isLoading={blockMutation.isLoading}
+        onClose={() => setUserToBlock(null)}
+        onConfirm={() => userToBlock && blockMutation.mutate(userToBlock._id)}
+      />
     </div>
   );
 };

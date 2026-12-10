@@ -3,6 +3,7 @@ const User = require('../models/User');
 const Message = require('../models/Message');
 const Notification = require('../models/Notification');
 const { containsProfanity } = require('../utils/moderation');
+const { getBlockRelationship } = require('../utils/blockHelper');
 
 const cache = require('../utils/cache');
 
@@ -204,6 +205,16 @@ module.exports = (io) => {
         const receiver = await User.findById(receiverId);
         if (!receiver) {
           socket.emit('message:error', { message: 'Receiver not found' });
+          return;
+        }
+
+        const { blockedByViewer, blockedByTarget } = await getBlockRelationship(userId, receiver);
+        if (blockedByViewer) {
+          socket.emit('message:error', { message: 'You have blocked this user. Unblock them to send messages.' });
+          return;
+        }
+        if (blockedByTarget) {
+          socket.emit('message:error', { message: 'You cannot send messages to this user.' });
           return;
         }
 
@@ -499,6 +510,11 @@ module.exports = (io) => {
     // Caller initiates a call (sends offer)
     socket.on('call:request', async (data) => {
       const { receiverId, offer, callerName, isVideo } = data;
+      const { isBlocked } = await getBlockRelationship(userId, receiverId);
+      if (isBlocked) {
+        socket.emit('call:error', { message: 'Unable to place call to this user' });
+        return;
+      }
       const sockets = await io.in(receiverId).fetchSockets();
       if (sockets.length > 0) {
         io.to(receiverId).emit('call:incoming', {

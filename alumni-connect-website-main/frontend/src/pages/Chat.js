@@ -21,7 +21,10 @@ import {
   Trash2,
   X,
   MessageSquare,
-  ArrowLeft
+  ArrowLeft,
+  Ban,
+  ShieldOff,
+  UserMinus
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
@@ -29,6 +32,7 @@ import { useSocket } from '../contexts/SocketContext';
 import { api } from '../utils/api';
 import { useCall } from '../contexts/CallContext';
 import UserAvatar from '../components/UserAvatar';
+import BlockUserModal from '../components/BlockUserModal';
 
 const Chat = () => {
   const { user } = useAuth();
@@ -50,6 +54,8 @@ const Chat = () => {
   const fileInputRef = useRef(null);
   const [attachment, setAttachment] = useState(null);
   const [replyingTo, setReplyingTo] = useState(null);
+  const [showChatMenu, setShowChatMenu] = useState(false);
+  const [showBlockModal, setShowBlockModal] = useState(false);
   const typingTimeoutRef = useRef(null);
   
   const emojis = ['😀', '😂', '🥰', '😎', '😭', '🥺', '😡', '👍', '❤️', '🔥', '✨', '🎉', '💡', '🚀', '👀', '💯'];
@@ -72,19 +78,67 @@ const Chat = () => {
     { enabled: !!user }
   );
 
-  const rawOtherParticipantId = selectedChat?.isGroup ? selectedChat._id : (selectedChat?.participants?.find(p => (p._id || p.id) !== (user?._id || user?.id))?._id || selectedChat?.participants?.find(p => (p._id || p.id) !== (user?._id || user?.id))?.id);
+  const otherParticipant = selectedChat && !selectedChat.isGroup && !selectedChat.isGlobal
+    ? selectedChat.participants?.find(p => String(p._id || p.id) !== String(user?._id || user?.id))
+    : null;
+  const rawOtherParticipantId = selectedChat?.isGroup ? selectedChat._id : (otherParticipant?._id || otherParticipant?.id);
   const otherParticipantId = rawOtherParticipantId ? String(rawOtherParticipantId) : null;
 
   const { isCalling, callStatus, startCall } = useCall();
-
-
-
 
   // Fetch messages for selected chat using the stable participant ID
   const { data: messagesData, isLoading: messagesLoading } = useQuery(
     ['chat-messages', otherParticipantId],
     () => api.get(otherParticipantId === 'global' ? '/messages/global' : `/messages/conversation/${otherParticipantId}`),
     { enabled: !!otherParticipantId }
+  );
+
+  const isBlockedByMe = Boolean(messagesData?.data?.blockedByMe ?? selectedChat?.blockedByMe);
+  const isBlockedByOther = Boolean(messagesData?.data?.blockedByOther ?? selectedChat?.blockedByOther);
+  const isChatBlocked = !selectedChat?.isGroup && !selectedChat?.isGlobal && (isBlockedByMe || isBlockedByOther);
+
+  const blockUserMutation = useMutation(
+    (targetId) => api.post(`/users/${targetId}/block`),
+    {
+      onSuccess: () => {
+        toast.success(`Blocked ${otherParticipant?.name || 'user'}`);
+        setShowBlockModal(false);
+        setShowChatMenu(false);
+        queryClient.invalidateQueries(['chat-messages', otherParticipantId]);
+        queryClient.invalidateQueries(['user-chats']);
+        queryClient.invalidateQueries(['user-connections']);
+        queryClient.invalidateQueries(['network-users']);
+        queryClient.invalidateQueries(['blocked-users']);
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to block user')
+    }
+  );
+
+  const unblockUserMutation = useMutation(
+    (targetId) => api.post(`/users/${targetId}/unblock`),
+    {
+      onSuccess: () => {
+        toast.success(`Unblocked ${otherParticipant?.name || 'user'}`);
+        setShowChatMenu(false);
+        queryClient.invalidateQueries(['chat-messages', otherParticipantId]);
+        queryClient.invalidateQueries(['user-chats']);
+        queryClient.invalidateQueries(['blocked-users']);
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to unblock user')
+    }
+  );
+
+  const unfollowUserMutation = useMutation(
+    (targetId) => api.post(`/users/${targetId}/unfollow`),
+    {
+      onSuccess: () => {
+        toast.success(`Unfollowed ${otherParticipant?.name || 'user'}`);
+        setShowChatMenu(false);
+        queryClient.invalidateQueries(['user-connections']);
+        queryClient.invalidateQueries(['network-users']);
+      },
+      onError: (err) => toast.error(err.response?.data?.message || 'Failed to unfollow user')
+    }
   );
 
   const [showNewChat, setShowNewChat] = useState(false);
@@ -656,8 +710,8 @@ const Chat = () => {
                 </div>
               </div>
               
-              <div className="flex items-center space-x-2">
-                {!selectedChat.isGlobal && (
+              <div className="flex items-center space-x-2 relative">
+                {!selectedChat.isGlobal && !isChatBlocked && (
                   <>
                     <button 
                       onClick={() => startCall(otherParticipantId, false)}
@@ -677,9 +731,62 @@ const Chat = () => {
                     </button>
                   </>
                 )}
-                <button className="p-2 text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-xl transition-all">
-                  <MoreVertical className="w-5 h-5" />
-                </button>
+                {!selectedChat.isGlobal && !selectedChat.isGroup && otherParticipant && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowChatMenu(prev => !prev)}
+                      aria-label="Conversation options"
+                      className="p-2 text-gray-500 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-xl transition-all"
+                    >
+                      <MoreVertical className="w-5 h-5" />
+                    </button>
+                    {showChatMenu && (
+                      <>
+                        <div className="fixed inset-0 z-20" onClick={() => setShowChatMenu(false)} />
+                        <div className="absolute right-0 mt-2 w-48 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-2xl py-1.5 z-30">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowChatMenu(false);
+                              navigate(`/users/${otherParticipant._id || otherParticipant.id}`);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/60 transition-colors"
+                          >
+                            <User className="w-4 h-4" /> View Profile
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => unfollowUserMutation.mutate(otherParticipant._id || otherParticipant.id)}
+                            className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/60 transition-colors"
+                          >
+                            <UserMinus className="w-4 h-4" /> Unfollow
+                          </button>
+                          {isBlockedByMe ? (
+                            <button
+                              type="button"
+                              onClick={() => unblockUserMutation.mutate(otherParticipant._id || otherParticipant.id)}
+                              className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 font-medium transition-colors"
+                            >
+                              <ShieldOff className="w-4 h-4" /> Unblock User
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowChatMenu(false);
+                                setShowBlockModal(true);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 font-medium transition-colors"
+                            >
+                              <Ban className="w-4 h-4" /> Block User
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -748,8 +855,31 @@ const Chat = () => {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Message Input */}
+            {/* Message Input or Blocked Notice */}
             <div className="shrink-0 p-4 border-t border-gray-200 dark:border-gray-700/50 bg-white/50 dark:bg-gray-900/50 backdrop-blur-sm z-10 relative">
+              {isChatBlocked ? (
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 py-1 px-2 text-center sm:text-left">
+                  <div className="flex items-center gap-2.5 text-sm text-gray-600 dark:text-gray-300">
+                    <Ban className="w-4 h-4 text-red-500 flex-shrink-0" />
+                    <span>
+                      {isBlockedByMe
+                        ? `You blocked ${otherParticipant?.name || 'this user'}. Unblock them to send messages.`
+                        : 'You can no longer send messages to this account.'}
+                    </span>
+                  </div>
+                  {isBlockedByMe && otherParticipant && (
+                    <button
+                      type="button"
+                      onClick={() => unblockUserMutation.mutate(otherParticipant._id || otherParticipant.id)}
+                      disabled={unblockUserMutation.isLoading}
+                      className="px-4 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold transition-colors flex-shrink-0"
+                    >
+                      {unblockUserMutation.isLoading ? 'Unblocking...' : 'Unblock'}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
               
               {replyingTo && (
                 <div className="absolute bottom-full left-4 right-4 mb-2 p-3 bg-gray-50 dark:bg-gray-800 rounded-t-xl border-l-4 border-primary-500 flex justify-between items-center shadow-sm">
@@ -849,6 +979,8 @@ const Chat = () => {
                   <Send className="w-5 h-5" />
                 </button>
               </form>
+                </>
+              )}
             </div>
           </>
         ) : (
@@ -864,6 +996,13 @@ const Chat = () => {
         )}
       </div>
 
+      <BlockUserModal
+        isOpen={showBlockModal}
+        targetUser={otherParticipant}
+        isLoading={blockUserMutation.isLoading}
+        onClose={() => setShowBlockModal(false)}
+        onConfirm={() => otherParticipant && blockUserMutation.mutate(otherParticipant._id || otherParticipant.id)}
+      />
     </div>
   );
 };

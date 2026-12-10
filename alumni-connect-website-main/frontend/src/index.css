@@ -637,3 +637,126 @@ html.theme-stitch ::-webkit-scrollbar { width: 5px; }
 html.theme-stitch ::-webkit-scrollbar-track { background: rgba(255,255,255,0.03); }
 html.theme-stitch ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 4px; }
 html.theme-stitch ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
+
+/* ══════════════════════════════════════════════════════════════════════════ */
+/* 8. Responsive Navigation Shell (Desktop, Landscape & Mobile Portrait)     */
+/* ══════════════════════════════════════════════════════════════════════════ */
+.alumnex-sidebar-desktop {
+  display: none;
+}
+
+.alumnex-mobile-only {
+  display: block;
+}
+
+.alumnex-main-shell {
+  padding-left: 0;
+  transition: padding-left 300ms ease;
+}
+
+.alumnex-main-body {
+  padding-top: max(1rem, var(--alumnex-safe-top, 0px));
+  padding-bottom: calc(var(--alumnex-mobile-nav-height, 5.25rem) + var(--alumnex-safe-bottom, 0px) + 0.75rem);
+}
+
+.alumnex-chat-body {
+  padding-top: var(--alumnex-safe-top, 0px);
+  padding-bottom: calc(var(--alumnex-mobile-nav-height, 5.25rem) + var(--alumnex-safe-bottom, 0px));
+}
+
+.alumnex-chat-card {
+  border-radius: 0;
+}
+
+@media (min-width: 1024px), (orientation: landscape) and (min-width: 560px) {
+  :root {
+    --alumnex-mobile-nav-height: 0.75rem;
+  }
+
+  .alumnex-sidebar-desktop {
+    display: flex;
+    width: 16rem;
+    flex-direction: column;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    padding: 1rem;
+    z-index: 30;
+    transition: width 300ms ease, padding 300ms ease;
+  }
+
+  .alumnex-stitch-sidebar {
+    transform: translateX(0) !important;
+  }
+
+  .alumnex-sidebar-desktop.is-collapsed {
+    width: 5.75rem;
+  }
+
+  .alumnex-mobile-only {
+    display: none !important;
+  }
+
+  .alumnex-main-shell {
+    padding-left: 16rem;
+  }
+
+  .alumnex-main-shell.is-collapsed {
+    padding-left: 5.75rem;
+  }
+
+  .alumnex-main-body {
+    padding-top: 1.5rem;
+    padding-bottom: 1.5rem;
+  }
+
+  .alumnex-chat-body {
+    padding: 1rem;
+  }
+
+  .alumnex-chat-card {
+    border-radius: 1.5rem;
+  }
+}
+
+@media (max-width: 1023px) and (orientation: landscape) and (min-width: 560px) {
+  .alumnex-sidebar-desktop {
+    width: 14.25rem;
+    padding: 0.625rem;
+  }
+
+  .alumnex-sidebar-desktop.is-collapsed {
+    width: 4.75rem;
+  }
+
+  .alumnex-main-shell {
+    padding-left: 14.25rem;
+  }
+
+  .alumnex-main-shell.is-collapsed {
+    padding-left: 4.75rem;
+  }
+
+  .alumnex-main-body {
+    padding-top: 0.875rem;
+    padding-bottom: 1rem;
+  }
+
+  .alumnex-chat-body {
+    padding: 0.625rem;
+  }
+
+  .alumnex-sidebar-header {
+    height: 3.25rem !important;
+  }
+
+  .alumnex-sidebar-nav {
+    padding-top: 0.5rem !important;
+    padding-bottom: 0.5rem !important;
+  }
+
+  .alumnex-sidebar-footer {
+    padding: 0.5rem !important;
+  }
+}

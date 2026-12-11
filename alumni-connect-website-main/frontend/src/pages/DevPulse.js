@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useQuery } from 'react-query';
+import { useQuery, useQueryClient } from 'react-query';
 import {
   Activity, Code, GitCommit, Trophy, TrendingUp, AlertCircle, Settings,
   ExternalLink, Star, Zap, Target, ArrowLeft, CheckCircle2, XCircle,
@@ -314,20 +314,21 @@ const DevPulse = () => {
   const { user } = useAuth();
   const { userId } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const isPublicView = !!userId;
   const [activeTab, setActiveTab] = useState('overview');
   const [isForceSyncing, setIsForceSyncing] = useState(false);
   const [showAllLcTopics, setShowAllLcTopics] = useState(false);
 
-  const { data, isLoading, error, refetch } = useQuery(
-    ['dev-activity', isPublicView ? userId : user?.email, isForceSyncing],
+  const queryKey = ['dev-activity', isPublicView ? userId : user?.email];
+  const { data, isLoading, error } = useQuery(
+    queryKey,
     () => isPublicView
-      ? api.get(`/dev-activity/public/${userId}?force=${isForceSyncing}`)
-      : api.get(`/dev-activity/${user?.email}?force=${isForceSyncing}`),
-    { 
-      enabled: isPublicView ? !!userId : !!user?.email, 
+      ? api.get(`/dev-activity/public/${userId}`)
+      : api.get(`/dev-activity/${user?.email}`),
+    {
+      enabled: isPublicView ? !!userId : !!user?.email,
       retry: false,
-      onSettled: () => setIsForceSyncing(false)
     }
   );
 
@@ -337,8 +338,20 @@ const DevPulse = () => {
   const profileName = isPublicView ? data?.data?.name : user?.name;
   const profilePhoto = isPublicView ? data?.data?.photo : user?.photo;
 
-  const handleForceSync = () => {
+  const handleForceSync = async () => {
+    if (isForceSyncing) return;
     setIsForceSyncing(true);
+    try {
+      const endpoint = isPublicView
+        ? `/dev-activity/public/${userId}?force=true`
+        : `/dev-activity/${user?.email}?force=true`;
+      const freshRes = await api.get(endpoint);
+      queryClient.setQueryData(queryKey, freshRes);
+    } catch (err) {
+      console.error('Force sync failed:', err);
+    } finally {
+      setIsForceSyncing(false);
+    }
   };
 
   // ── Heatmap data ──
@@ -401,9 +414,16 @@ const DevPulse = () => {
     );
   }
 
-  const notFound = error?.response?.status === 404 ||
-    (!usernames?.github?.username && !usernames?.leetcode?.username &&
-     !usernames?.hackerrank?.username && !usernames?.gfg?.username);
+  const hasAnyLinkedPlatform = Boolean(
+    usernames?.github?.username ||
+    usernames?.leetcode?.username ||
+    usernames?.hackerrank?.username ||
+    usernames?.gfg?.username ||
+    usernames?.codechef?.username ||
+    usernames?.codeforces?.username ||
+    usernames?.duolingo?.username
+  );
+  const notFound = error?.response?.status === 404 || !hasAnyLinkedPlatform;
 
   if (notFound) {
     return (
@@ -496,33 +516,49 @@ const DevPulse = () => {
             </div>
 
             {/* Heatmap */}
-            <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-black text-gray-900 dark:text-white flex items-center gap-2">
-                  <PlatformIcon platform="leetcode" className="w-5 h-5 text-emerald-400" />
-                  Activity Calendar
-                  <span className="text-xs font-normal text-gray-500 dark:text-slate-500 ml-1">{heatmapData.isReal ? '(LeetCode — Real)' : '(No data yet)'}</span>
-                </h3>
-                <div className="flex gap-3 text-xs font-semibold text-gray-500 dark:text-slate-400">
-                  <span>Max Streak: <strong className="text-emerald-400">{heatmapData.maxStreak}d</strong></span>
-                  <span>Current: <strong className="text-amber-400">{heatmapData.currentStreak}d</strong></span>
-                  <span>Submissions: <strong className="text-gray-900 dark:text-white">{heatmapData.totalContributions.toLocaleString()}</strong></span>
+            {(() => {
+              const ghHeatmap = !heatmapData.isReal && stats?.github?.heatmap && !stats.github.fetchError
+                ? {
+                    points: stats.github.heatmap.points || [],
+                    maxStreak: stats.github.heatmap.maxStreak || 0,
+                    currentStreak: stats.github.heatmap.currentStreak || 0,
+                    totalContributions: stats.github.totalContributions || 0,
+                    sourceLabel: '(GitHub — Real)',
+                  }
+                : null;
+              const overviewCalendar = heatmapData.isReal
+                ? { ...heatmapData, sourceLabel: '(LeetCode — Real)' }
+                : (ghHeatmap || { ...heatmapData, sourceLabel: '(No data yet)' });
+              return (
+                <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <h3 className="font-black text-gray-900 dark:text-white flex items-center gap-2">
+                      <PlatformIcon platform={ghHeatmap ? 'github' : 'leetcode'} className="w-5 h-5 text-emerald-400" />
+                      Activity Calendar
+                      <span className="text-xs font-normal text-gray-500 dark:text-slate-500 ml-1">{overviewCalendar.sourceLabel}</span>
+                    </h3>
+                    <div className="flex gap-3 text-xs font-semibold text-gray-500 dark:text-slate-400">
+                      <span>Max Streak: <strong className="text-emerald-400">{overviewCalendar.maxStreak}d</strong></span>
+                      <span>Current: <strong className="text-amber-400">{overviewCalendar.currentStreak}d</strong></span>
+                      <span>Activity: <strong className="text-gray-900 dark:text-white">{(overviewCalendar.totalContributions || 0).toLocaleString()}</strong></span>
+                    </div>
+                  </div>
+                  <div className="w-full overflow-x-auto touch-pan-x custom-scrollbar" onWheel={(e) => { if (e.deltaY !== 0) { e.currentTarget.scrollLeft += e.deltaY; } }}>
+                    <div className="min-w-[700px]">
+                      <CalendarHeatmap
+                        startDate={new Date(new Date().setFullYear(new Date().getFullYear() - 1))}
+                        endDate={new Date()}
+                        values={overviewCalendar.points}
+                        classForValue={v => !v ? 'color-empty' : `color-scale-${Math.min(v.count, 4)}`}
+                        titleForValue={v => v ? `${v.count} on ${v.date}` : 'No activity'}
+                        showWeekdayLabels
+                        gutterSize={2}
+                      />
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div className="w-full overflow-x-auto touch-pan-x custom-scrollbar" onWheel={(e) => { if (e.deltaY !== 0) { e.currentTarget.scrollLeft += e.deltaY; } }}>
-                <div className="min-w-[700px]">
-                  <CalendarHeatmap
-                    startDate={new Date(new Date().setFullYear(new Date().getFullYear() - 1))}
-                    endDate={new Date()}
-                    values={heatmapData.points}
-                    classForValue={v => !v ? 'color-empty' : `color-scale-${Math.min(v.count, 4)}`}
-                    titleForValue={v => v ? `${v.count} on ${v.date}` : 'No activity'}
-                    showWeekdayLabels
-                    gutterSize={2}
-                  />
-                </div>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Skill Radar */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -674,14 +710,22 @@ const DevPulse = () => {
 
               {/* Stats */}
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col">
-                <h3 className="font-bold text-gray-900 dark:text-white mb-6">Stats</h3>
+                <div className="flex items-center justify-between mb-6">
+                  <h3 className="font-bold text-gray-900 dark:text-white">Stats</h3>
+                  {g.createdAt && (
+                    <span className="text-xs font-medium text-gray-500 dark:text-slate-400">
+                      Joined {new Date(g.createdAt).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}
+                    </span>
+                  )}
+                </div>
                 <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <StatPill icon={Star} label="Stars" value={g.stars || 0} color="#fbbf24" />
-                  <StatPill icon={(props) => <PlatformIcon platform="github" {...props} />} label="Contributions" value={g.totalContributions || 0} color="#f97316" />
-                  <StatPill icon={GitFork} label="PRs" value={g.pullRequests || 0} color="#22c55e" />
-                  <StatPill icon={AlertCircle} label="Issues" value={g.issues || 0} color="#ef4444" />
-                  <StatPill icon={Code} label="Gists" value={g.gists || 0} color="#8b5cf6" />
-                  <StatPill icon={Heart} label="Sponsorships" value={g.sponsorships || 0} color="#ec4899" />
+                  <StatPill icon={Star} label="Stars" value={g.stars ?? 0} color="#fbbf24" />
+                  <StatPill icon={(props) => <PlatformIcon platform="github" {...props} />} label="Contributions" value={g.totalContributions ?? 0} color="#f97316" />
+                  <StatPill icon={GitFork} label="PRs" value={g.pullRequests ?? 0} color="#22c55e" />
+                  <StatPill icon={AlertCircle} label="Issues" value={g.issues ?? 0} color="#ef4444" />
+                  <StatPill icon={Code} label="Gists" value={g.gists ?? 0} color="#8b5cf6" />
+                  <StatPill icon={Users} label="Following" value={g.following ?? 0} color="#06b6d4" />
+                  <StatPill icon={Heart} label="Sponsorships" value={g.sponsorships ?? 0} color="#ec4899" />
                 </div>
               </div>
             </div>
@@ -763,7 +807,7 @@ const DevPulse = () => {
             <PlatformHeader label="LeetCode" username={uname} icon={(props) => <PlatformIcon platform="leetcode" {...props} />} color="#f59e0b" url={url} />
 
             {/* Top Metrics Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-5 border border-gray-200 dark:border-slate-700/50 flex flex-col justify-center">
                 <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{totalDsa}</h3>
                 <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Questions Solved</p>
@@ -781,6 +825,10 @@ const DevPulse = () => {
                 <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">
                   Contest Rating{lc.contestTopPercentage != null ? ` · Top ${lc.contestTopPercentage}%` : ''}
                 </p>
+              </div>
+              <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-5 border border-gray-200 dark:border-slate-700/50 flex flex-col justify-center">
+                <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{(lc.reputation ?? 0).toLocaleString()}</h3>
+                <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Reputation</p>
               </div>
             </div>
 
@@ -890,6 +938,7 @@ const DevPulse = () => {
                   {lc.contestGlobalRanking && (
                     <span className="px-3 py-1 rounded-xl bg-gray-100 dark:bg-slate-900/50 text-gray-700 dark:text-slate-300 border border-gray-200 dark:border-slate-700/40">
                       Contest Rank: #{lc.contestGlobalRanking.toLocaleString()}
+                      {lc.contestTotalParticipants ? ` / ${lc.contestTotalParticipants.toLocaleString()}` : ''}
                     </span>
                   )}
                   {lc.contestTopPercentage != null && (
@@ -900,19 +949,54 @@ const DevPulse = () => {
                 </div>
               </div>
               {lc.ratingHistory && lc.ratingHistory.length > 0 ? (
-                <div className="flex-1 w-full" style={{ minHeight: '280px' }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={lc.ratingHistory} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} />
-                      <XAxis dataKey="contest.title" hide />
-                      <YAxis domain={['auto', 'auto']} tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                      <RechartsTooltip
-                        contentStyle={{ backgroundColor: '#1e293b', border: 'none', borderRadius: '8px', color: '#fff', fontSize: '12px' }}
-                        labelFormatter={(label, payload) => payload?.[0]?.payload?.contest?.title || label}
-                      />
-                      <Line type="monotone" dataKey="rating" stroke="#f59e0b" strokeWidth={3} dot={false} activeDot={{ r: 6, fill: '#f59e0b' }} />
-                    </LineChart>
-                  </ResponsiveContainer>
+                <div className="space-y-5">
+                  <div className="w-full" style={{ height: 280 }} data-testid="leetcode-rating-chart">
+                    <ResponsiveContainer width="100%" height={280}>
+                      <LineChart
+                        data={lc.ratingHistory.map(item => ({
+                          ...item,
+                          roundedRating: Math.round(item.rating),
+                          contestTitle: item.contest?.title || 'Contest',
+                        }))}
+                        margin={{ top: 10, right: 24, left: 10, bottom: 5 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" opacity={0.25} />
+                        <XAxis dataKey="contestTitle" hide />
+                        <YAxis domain={['auto', 'auto']} tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                        <RechartsTooltip
+                          contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '10px', color: '#fff', fontSize: '12px' }}
+                          formatter={(val) => [`${val}`, 'Rating']}
+                          labelFormatter={(label, payload) => {
+                            const row = payload?.[0]?.payload;
+                            const rankText = row?.ranking ? ` • Rank #${row.ranking.toLocaleString()}` : '';
+                            return `${row?.contestTitle || label}${rankText}`;
+                          }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="roundedRating"
+                          stroke="#f59e0b"
+                          strokeWidth={3}
+                          dot={{ r: 3.5, fill: '#f59e0b', strokeWidth: 0 }}
+                          activeDot={{ r: 6, fill: '#f59e0b' }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-gray-200 dark:border-slate-700/40">
+                    {lc.ratingHistory.slice(-3).reverse().map((item, idx) => (
+                      <div key={idx} className="px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-slate-900/50 border border-gray-200 dark:border-slate-700/30 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-900 dark:text-white truncate">{item.contest?.title || 'Contest'}</p>
+                          <p className="text-[11px] text-gray-500 dark:text-slate-400">
+                            {item.ranking ? `Rank #${item.ranking.toLocaleString()}` : 'Rated'}
+                            {item.contest?.startTime ? ` • ${new Date(item.contest.startTime * 1000).toLocaleDateString()}` : ''}
+                          </p>
+                        </div>
+                        <span className="text-sm font-black text-amber-500 shrink-0">{Math.round(item.rating)}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 <p className="text-sm text-gray-500 dark:text-slate-400 py-4">
@@ -1068,7 +1152,9 @@ const DevPulse = () => {
                     <PlatformIcon platform="gfg" className="w-5 h-5 text-teal-400" />
                   </div>
                   <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{gfg.codingScore ?? '—'}</h3>
-                  <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Coding Score</p>
+                  <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">
+                    Coding Score{gfg.monthlyScore ? ` · Monthly: ${gfg.monthlyScore}` : ''}
+                  </p>
                 </div>
                 <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col justify-center">
                   <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center mb-3 border border-emerald-500/20">
@@ -1077,13 +1163,26 @@ const DevPulse = () => {
                   <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{gfg.problemsSolved ?? '—'}</h3>
                   <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Problems Solved</p>
                 </div>
+                <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col justify-center">
+                  <h3 className="text-3xl font-black text-amber-500 mb-1">{gfg.currentStreak ?? gfg.potdStreak ?? 0}d</h3>
+                  <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">
+                    POTD Streak{gfg.longestStreak ? ` · Best: ${gfg.longestStreak}d` : ''}
+                  </p>
+                </div>
+                <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col justify-center">
+                  <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{gfg.articlesPublished ?? 0}</h3>
+                  <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Articles Published</p>
+                </div>
                 <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col justify-center sm:col-span-2">
-                  <div className="flex items-center justify-between">
-                     <div>
+                  <div className="flex items-center justify-between gap-4">
+                     <div className="min-w-0">
                        <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{gfg.instituteRank ? `#${gfg.instituteRank}` : '—'}</h3>
                        <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Institute Rank</p>
+                       {gfg.instituteName && (
+                         <p className="text-xs text-gray-600 dark:text-slate-300 mt-1 truncate">{gfg.instituteName}</p>
+                       )}
                      </div>
-                    <PlatformIcon platform="hackerrank" className="w-12 h-12 text-slate-700/50" />
+                    <Trophy className="w-10 h-10 text-emerald-500/40 shrink-0" />
                   </div>
                 </div>
               </div>
@@ -1107,8 +1206,10 @@ const DevPulse = () => {
               <div className="bg-gradient-to-br from-violet-900/40 to-slate-900 rounded-3xl p-6 border border-violet-700/30 text-center flex flex-col items-center justify-center relative overflow-hidden">
                 <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-violet-500/20 via-transparent to-transparent opacity-50"></div>
                 <PlatformIcon platform="codechef" className="w-10 h-10 text-violet-400 mb-4 relative z-10" />
-                <h3 className="text-5xl font-black text-gray-900 dark:text-white mb-2 relative z-10">{cc.rating ?? '—'}</h3>
-                <p className="text-sm font-semibold text-violet-300 relative z-10">Contest Rating</p>
+                <h3 className="text-5xl font-black text-white mb-2 relative z-10">{cc.rating ?? '—'}</h3>
+                <p className="text-sm font-semibold text-violet-300 relative z-10">
+                  Contest Rating{cc.highestRating ? ` · Max ${cc.highestRating}` : ''}
+                </p>
               </div>
 
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col items-center justify-center text-center">
@@ -1128,22 +1229,59 @@ const DevPulse = () => {
               </div>
             </div>
             
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex items-center justify-between">
                 <div>
-                  <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{cc.globalRank ? `#${cc.globalRank}` : '—'}</h3>
+                  <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{cc.problemsSolved ?? 0}</h3>
+                  <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Problems Solved</p>
+                </div>
+                <CheckCircle2 className="w-8 h-8 text-violet-500 opacity-80" />
+              </div>
+              <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex items-center justify-between">
+                <div>
+                  <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{cc.contestCount ?? cc.ratingHistory?.length ?? 0}</h3>
+                  <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Contests Attended</p>
+                </div>
+                <Trophy className="w-8 h-8 text-amber-500 opacity-80" />
+              </div>
+              <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex items-center justify-between">
+                <div>
+                  <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{cc.globalRank ? `#${cc.globalRank.toLocaleString()}` : '—'}</h3>
                   <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Global Rank</p>
                 </div>
                 <Globe className="w-8 h-8 text-blue-500 opacity-80" />
               </div>
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex items-center justify-between">
                 <div>
-                  <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{cc.countryRank ? `#${cc.countryRank}` : '—'}</h3>
+                  <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{cc.countryRank ? `#${cc.countryRank.toLocaleString()}` : '—'}</h3>
                   <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Country Rank</p>
                 </div>
                 <Target className="w-8 h-8 text-emerald-500 opacity-80" />
               </div>
             </div>
+            {cc.ratingHistory && cc.ratingHistory.length > 0 && (
+              <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col">
+                <h3 className="font-bold text-gray-900 dark:text-white mb-5">📈 CodeChef Contest Rating History</h3>
+                <div className="w-full" style={{ height: 280 }}>
+                  <ResponsiveContainer width="100%" height={280}>
+                    <LineChart data={cc.ratingHistory} margin={{ top: 10, right: 24, left: 10, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" opacity={0.25} />
+                      <XAxis dataKey="contestName" hide />
+                      <YAxis domain={['auto', 'auto']} tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                      <RechartsTooltip
+                        contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '10px', color: '#fff', fontSize: '12px' }}
+                        labelFormatter={(label, payload) => {
+                          const row = payload?.[0]?.payload;
+                          const rankTxt = row?.rank ? ` • Rank #${row.rank.toLocaleString()}` : '';
+                          return `${row?.contestName || label}${rankTxt}`;
+                        }}
+                      />
+                      <Line type="monotone" dataKey="rating" stroke="#8b5cf6" strokeWidth={3} dot={{ r: 3.5, fill: '#8b5cf6', strokeWidth: 0 }} activeDot={{ r: 6, fill: '#8b5cf6' }} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
             {cc.badges?.length > 0 && (
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50">
                 <h3 className="font-bold text-gray-900 dark:text-white mb-4">CodeChef Badges</h3>
@@ -1205,17 +1343,17 @@ const DevPulse = () => {
             {cf.ratingHistory && cf.ratingHistory.length > 0 && (
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col mt-6">
                 <h3 className="font-bold text-gray-900 dark:text-white mb-5">📈 Contest Rating History</h3>
-                <div className="flex-1 w-full" style={{ minHeight: '300px' }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={cf.ratingHistory} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} />
+                <div className="w-full" style={{ height: 280 }}>
+                  <ResponsiveContainer width="100%" height={280}>
+                    <LineChart data={cf.ratingHistory} margin={{ top: 10, right: 24, left: 10, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" opacity={0.25} />
                       <XAxis dataKey="contestName" hide />
                       <YAxis domain={['auto', 'auto']} tick={{ fill: '#94a3b8', fontSize: 11 }} />
                       <RechartsTooltip 
-                        contentStyle={{ backgroundColor: '#1e293b', border: 'none', borderRadius: '8px', color: '#fff', fontSize: '12px' }} 
+                        contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #334155', borderRadius: '10px', color: '#fff', fontSize: '12px' }} 
                         labelFormatter={(label, payload) => payload?.[0]?.payload?.contestName || label}
                       />
-                      <Line type="monotone" dataKey="newRating" stroke="#ef4444" strokeWidth={3} dot={false} activeDot={{ r: 6, fill: '#ef4444' }} />
+                      <Line type="monotone" dataKey="newRating" stroke="#ef4444" strokeWidth={3} dot={{ r: 3, fill: '#ef4444', strokeWidth: 0 }} activeDot={{ r: 6, fill: '#ef4444' }} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -1268,6 +1406,25 @@ const DevPulse = () => {
                 <h3 className="font-bold text-gray-900 dark:text-white mb-3">About</h3>
                 {duo.bio && <p className="text-gray-700 dark:text-slate-300 text-sm mb-2">{duo.bio}</p>}
                 {duo.location && <p className="text-gray-500 dark:text-slate-500 text-xs flex items-center gap-1">📍 {duo.location}</p>}
+              </div>
+            )}
+
+            {duo.courses?.length > 0 && (
+              <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50">
+                <h3 className="font-bold text-gray-900 dark:text-white mb-4">📚 Language Courses ({duo.courses.length})</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {duo.courses.map((c, idx) => (
+                    <div key={c.id || idx} className="p-4 rounded-2xl bg-gray-50 dark:bg-slate-900/50 border border-gray-200 dark:border-slate-700/40 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-gray-900 dark:text-white truncate">{c.title}</p>
+                        <p className="text-xs text-gray-500 dark:text-slate-400">
+                          {(c.crowns ?? 0) > 0 ? `${c.crowns} Crowns` : c.learningLanguage?.toUpperCase() || 'Course'}
+                        </p>
+                      </div>
+                      <span className="text-sm font-black text-emerald-500 shrink-0">{(c.xp || 0).toLocaleString()} XP</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 

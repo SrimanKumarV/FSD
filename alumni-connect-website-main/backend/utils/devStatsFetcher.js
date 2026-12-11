@@ -480,7 +480,7 @@ const fetchLeetCodeStats = async (rawUsername) => {
     const lcHeaders = {
       'Content-Type': 'application/json',
       Origin: 'https://leetcode.com',
-      Referer: `https://leetcode.com/u/${username}/`,
+      Referer: 'https://leetcode.com/',
       'User-Agent': BROWSER_UA,
     };
 
@@ -497,6 +497,20 @@ const fetchLeetCodeStats = async (rawUsername) => {
             intermediate { tagName problemsSolved }
             fundamental { tagName problemsSolved }
           }
+        }
+        userContestRanking(username: $username) {
+          rating
+          globalRanking
+          totalParticipants
+          topPercentage
+          attendedContestsCount
+        }
+        userContestRankingHistory(username: $username) {
+          attended
+          rating
+          ranking
+          trendDirection
+          contest { title startTime }
         }
       }
     `;
@@ -520,28 +534,38 @@ const fetchLeetCodeStats = async (rawUsername) => {
       }
     `;
 
-    const [profileRes, initialContestRes] = await Promise.allSettled([
-      axios.post('https://leetcode.com/graphql', { query: profileQuery, variables: { username } }, { headers: lcHeaders, timeout: 10000 }),
-      axios.post('https://leetcode.com/graphql', { query: contestQuery, variables: { username } }, { headers: lcHeaders, timeout: 10000 }),
-    ]);
+    const profileRes = await axios.post(
+      'https://leetcode.com/graphql',
+      { query: profileQuery, variables: { username } },
+      { headers: lcHeaders, timeout: 10000 }
+    );
 
-    if (profileRes.status !== 'fulfilled') {
-      throw profileRes.reason || new Error('LeetCode profile GraphQL request failed');
-    }
-
-    const user = profileRes.value?.data?.data?.matchedUser;
+    const payloadData = profileRes.data?.data || {};
+    const user = payloadData.matchedUser;
     if (!user) return null;
 
-    // Retry contest ranking query once if the parallel request hit a transient error
-    let contestData = initialContestRes.status === 'fulfilled' ? initialContestRes.value?.data?.data : null;
-    if (!contestData) {
+    // If contest fields were omitted or errored in combined query, retry standalone contest query once
+    let hasContestField =
+      payloadData.userContestRanking !== undefined ||
+      Array.isArray(payloadData.userContestRankingHistory);
+    let contestRanking = payloadData.userContestRanking ?? null;
+    let rawHistory = payloadData.userContestRankingHistory;
+
+    if (!hasContestField) {
       try {
         const retryRes = await axios.post(
           'https://leetcode.com/graphql',
           { query: contestQuery, variables: { username } },
           { headers: lcHeaders, timeout: 10000 }
         );
-        contestData = retryRes.data?.data || null;
+        const retryData = retryRes.data?.data;
+        if (retryData) {
+          hasContestField =
+            retryData.userContestRanking !== undefined ||
+            Array.isArray(retryData.userContestRankingHistory);
+          contestRanking = retryData.userContestRanking ?? null;
+          rawHistory = retryData.userContestRankingHistory;
+        }
       } catch (contestErr) {
         console.warn(`LeetCode contest fetch fallback failed for ${username}: ${contestErr.message}`);
       }
@@ -560,7 +584,7 @@ const fetchLeetCodeStats = async (rawUsername) => {
       return { id: b.id, name: b.displayName || b.name, imageUrl, icon: '🏅', color: '#f59e0b', earnedAt: b.creationDate, type: 'real' };
     });
 
-    const ci = contestData?.userContestRanking || null;
+    const ci = contestRanking;
 
     let topics = [];
     if (user.tagProblemCounts) {
@@ -570,8 +594,8 @@ const fetchLeetCodeStats = async (rawUsername) => {
         .sort((a, b) => b.solved - a.solved);
     }
 
-    const rawHistory = contestData?.userContestRankingHistory || [];
-    const ratingHistory = rawHistory.filter(c => c && c.rating && c.attended !== false);
+    const historyArr = Array.isArray(rawHistory) ? rawHistory : [];
+    const ratingHistory = historyArr.filter(c => c && c.rating && c.attended !== false);
     const derivedRating = ci?.rating ?? (ratingHistory.length > 0 ? ratingHistory[ratingHistory.length - 1].rating : null);
 
     let parsedCalendar = null;
@@ -594,6 +618,7 @@ const fetchLeetCodeStats = async (rawUsername) => {
       url: `https://leetcode.com/${username}`,
       badges,
       activeBadge: user.activeBadge || null,
+      contestFetched: hasContestField,
       contestRating: derivedRating,
       contestGlobalRanking: ci?.globalRanking || null,
       contestTotalParticipants: ci?.totalParticipants || null,
@@ -690,40 +715,90 @@ const fetchGFGStats = async (rawUsername) => {
   const username = cleanUsername(rawUsername);
   if (!username) return null;
   try {
-    const htmlRes = await axios.get(`https://www.geeksforgeeks.org/user/${username}/`, { headers: { 'User-Agent': BROWSER_UA } });
-    const html = htmlRes.data;
-    
-    let codingScore = 0, problemsSolved = 0, currentStreak = 0, instituteRank = null, potdStreak = 0;
-    
+    let codingScore = 0;
+    let monthlyScore = 0;
+    let problemsSolved = 0;
+    let currentStreak = 0;
+    let longestStreak = 0;
+    let potdStreak = 0;
+    let instituteRank = null;
+    let instituteName = null;
+    let articlesPublished = 0;
+    let loaded = false;
+
+    // 1. Primary official GFG profile JSON endpoint
     try {
-      const $ = cheerio.load(html);
-      const nextDataJson = $('#__NEXT_DATA__').html();
-      if (nextDataJson) {
-        const nextData = JSON.parse(nextDataJson);
-        const userInfo = nextData?.props?.pageProps?.userInfo || {};
-        
-        codingScore = userInfo.score || parseInt(userInfo.overall_coding_score || '0', 10);
-        problemsSolved = userInfo.total_problems_solved || parseInt(userInfo.solved_problems || '0', 10);
-        currentStreak = userInfo.pod_active_days || userInfo.current_streak || 0;
-        potdStreak = userInfo.pod_active_days || 0;
-        instituteRank = userInfo.institute_rank || null;
+      const apiRes = await axios.get(
+        `https://authapi.geeksforgeeks.org/api-get/user-profile-info/?handle=${encodeURIComponent(username)}`,
+        { headers: { 'User-Agent': BROWSER_UA }, timeout: 10000 }
+      );
+      const info = apiRes.data?.data;
+      if (info && typeof info === 'object') {
+        loaded = true;
+        codingScore = Number(info.score) || 0;
+        monthlyScore = Number(info.monthly_score) || 0;
+        problemsSolved = Number(info.total_problems_solved) || 0;
+        currentStreak = Number(info.pod_solved_current_streak) || 0;
+        longestStreak = Number(info.pod_solved_longest_streak) || 0;
+        potdStreak = currentStreak;
+        instituteRank = info.institute_rank ? String(info.institute_rank).trim() : null;
+        instituteName = info.institute_name || info.organization_name || null;
+        articlesPublished = Number(info.total_articles_published) || 0;
       }
-    } catch (err) {
-      console.warn(`GFG JSON parse failed, falling back to regex: ${err.message}`);
+    } catch (apiErr) {
+      // Fall back to HTML scrape if authapi rejects this handle
     }
 
-    if (!codingScore && !problemsSolved) {
-      // Fallback to regex
-      const scoreMatch = html.match(/score\\":(\d+)/i) || html.match(/overall_coding_score.*?(\d+)/i);
-      const solvedMatch = html.match(/total_problems_solved\\":(\d+)/i) || html.match(/solved_problems.*?(\d+)/i);
-      codingScore = scoreMatch ? parseInt(scoreMatch[1], 10) : 0;
-      problemsSolved = solvedMatch ? parseInt(solvedMatch[1], 10) : 0;
+    // 2. HTML fallback if primary API did not return profile info
+    if (!loaded) {
+      const htmlRes = await axios.get(`https://www.geeksforgeeks.org/user/${encodeURIComponent(username)}/`, {
+        headers: { 'User-Agent': BROWSER_UA },
+        timeout: 10000
+      });
+      const html = htmlRes.data;
+      try {
+        const $ = cheerio.load(html);
+        const nextDataJson = $('#__NEXT_DATA__').html();
+        if (nextDataJson) {
+          const nextData = JSON.parse(nextDataJson);
+          const userInfo = nextData?.props?.pageProps?.userInfo || {};
+          codingScore = userInfo.score || parseInt(userInfo.overall_coding_score || '0', 10);
+          problemsSolved = userInfo.total_problems_solved || parseInt(userInfo.solved_problems || '0', 10);
+          currentStreak = userInfo.pod_active_days || userInfo.current_streak || 0;
+          potdStreak = userInfo.pod_active_days || 0;
+          instituteRank = userInfo.institute_rank || null;
+          instituteName = userInfo.institute_name || null;
+          loaded = Boolean(codingScore || problemsSolved || Object.keys(userInfo).length > 0);
+        }
+      } catch (err) {
+        // Fallback to regex below
+      }
+
+      if (!loaded) {
+        const scoreMatch = html.match(/score\\":(\d+)/i) || html.match(/overall_coding_score.*?(\d+)/i);
+        const solvedMatch = html.match(/total_problems_solved\\":(\d+)/i) || html.match(/solved_problems.*?(\d+)/i);
+        codingScore = scoreMatch ? parseInt(scoreMatch[1], 10) : 0;
+        problemsSolved = solvedMatch ? parseInt(solvedMatch[1], 10) : 0;
+        if (!codingScore && !problemsSolved && !html.includes(username)) {
+          throw new Error('Stats not found');
+        }
+      }
     }
 
     const badges = [];
-
-    if (!codingScore && !problemsSolved) throw new Error('Stats not found');
-    return { codingScore, problemsSolved, currentStreak, potdStreak, instituteRank, url: `https://www.geeksforgeeks.org/user/${username}/`, badges };
+    return {
+      codingScore,
+      monthlyScore,
+      problemsSolved,
+      currentStreak,
+      longestStreak,
+      potdStreak,
+      instituteRank,
+      instituteName,
+      articlesPublished,
+      url: `https://www.geeksforgeeks.org/user/${username}/`,
+      badges
+    };
   } catch (error) {
     console.warn(`GFG fetch failed for ${username}: ${error.message}`);
     return null;
@@ -734,13 +809,52 @@ const fetchCodechefStats = async (rawUsername) => {
   const username = cleanUsername(rawUsername);
   if (!username) return null;
   try {
-    const response = await axios.get(`https://www.codechef.com/users/${username}`, { headers: { 'User-Agent': BROWSER_UA } });
-    const $ = cheerio.load(response.data);
-    const rating = parseInt($('.rating-number').text(), 10);
+    const response = await axios.get(`https://www.codechef.com/users/${encodeURIComponent(username)}`, {
+      headers: { 'User-Agent': BROWSER_UA },
+      timeout: 10000
+    });
+    const html = response.data;
+    const $ = cheerio.load(html);
+    const rating = parseInt($('.rating-number').first().text(), 10);
     if (isNaN(rating)) throw new Error('Rating not found');
+
+    const highestMatch = $('.rating-header small').text().match(/Highest Rating\s*(\d+)/i);
+    const highestRating = highestMatch ? parseInt(highestMatch[1], 10) : null;
+
     const starsStr = $('.rating-star').text();
     const stars = (starsStr.match(/★/g) || []).length || 1;
-    const problemsSolved = parseInt($('section.rating-data-section.problems-solved h3').text().match(/\d+/)?.[0] || '0', 10);
+
+    let problemsSolved = 0;
+    let contestCount = 0;
+    $('section.rating-data-section h3, .problems-solved h3').each((_, el) => {
+      const txt = $(el).text().trim();
+      const solvedMatch = txt.match(/Total Problems Solved:\s*(\d+)/i);
+      if (solvedMatch) problemsSolved = parseInt(solvedMatch[1], 10);
+      const contestMatch = txt.match(/Contests\s*\((\d+)\)/i);
+      if (contestMatch) contestCount = parseInt(contestMatch[1], 10);
+    });
+
+    let ratingHistory = [];
+    const ratingArrMatch = html.match(/var all_rating\s*=\s*(\[[\s\S]*?\]);/);
+    if (ratingArrMatch) {
+      try {
+        const parsedRatings = JSON.parse(ratingArrMatch[1]);
+        if (Array.isArray(parsedRatings)) {
+          ratingHistory = parsedRatings
+            .filter(item => item && item.rating != null)
+            .map(item => ({
+              contestName: item.name || item.code || 'Contest',
+              rating: Number(item.rating),
+              rank: item.rank ? Number(item.rank) : null,
+              endDate: item.end_date || null,
+            }));
+          if (!contestCount) contestCount = ratingHistory.length;
+        }
+      } catch (parseErr) {
+        // Ignore malformed inline script JSON
+      }
+    }
+
     let division = 4;
     if (rating >= 1400) division = 3;
     if (rating >= 1600) division = 2;
@@ -755,7 +869,7 @@ const fetchCodechefStats = async (rawUsername) => {
 
     let globalRank = null;
     let countryRank = null;
-    $('.rating-ranks-container ul.inline-list li').each((_, el) => {
+    $('.rating-ranks ul.inline-list li, .rating-ranks-container ul.inline-list li').each((_, el) => {
       const text = $(el).text().toLowerCase();
       const rankVal = parseInt($(el).find('a strong').text().replace(/[^0-9]/g, ''), 10);
       if (!isNaN(rankVal)) {
@@ -764,7 +878,19 @@ const fetchCodechefStats = async (rawUsername) => {
       }
     });
 
-    return { rating, stars, division, problemsSolved, globalRank, countryRank, url: `https://www.codechef.com/users/${username}`, badges };
+    return {
+      rating,
+      highestRating,
+      stars,
+      division,
+      problemsSolved,
+      contestCount,
+      globalRank,
+      countryRank,
+      ratingHistory,
+      url: `https://www.codechef.com/users/${username}`,
+      badges
+    };
   } catch (error) {
     console.warn(`CodeChef scrape failed for ${username}: ${error.message}`);
     return null;

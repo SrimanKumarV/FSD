@@ -79,7 +79,7 @@ router.get('/:email', protect, async (req, res) => {
     const needsLeetCodeContestUpgrade = Boolean(profile.usernames?.leetcode?.username)
       && profile.stats?.leetcode
       && !profile.stats.leetcode.fetchError
-      && profile.stats.leetcode.attendedContestsCount === undefined;
+      && profile.stats.leetcode.contestFetched !== true;
     const cacheWindowMs = hasLinkedFetchError ? ERROR_CACHE_MS : (CACHE_MINUTES * 60 * 1000);
     const isCacheValid = profile.lastUpdated
       && (now - profile.lastUpdated) < cacheWindowMs

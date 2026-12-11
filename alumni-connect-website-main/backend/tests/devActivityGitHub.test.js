@@ -1,5 +1,5 @@
 const axios = require('axios');
-const { cleanUsername, fetchGitHubStats, fetchLeetCodeStats } = require('../utils/devStatsFetcher');
+const { cleanUsername, fetchGitHubStats, fetchLeetCodeStats, fetchGFGStats, fetchCodechefStats } = require('../utils/devStatsFetcher');
 
 jest.mock('axios');
 
@@ -145,10 +145,11 @@ describe('DevStatsFetcher — GitHub Connectivity & Fallbacks', () => {
     expect(colors).not.toEqual(['#6366f1', '#6366f1', '#6366f1', '#6366f1']);
   });
 
-  test('fetchLeetCodeStats splits profile and contest queries and retries contest fetch on transient failure', async () => {
-    let contestCalls = 0;
+  test('fetchLeetCodeStats falls back to standalone contest query when combined query omits contest data', async () => {
+    let calls = 0;
     axios.post.mockImplementation((url, body) => {
       expect(url).toBe('https://leetcode.com/graphql');
+      calls++;
       if (body.query.includes('getUserProfile')) {
         return Promise.resolve({
           data: {
@@ -172,10 +173,6 @@ describe('DevStatsFetcher — GitHub Connectivity & Fallbacks', () => {
           },
         });
       }
-      contestCalls++;
-      if (contestCalls === 1) {
-        return Promise.reject(new Error('Transient 502'));
-      }
       return Promise.resolve({
         data: {
           data: {
@@ -196,13 +193,80 @@ describe('DevStatsFetcher — GitHub Connectivity & Fallbacks', () => {
     });
 
     const stats = await fetchLeetCodeStats('coder123');
-    expect(contestCalls).toBe(2);
+    expect(calls).toBe(2);
     expect(stats).not.toBeNull();
+    expect(stats.contestFetched).toBe(true);
     expect(stats.contestRating).toBe(1742.5);
     expect(stats.contestGlobalRanking).toBe(18420);
     expect(stats.contestTopPercentage).toBe(3.8);
     expect(stats.attendedContestsCount).toBe(6);
     expect(stats.ratingHistory).toHaveLength(1);
     expect(stats.ratingHistory[0].contest.title).toBe('Weekly Contest 420');
+  });
+
+  test('fetchGFGStats uses authapi profile endpoint and returns scores, streaks, rank, and articles', async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          score: 840,
+          monthly_score: 120,
+          total_problems_solved: 245,
+          pod_solved_current_streak: 9,
+          pod_solved_longest_streak: 28,
+          institute_rank: '14',
+          institute_name: 'National Institute of Technology',
+          total_articles_published: 3,
+        },
+      },
+    });
+
+    const stats = await fetchGFGStats('coder_gfg');
+    expect(stats).not.toBeNull();
+    expect(stats.codingScore).toBe(840);
+    expect(stats.monthlyScore).toBe(120);
+    expect(stats.problemsSolved).toBe(245);
+    expect(stats.currentStreak).toBe(9);
+    expect(stats.longestStreak).toBe(28);
+    expect(stats.instituteRank).toBe('14');
+    expect(stats.instituteName).toBe('National Institute of Technology');
+    expect(stats.articlesPublished).toBe(3);
+  });
+
+  test('fetchCodechefStats extracts highestRating, problemsSolved, contests, ranks, and ratingHistory', async () => {
+    const html = `
+      <div class="rating-header">
+        <div class="rating-number">1840</div>
+        <small>(Highest Rating 1920)</small>
+        <div class="rating-star">★★★★</div>
+      </div>
+      <div class="rating-ranks">
+        <ul class="inline-list">
+          <li><a href="#"><strong>4200</strong></a> Global Rank</li>
+          <li><a href="#"><strong>810</strong></a> Country Rank</li>
+        </ul>
+      </div>
+      <section class="rating-data-section problems-solved">
+        <h3>Contests (18)</h3>
+        <h3>Total Problems Solved: 195</h3>
+      </section>
+      <script>
+        var all_rating = [{"code":"START120","name":"Starters 120","rating":"1840","rank":"210","end_date":"2026-10-01"}];
+      </script>
+    `;
+    axios.get.mockResolvedValueOnce({ data: html });
+
+    const stats = await fetchCodechefStats('cc_user');
+    expect(stats).not.toBeNull();
+    expect(stats.rating).toBe(1840);
+    expect(stats.highestRating).toBe(1920);
+    expect(stats.stars).toBe(4);
+    expect(stats.division).toBe(1);
+    expect(stats.problemsSolved).toBe(195);
+    expect(stats.contestCount).toBe(18);
+    expect(stats.globalRank).toBe(4200);
+    expect(stats.countryRank).toBe(810);
+    expect(stats.ratingHistory).toEqual([
+      { contestName: 'Starters 120', rating: 1840, rank: 210, endDate: '2026-10-01' },
+    ]);
   });
 });

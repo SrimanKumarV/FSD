@@ -277,4 +277,59 @@ describe('Global User-Safe Error Architecture & Security Diagnostics', () => {
     expect(resolved.status).toBe('resolved');
     expect(resolved.resolvedAutomatically).toBe(true);
   });
+
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  // TEST 11: INSUFFICIENT AUTHENTICATION SCOPES CLASSIFICATION & RECOVERY
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  test('11. Google insufficient scopes: Classifies as 403 AUTHORIZATION_REQUIRED and resolves legacy UNKNOWN_INTERNAL_ERROR incidents', async () => {
+    const scopeError = {
+      response: {
+        status: 403,
+        data: {
+          error: {
+            code: 403,
+            message: 'Request had insufficient authentication scopes.',
+            status: 'PERMISSION_DENIED',
+            errors: [{ reason: 'insufficientPermissions', message: 'Insufficient Permission' }]
+          }
+        }
+      }
+    };
+
+    const classified = classifyError(scopeError, {
+      provider: 'google-calendar',
+      operation: 'api.request'
+    });
+
+    expect(classified.internalCode).toBe('GOOGLE_AUTH_INSUFFICIENT_SCOPES');
+    expect(classified.category).toBe(CATEGORIES.AUTHORIZATION_REQUIRED);
+    expect(classified.httpStatus).toBe(403);
+    expect(classified.requiresReauth).toBe(true);
+    expect(classified.userSafeCode).toBe('CALENDAR_REAUTH_REQUIRED');
+
+    // Seed a legacy unclassified incident matching the production report
+    const legacy = await AdminIncident.create({
+      incidentCode: 'UNKNOWN_INTERNAL_ERROR',
+      category: CATEGORIES.UNKNOWN_INTERNAL_ERROR,
+      severity: SEVERITIES.MEDIUM,
+      status: 'open',
+      provider: 'google-calendar',
+      operation: 'api.request',
+      title: 'GOOGLE-CALENDAR Integration Issue (UNKNOWN_INTERNAL_ERROR)',
+      adminMessage: 'Request had insufficient authentication scopes.',
+      recommendedAction: 'Inspect stack trace and server logs for root cause analysis.',
+      httpStatus: 500,
+      occurrences: 3,
+      firstSeen: new Date(),
+      lastSeen: new Date()
+    });
+
+    await incidentService.recordRecovery('google-calendar', 'GOOGLE_AUTH_INSUFFICIENT_SCOPES', {
+      note: 'Primary calendar endpoint aligned with granted scopes'
+    });
+
+    const updatedLegacy = await AdminIncident.findById(legacy._id);
+    expect(updatedLegacy.status).toBe('resolved');
+    expect(updatedLegacy.resolvedAutomatically).toBe(true);
+  });
 });

@@ -241,7 +241,33 @@ class GoogleCalendarService {
   }
 
   /**
-   * Retrieves the user's primary calendar details
+   * Checks whether a granted Google OAuth scope string covers required Calendar APIs.
+   * Accepts full calendar scope or the least-privilege calendar.events + calendarlist.readonly pair.
+   * @param {string} scopeString
+   * @returns {boolean}
+   */
+  hasRequiredCalendarScopes(scopeString) {
+    if (!scopeString || typeof scopeString !== 'string' || !scopeString.trim()) {
+      return false;
+    }
+    const granted = new Set(scopeString.trim().split(/\s+/));
+    if (granted.has('https://www.googleapis.com/auth/calendar')) {
+      return true;
+    }
+    const hasEventsAccess =
+      granted.has('https://www.googleapis.com/auth/calendar.events') ||
+      granted.has('https://www.googleapis.com/auth/calendar.events.readonly') ||
+      granted.has('https://www.googleapis.com/auth/calendar.readonly');
+    const hasCalendarListAccess =
+      granted.has('https://www.googleapis.com/auth/calendar.calendarlist.readonly') ||
+      granted.has('https://www.googleapis.com/auth/calendar.calendarlist') ||
+      granted.has('https://www.googleapis.com/auth/calendar.readonly');
+    return hasEventsAccess && hasCalendarListAccess;
+  }
+
+  /**
+   * Retrieves the user's primary calendar details via CalendarList: get,
+   * which works with the least-privilege calendar.calendarlist.readonly scope.
    * @param {GoogleCalendarConnection} connection
    * @returns {Promise<Object>}
    */
@@ -249,8 +275,11 @@ class GoogleCalendarService {
     const client = await this.getAuthorizedClient(connection);
     try {
       const res = await client.request({
-        url: 'https://www.googleapis.com/calendar/v3/calendars/primary'
+        url: 'https://www.googleapis.com/calendar/v3/users/me/calendarList/primary'
       });
+      incidentService.recordRecovery('google-calendar', 'GOOGLE_AUTH_INSUFFICIENT_SCOPES', {
+        note: 'Google Calendar primary calendar metadata fetched successfully with valid scopes.'
+      }).catch(() => {});
       return res.data;
     } catch (err) {
       await this.handleGoogleApiError(err, connection);

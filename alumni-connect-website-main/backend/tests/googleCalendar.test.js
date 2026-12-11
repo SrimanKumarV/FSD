@@ -314,4 +314,84 @@ describe('Google Calendar Integration Tests', () => {
       expect(fetchedConnA.getDecryptedTokens().refreshToken).not.toEqual(fetchedConnB.getDecryptedTokens().refreshToken);
     });
   });
+
+  describe('8. Primary Calendar Scope Alignment & Granular Consent Guard', () => {
+    it('getPrimaryCalendar uses CalendarList:get (/users/me/calendarList/primary) matching granted calendarlist.readonly scope', async () => {
+      const conn = await GoogleCalendarConnection.create({
+        userId: testUser._id,
+        googleAccountEmail: 'caluser@gmail.com',
+        accessToken: 'access-token-scope-test',
+        refreshToken: 'refresh-token-scope-test',
+        status: 'connected'
+      });
+
+      const mockRequest = jest.fn().mockResolvedValue({
+        data: { id: 'caluser@gmail.com', timeZone: 'Asia/Kolkata', primary: true }
+      });
+      const authSpy = jest.spyOn(googleCalendarService, 'getAuthorizedClient').mockResolvedValue({
+        request: mockRequest
+      });
+
+      const primaryCal = await googleCalendarService.getPrimaryCalendar(conn);
+
+      expect(mockRequest).toHaveBeenCalledWith({
+        url: 'https://www.googleapis.com/calendar/v3/users/me/calendarList/primary'
+      });
+      expect(primaryCal.id).toBe('caluser@gmail.com');
+      expect(primaryCal.timeZone).toBe('Asia/Kolkata');
+
+      authSpy.mockRestore();
+    });
+
+    it('hasRequiredCalendarScopes validates full vs least-privilege vs partial consent scopes', () => {
+      expect(googleCalendarService.hasRequiredCalendarScopes(
+        'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly'
+      )).toBe(true);
+      expect(googleCalendarService.hasRequiredCalendarScopes(
+        'https://www.googleapis.com/auth/calendar'
+      )).toBe(true);
+      expect(googleCalendarService.hasRequiredCalendarScopes(
+        'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile'
+      )).toBe(false);
+    });
+
+    it('OAuth callback rejects partial scopes cleanly with reauthorization_required without calling getPrimaryCalendar', async () => {
+      const stateToken = jwt.sign(
+        {
+          userId: testUser._id.toString(),
+          mode: 'web',
+          redirectUri: 'http://localhost:5000/api/google-calendar/callback',
+          type: 'google_calendar_oauth',
+          frontendUrl: 'http://localhost:3000'
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: '15m' }
+      );
+
+      const exchangeSpy = jest.spyOn(googleCalendarService, 'exchangeAuthorizationCode').mockResolvedValue({
+        tokens: {
+          access_token: 'partial-access-token',
+          refresh_token: 'partial-refresh-token',
+          scope: 'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile'
+        },
+        profile: { email: 'caluser@gmail.com', id: 'google-sub-123' }
+      });
+      const primarySpy = jest.spyOn(googleCalendarService, 'getPrimaryCalendar');
+
+      const res = await request(app)
+        .get('/api/google-calendar/callback')
+        .query({ code: 'auth-code-123', state: stateToken });
+
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toContain('/calendar?status=calendar_reauth_required&category=authorization_required');
+      expect(primarySpy).not.toHaveBeenCalled();
+
+      const updatedConn = await GoogleCalendarConnection.findOne({ userId: testUser._id });
+      expect(updatedConn.status).toBe('reauthorization_required');
+      expect(updatedConn.lastError.code).toBe('GOOGLE_AUTH_INSUFFICIENT_SCOPES');
+
+      exchangeSpy.mockRestore();
+      primarySpy.mockRestore();
+    });
+  });
 });

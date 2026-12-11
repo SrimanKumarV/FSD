@@ -24,6 +24,7 @@ class IncidentService {
       GOOGLE_CALENDAR_API_DISABLED: 'Google Calendar API Disabled in Google Cloud',
       GOOGLE_OAUTH_REDIRECT_MISMATCH: 'Google OAuth Redirect URI Misconfiguration',
       GOOGLE_AUTH_TOKEN_EXPIRED: 'Google OAuth Token Revocation Storm',
+      GOOGLE_AUTH_INSUFFICIENT_SCOPES: 'Google Calendar Insufficient OAuth Scopes',
       GOOGLE_API_RATE_LIMITED: 'Google Calendar API Rate Limit Throttling',
       GOOGLE_API_TEMPORARY_OUTAGE: 'Google Calendar API Upstream Outage',
       ACTIVITY_PLATFORM_RATE_LIMITED: 'External Activity Platform Rate Limit Exceeded',
@@ -174,11 +175,22 @@ class IncidentService {
    */
   async recordRecovery(provider, incidentCode, recoveryDetails = {}) {
     try {
-      const activeIncidents = await AdminIncident.find({
+      const statusFilter = { $in: ['open', 'acknowledged', 'investigating'] };
+      const query = {
         provider,
-        incidentCode,
-        status: { $in: ['open', 'acknowledged', 'investigating'] }
-      });
+        status: statusFilter,
+        $or: [{ incidentCode }]
+      };
+
+      // Also auto-resolve legacy unclassified incidents captured before dedicated scope/endpoint rules existed
+      if (provider === 'google-calendar' && incidentCode === 'GOOGLE_AUTH_INSUFFICIENT_SCOPES') {
+        query.$or.push({
+          incidentCode: 'UNKNOWN_INTERNAL_ERROR',
+          adminMessage: /insufficient authentication scopes/i
+        });
+      }
+
+      const activeIncidents = await AdminIncident.find(query);
 
       const now = new Date();
 

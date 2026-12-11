@@ -331,6 +331,27 @@ router.get('/callback', async (req, res) => {
       connection.tokenExpiry = new Date(tokens.expiry_date);
     }
     connection.scopes = tokens.scope ? tokens.scope.split(' ') : [];
+
+    // Ensure the user actually granted required Calendar permissions (handles granular Google consent opt-outs)
+    if (tokens.scope && !googleCalendarService.hasRequiredCalendarScopes(tokens.scope)) {
+      connection.status = 'reauthorization_required';
+      connection.syncEnabled = false;
+      connection.lastError = {
+        message: 'Required Google Calendar permissions were not granted. Please reconnect and allow all Calendar permissions.',
+        code: 'GOOGLE_AUTH_INSUFFICIENT_SCOPES',
+        timestamp: new Date()
+      };
+      await connection.save();
+      res.clearCookie('gcal_oauth_state');
+
+      const warningMsg = 'Your Google Calendar permissions were not granted. Please reconnect and check all Calendar permissions on Google.';
+      if (isMobile) {
+        const deepLinkUrl = 'com.alumnex.connect://oauth/google-calendar?status=calendar_reauth_required&category=authorization_required';
+        return res.status(403).send(renderMobileResult(deepLinkUrl, 'Permissions Needed', warningMsg, true));
+      }
+      return res.redirect(`${effectiveFrontendUrl}/calendar?status=calendar_reauth_required&category=authorization_required`);
+    }
+
     connection.status = 'connected';
     connection.syncEnabled = true;
     connection.lastError = null;

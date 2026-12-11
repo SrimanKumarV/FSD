@@ -185,6 +185,7 @@ class CalendarSyncService {
       // Record recovery for any active Google Calendar incidents
       incidentService.recordRecovery('google-calendar', 'GOOGLE_CALENDAR_API_DISABLED');
       incidentService.recordRecovery('google-calendar', 'GOOGLE_API_TEMPORARY_OUTAGE');
+      incidentService.recordRecovery('google-calendar', 'GOOGLE_AUTH_INSUFFICIENT_SCOPES');
 
       console.log(`[GoogleCalendar] calendar.sync.success userId=${userId} syncedCount=${totalSynced} deletedCount=${totalDeleted}`);
 

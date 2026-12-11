@@ -8,10 +8,12 @@ import {
   Activity, Code, GitCommit, Trophy, TrendingUp,
   ExternalLink, Zap, Target, FolderGit2, Globe, Building2,
   AlertTriangle, X, FileText, UserX, ArrowLeft,
-  UserPlus, UserCheck, UserMinus, Ban, MoreHorizontal, Clock, ShieldOff
+  UserPlus, UserCheck, UserMinus, Ban, MoreHorizontal, Clock, ShieldOff,
+  Heart, Eye
 } from 'lucide-react';
 import { api } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useTheme } from '../contexts/ThemeContext';
 import DefaultAvatar from '../components/DefaultAvatar';
 import BlockUserModal from '../components/BlockUserModal';
 import {
@@ -38,32 +40,31 @@ const getPlatformUrl = (stats, usernames, platform) => {
 const PlatformChip = ({ icon: Icon, label, value, sub, color, url }) => {
   const inner = (
     <div
-      className="flex items-center gap-3 p-4 rounded-2xl border border-white/5 hover:border-white/10 transition-colors"
-      style={{ background: 'linear-gradient(135deg,#0f172a,#1e293b)' }}
+      className="flex items-center gap-3 p-4 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20 shadow-sm dark:shadow-none transition-colors"
     >
       <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: `${color}20` }}>
         <Icon className="w-4 h-4" style={{ color }} />
       </div>
       <div className="flex-1 min-w-0">
-        <p className="text-xs text-slate-500 font-medium">{label}</p>
-        <p className="text-lg font-black text-white leading-tight">{value ?? '—'}</p>
-        {sub && <p className="text-xs text-slate-500 truncate">{sub}</p>}
+        <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">{label}</p>
+        <p className="text-lg font-black text-slate-900 dark:text-white leading-tight">{value ?? '—'}</p>
+        {sub && <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{sub}</p>}
       </div>
-      {url && <ExternalLink className="w-3 h-3 text-slate-600 flex-shrink-0" />}
+      {url && <ExternalLink className="w-3 h-3 text-slate-400 dark:text-slate-500 flex-shrink-0" />}
     </div>
   );
   return url ? <a href={url} target="_blank" rel="noopener noreferrer">{inner}</a> : <div>{inner}</div>;
 };
 
 // ── Score Ring ────────────────────────────────────────────────────────────────
-const ScoreRing = ({ score, max = 1000 }) => {
+const ScoreRing = ({ score, max = 1000, isDark = false }) => {
   const r = 44;
   const circ = 2 * Math.PI * r;
   const dash = (Math.min(score / max, 1)) * circ;
   return (
     <div className="relative w-28 h-28 flex items-center justify-center">
       <svg className="absolute inset-0 -rotate-90" viewBox="0 0 96 96">
-        <circle cx="48" cy="48" r={r} fill="none" stroke="#1e293b" strokeWidth="8" />
+        <circle cx="48" cy="48" r={r} fill="none" stroke={isDark ? '#1e293b' : '#e2e8f0'} strokeWidth="8" />
         <motion.circle
           cx="48" cy="48" r={r} fill="none"
           stroke="url(#g2)" strokeWidth="8" strokeLinecap="round"
@@ -80,8 +81,8 @@ const ScoreRing = ({ score, max = 1000 }) => {
         </defs>
       </svg>
       <div className="text-center z-10">
-        <div className="text-2xl font-black text-white">{score}</div>
-        <div className="text-xs text-slate-500">/ {max}</div>
+        <div className="text-2xl font-black text-slate-900 dark:text-white">{score}</div>
+        <div className="text-xs text-slate-500 dark:text-slate-400">/ {max}</div>
       </div>
     </div>
   );
@@ -91,6 +92,7 @@ const ScoreRing = ({ score, max = 1000 }) => {
 const UserProfile = () => {
   const { id } = useParams();
   const { user: me } = useAuth();
+  const { isDark } = useTheme();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('about');
@@ -135,6 +137,13 @@ const UserProfile = () => {
   const { data: projectsData, isLoading: projectsLoading } = useQuery(
     ['user-projects', id],
     () => api.get(`/projects/user/${id}`).then(res => res.data),
+    { enabled: !!id && !isBlockedByMe }
+  );
+
+  // Fetch user's forum posts (skip when blocked)
+  const { data: userPostsData, isLoading: postsLoading } = useQuery(
+    ['user-posts', id],
+    () => api.get('/forum', { params: { author: id, limit: 50 } }).then(res => res.data),
     { enabled: !!id && !isBlockedByMe }
   );
 
@@ -284,8 +293,8 @@ const UserProfile = () => {
   if (profileLoading && !targetUser) {
     return (
       <div className="max-w-4xl mx-auto space-y-6 animate-pulse px-4 sm:px-6 lg:px-8">
-        <div className="h-48 rounded-3xl bg-slate-800/60" />
-        <div className="h-64 rounded-3xl bg-slate-800/60" />
+        <div className="h-48 rounded-3xl bg-slate-200/80 dark:bg-slate-800/60" />
+        <div className="h-64 rounded-3xl bg-slate-200/80 dark:bg-slate-800/60" />
       </div>
     );
   }
@@ -295,11 +304,11 @@ const UserProfile = () => {
     if (profileError.response?.status === 404) {
       return (
         <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
-          <div className="w-20 h-20 rounded-3xl bg-slate-800/80 border border-slate-700/60 flex items-center justify-center mb-5 text-slate-400 shadow-xl">
-            <UserX className="w-10 h-10 text-indigo-400" />
+          <div className="w-20 h-20 rounded-3xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60 flex items-center justify-center mb-5 text-slate-500 dark:text-slate-400 shadow-lg">
+            <UserX className="w-10 h-10 text-indigo-500 dark:text-indigo-400" />
           </div>
-          <h2 className="text-2xl font-bold text-white mb-2">Member Profile Not Found</h2>
-          <p className="text-slate-400 max-w-md mb-6 text-sm">
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white mb-2">Member Profile Not Found</h2>
+          <p className="text-slate-600 dark:text-slate-400 max-w-md mb-6 text-sm">
             This user profile does not exist, may have been deactivated, or the link is incorrect.
           </p>
           <button
@@ -313,8 +322,8 @@ const UserProfile = () => {
     }
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center">
-        <p className="text-2xl font-bold text-red-400 mb-2">Failed to load profile</p>
-        <button onClick={() => navigate(-1)} className="text-slate-400 hover:text-white mt-2 transition-colors">Go back</button>
+        <p className="text-2xl font-bold text-red-600 dark:text-red-400 mb-2">Failed to load profile</p>
+        <button onClick={() => navigate(-1)} className="text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white mt-2 transition-colors">Go back</button>
       </div>
     );
   }
@@ -322,14 +331,15 @@ const UserProfile = () => {
   if (!targetUser) {
     return (
       <div className="max-w-4xl mx-auto space-y-6 animate-pulse px-4 sm:px-6 lg:px-8">
-        <div className="h-48 rounded-3xl bg-slate-800/60" />
-        <div className="h-64 rounded-3xl bg-slate-800/60" />
+        <div className="h-48 rounded-3xl bg-slate-200/80 dark:bg-slate-800/60" />
+        <div className="h-64 rounded-3xl bg-slate-200/80 dark:bg-slate-800/60" />
       </div>
     );
   }
 
   const tabs = [
     { key: 'about', label: 'About' },
+    { key: 'posts', label: 'Posts' },
     { key: 'devpulse', label: '⚡ DevPulse' },
     { key: 'projects', label: 'Projects' },
     { key: 'network', label: 'Network' },
@@ -588,32 +598,155 @@ const UserProfile = () => {
       {/* ── About Tab ── */}
       {activeTab === 'about' && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
+          {targetUser.bio && (
+            <div className="rounded-2xl p-6 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+              <h3 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-3">Bio</h3>
+              <p className="text-slate-700 dark:text-slate-300 text-sm leading-relaxed whitespace-pre-line">{targetUser.bio}</p>
+            </div>
+          )}
+          {targetUser.role === 'student' && (targetUser.studentInfo?.course || targetUser.studentInfo?.branch || targetUser.studentInfo?.graduationYear || targetUser.department || targetUser.college) && (
+            <div className="rounded-2xl p-6 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+              <h3 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-3">Academic Background</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                {targetUser.college && (
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 block">Institution</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{targetUser.college}</span>
+                  </div>
+                )}
+                {(targetUser.studentInfo?.course || targetUser.department) && (
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 block">Program / Department</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{targetUser.studentInfo?.course || targetUser.department}</span>
+                  </div>
+                )}
+                {targetUser.studentInfo?.branch && (
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 block">Specialization</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{targetUser.studentInfo.branch}</span>
+                  </div>
+                )}
+                {targetUser.studentInfo?.graduationYear && (
+                  <div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 block">Expected Graduation</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">Class of {targetUser.studentInfo.graduationYear}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           {targetUser.skills?.length > 0 && (
-            <div className="rounded-2xl p-6 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-[#0f172a]">
-              <h3 className="text-sm font-bold text-slate-500 uppercase tracking-widest mb-4">Skills</h3>
+            <div className="rounded-2xl p-6 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+              <h3 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-4">Skills</h3>
               <div className="flex flex-wrap gap-2">
                 {targetUser.skills.map(s => (
-                  <span key={s} className="px-3 py-1 rounded-full text-sm bg-indigo-500/10 border border-indigo-500/20 text-indigo-700 dark:text-indigo-300">{s}</span>
+                  <span key={s} className="px-3 py-1 rounded-full text-sm bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-medium">{s}</span>
                 ))}
               </div>
             </div>
           )}
           {targetUser.role === 'alumni' && (targetUser.alumniInfo?.company || targetUser.alumniInfo?.position) && (
-            <div className="rounded-2xl p-6 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-[#0f172a]">
-              <h3 className="text-sm font-bold text-slate-500 uppercase tracking-widest mb-4">Work</h3>
+            <div className="rounded-2xl p-6 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+              <h3 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-4">Work</h3>
               <p className="text-slate-900 dark:text-white font-semibold">{targetUser.alumniInfo?.position}</p>
-              <p className="text-slate-500 dark:text-slate-400 text-sm">{targetUser.alumniInfo?.company} · {targetUser.alumniInfo?.industry}</p>
+              <p className="text-slate-600 dark:text-slate-400 text-sm">
+                {[targetUser.alumniInfo?.company, targetUser.alumniInfo?.industry].filter(Boolean).join(' · ')}
+              </p>
             </div>
           )}
           {targetUser.socialLinks && Object.values(targetUser.socialLinks).some(Boolean) && (
-            <div className="rounded-2xl p-6 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-[#0f172a]">
-              <h3 className="text-sm font-bold text-slate-500 uppercase tracking-widest mb-4">Links</h3>
+            <div className="rounded-2xl p-6 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+              <h3 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-4">Links</h3>
               <div className="flex flex-wrap gap-3">
                 {targetUser.socialLinks.github && <a href={targetUser.socialLinks.github} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>GitHub</a>}
                 {targetUser.socialLinks.linkedin && <a href={targetUser.socialLinks.linkedin} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>LinkedIn</a>}
                 {targetUser.socialLinks.website && <a href={targetUser.socialLinks.website} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>Website</a>}
                 {targetUser.socialLinks.portfolio && <a href={targetUser.socialLinks.portfolio} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>Portfolio</a>}
               </div>
+            </div>
+          )}
+          {!targetUser.bio &&
+            !targetUser.skills?.length &&
+            !(targetUser.role === 'student' && (targetUser.studentInfo?.course || targetUser.studentInfo?.branch || targetUser.studentInfo?.graduationYear || targetUser.department || targetUser.college)) &&
+            !(targetUser.role === 'alumni' && (targetUser.alumniInfo?.company || targetUser.alumniInfo?.position)) &&
+            !(targetUser.socialLinks && Object.values(targetUser.socialLinks).some(Boolean)) && (
+            <div className="rounded-2xl p-10 text-center border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+              <p className="text-slate-600 dark:text-slate-400 font-semibold">No additional profile details yet</p>
+              <p className="text-slate-500 text-sm mt-1">{targetUser.name} hasn&apos;t added skills or work links yet.</p>
+            </div>
+          )}
+        </motion.div>
+      )}
+
+      {/* ── Posts Tab ── */}
+      {activeTab === 'posts' && (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
+          {postsLoading ? (
+            <div className="flex justify-center py-12">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-500"></div>
+            </div>
+          ) : userPostsData?.posts?.length > 0 ? (
+            <div className="space-y-4">
+              {userPostsData.posts.map(post => (
+                <div
+                  key={post._id}
+                  onClick={() => navigate('/forum', { state: { openPostId: post._id, openPostCategory: post.category } })}
+                  className="rounded-2xl p-5 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none hover:border-indigo-300 dark:hover:border-indigo-500/40 cursor-pointer transition-all"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {post.category && (
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold capitalize bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/20">
+                          {String(post.category).replace(/_/g, ' ')}
+                        </span>
+                      )}
+                      {post.postType && (
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-medium capitalize bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          {String(post.postType).replace(/_/g, ' ')}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {post.createdAt ? new Date(post.createdAt).toLocaleDateString() : ''}
+                    </span>
+                  </div>
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+                    {post.title}
+                  </h3>
+                  <p className="text-slate-600 dark:text-slate-300 text-sm line-clamp-2 mb-3.5 leading-relaxed">
+                    {post.content}
+                  </p>
+                  {post.tags?.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mb-3.5">
+                      {post.tags.slice(0, 3).map((tag, i) => (
+                        <span key={i} className="px-2 py-0.5 rounded-md text-xs bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-5 text-xs text-slate-500 dark:text-slate-400 pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Heart className="w-3.5 h-3.5 text-rose-500" />
+                      {post.likes?.length || 0} Likes
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5 text-indigo-500" />
+                      {post.comments?.length || 0} Comments
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Eye className="w-3.5 h-3.5 text-slate-400" />
+                      {post.views || 0} Views
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center py-16 text-center rounded-2xl border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+              <FileText className="w-12 h-12 text-slate-300 dark:text-slate-600 mb-4" />
+              <p className="text-slate-700 dark:text-slate-400 text-lg font-semibold">No Posts Yet</p>
+              <p className="text-slate-500 text-sm mt-1">{targetUser.name} hasn&apos;t shared any forum posts yet.</p>
             </div>
           )}
         </motion.div>
@@ -623,31 +756,31 @@ const UserProfile = () => {
       {activeTab === 'devpulse' && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
           {!hasDevProfile ? (
-            <div className="flex flex-col items-center justify-center py-16 text-center">
+            <div className="flex flex-col items-center justify-center py-16 text-center rounded-2xl border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
               <Activity className="w-12 h-12 text-slate-300 dark:text-slate-600 mb-4" />
-              <p className="text-slate-600 dark:text-slate-400 text-lg font-semibold">No DevPulse data yet</p>
-              <p className="text-slate-500 text-sm mt-1">{targetUser.name} hasn't linked any coding profiles.</p>
+              <p className="text-slate-700 dark:text-slate-400 text-lg font-semibold">No DevPulse data yet</p>
+              <p className="text-slate-500 text-sm mt-1">{targetUser.name} hasn&apos;t linked any coding profiles.</p>
             </div>
           ) : (
             <>
               {/* Score Banner */}
               <div
-                className="rounded-3xl p-6 flex flex-col sm:flex-row items-center gap-6 border border-slate-200 dark:border-white/5 bg-slate-50 dark:bg-slate-800"
+                className="rounded-3xl p-6 flex flex-col sm:flex-row items-center gap-6 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none"
               >
-                <ScoreRing score={alumnexScore} />
+                <ScoreRing score={alumnexScore} isDark={isDark} />
                 <div>
                   <div className="flex items-center gap-2 mb-1">
                     <Zap className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
                     <span className="text-xs font-bold tracking-widest text-indigo-500 dark:text-indigo-400 uppercase">Alumnex Score</span>
                   </div>
-                  <p className="text-3xl font-black text-slate-900 dark:text-white">{alumnexScore} <span className="text-base text-slate-500 font-medium">/ 1000</span></p>
-                  <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1"><Target className="w-3 h-3" /> Based on problems solved, repos & badges</p>
+                  <p className="text-3xl font-black text-slate-900 dark:text-white">{alumnexScore} <span className="text-base text-slate-500 dark:text-slate-400 font-medium">/ 1000</span></p>
+                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 flex items-center gap-1"><Target className="w-3 h-3" /> Based on problems solved, repos &amp; badges</p>
                 </div>
               </div>
 
               {/* Platform chips */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <PlatformChip icon={GitCommit} label="GitHub Repos" value={stats?.github?.publicRepos} sub={`${stats?.github?.followers ?? 0} followers`} color="#94a3b8" url={getPlatformUrl(stats, usernames, 'github')} />
+                <PlatformChip icon={GitCommit} label="GitHub Repos" value={stats?.github?.publicRepos} sub={`${stats?.github?.followers ?? 0} followers`} color="#64748b" url={getPlatformUrl(stats, usernames, 'github')} />
                 <PlatformChip icon={Code} label="LeetCode Solved" value={stats?.leetcode?.totalSolved} sub={`Rank #${stats?.leetcode?.ranking?.toLocaleString() ?? '—'}`} color="#f59e0b" url={getPlatformUrl(stats, usernames, 'leetcode')} />
                 <PlatformChip icon={Trophy} label="HackerRank Badges" value={stats?.hackerrank?.badgesCount} sub={`Level ${stats?.hackerrank?.level ?? 1}`} color="#22c55e" url={getPlatformUrl(stats, usernames, 'hackerrank')} />
                 <PlatformChip icon={TrendingUp} label="GFG Coding Score" value={stats?.gfg?.codingScore} sub={`${stats?.gfg?.problemsSolved ?? 0} problems`} color="#10b981" url={getPlatformUrl(stats, usernames, 'gfg')} />
@@ -655,38 +788,47 @@ const UserProfile = () => {
 
               {/* Charts */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <div className="rounded-2xl p-5 border border-slate-200 dark:border-slate-700/50 bg-slate-50 dark:bg-[#0f172a]">
+                <div className="rounded-2xl p-5 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-1">Skill Radar</h3>
-                  <p className="text-xs text-slate-500 mb-3">Normalized performance</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">Normalized performance</p>
                   <div style={{ height: 220 }}>
                     <ResponsiveContainer width="100%" height="100%">
                       <RadarChart cx="50%" cy="50%" outerRadius="70%" data={radarData}>
-                        <PolarGrid stroke="#cbd5e1" className="dark:stroke-slate-800" />
-                        <PolarAngleAxis dataKey="subject" tick={{ fill: '#64748b', fontSize: 10 }} />
+                        <PolarGrid stroke={isDark ? '#1e293b' : '#cbd5e1'} />
+                        <PolarAngleAxis dataKey="subject" tick={{ fill: isDark ? '#94a3b8' : '#475569', fontSize: 10 }} />
                         <PolarRadiusAxis angle={30} domain={[0, 100]} tick={false} axisLine={false} />
                         <Radar name="Skills" dataKey="A" stroke="#6366f1" fill="#6366f1" fillOpacity={0.3} strokeWidth={2} />
                       </RadarChart>
                     </ResponsiveContainer>
                   </div>
                 </div>
-                <div className="rounded-2xl p-5 border border-slate-200 dark:border-slate-700/50 bg-slate-50 dark:bg-[#0f172a]">
+                <div className="rounded-2xl p-5 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-1">Activity Trend</h3>
-                  <p className="text-xs text-slate-500 mb-3">Problems & Commits over time</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">Problems &amp; Commits over time</p>
                   <div style={{ height: 220 }}>
                     {lcBar.length > 0 ? (
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={lcBar} barCategoryGap="35%">
-                          <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" className="dark:stroke-slate-800" />
-                          <XAxis dataKey="name" tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
-                          <YAxis tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
-                          <RechartsTooltip contentStyle={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '10px', color: '#fff' }} cursor={{ fill: '#1e293b' }} />
+                          <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#1e293b' : '#e2e8f0'} />
+                          <XAxis dataKey="name" tick={{ fill: isDark ? '#94a3b8' : '#475569', fontSize: 11 }} axisLine={false} tickLine={false} />
+                          <YAxis tick={{ fill: isDark ? '#94a3b8' : '#475569', fontSize: 10 }} axisLine={false} tickLine={false} />
+                          <RechartsTooltip
+                            contentStyle={{
+                              background: isDark ? '#1e293b' : '#ffffff',
+                              border: isDark ? '1px solid #334155' : '1px solid #e2e8f0',
+                              borderRadius: '10px',
+                              color: isDark ? '#ffffff' : '#0f172a',
+                              boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.12)',
+                            }}
+                            cursor={{ fill: isDark ? 'rgba(30, 41, 59, 0.6)' : 'rgba(241, 245, 249, 0.8)' }}
+                          />
                           <Bar dataKey="value" radius={[6, 6, 0, 0]}>
                             {lcBar.map((e, i) => <Cell key={i} fill={e.fill} />)}
                           </Bar>
                         </BarChart>
                       </ResponsiveContainer>
                     ) : (
-                      <div className="flex flex-col items-center justify-center h-full text-slate-600">
+                      <div className="flex flex-col items-center justify-center h-full text-slate-400 dark:text-slate-600">
                         <Code className="w-8 h-8 mb-2" />
                         <p className="text-sm">No LeetCode data</p>
                       </div>
@@ -707,29 +849,29 @@ const UserProfile = () => {
           ) : projectsData?.projects?.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {projectsData.projects.map(project => (
-                <div key={project._id} className="rounded-2xl p-5 border border-slate-700/50 flex flex-col h-full" style={{ background: '#0f172a' }}>
+                <div key={project._id} className="rounded-2xl p-5 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none flex flex-col h-full">
                   <div className="flex justify-between items-start mb-3">
-                    <h3 className="text-lg font-bold text-white line-clamp-1">{project.title}</h3>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white line-clamp-1">{project.title}</h3>
                     <div className="flex space-x-2">
-                      {project.githubLink && <a href={project.githubLink} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-white transition-colors"><Code className="w-4 h-4"/></a>}
-                      {project.liveLink && <a href={project.liveLink} target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-white transition-colors"><ExternalLink className="w-4 h-4"/></a>}
+                      {project.githubLink && <a href={project.githubLink} target="_blank" rel="noopener noreferrer" className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"><Code className="w-4 h-4"/></a>}
+                      {project.liveLink && <a href={project.liveLink} target="_blank" rel="noopener noreferrer" className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"><ExternalLink className="w-4 h-4"/></a>}
                     </div>
                   </div>
-                  <p className="text-slate-400 text-sm mb-4 line-clamp-3 flex-1">{project.description}</p>
+                  <p className="text-slate-600 dark:text-slate-400 text-sm mb-4 line-clamp-3 flex-1">{project.description}</p>
                   <div className="flex flex-wrap gap-2">
                     {project.tags?.slice(0, 3).map((tag, i) => (
-                      <span key={i} className="px-2 py-1 bg-indigo-500/10 text-indigo-400 text-xs font-medium rounded-lg border border-indigo-500/20">{tag}</span>
+                      <span key={i} className="px-2 py-1 bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 text-xs font-medium rounded-lg border border-indigo-200 dark:border-indigo-500/20">{tag}</span>
                     ))}
-                    {project.tags?.length > 3 && <span className="px-2 py-1 bg-slate-800 text-slate-400 text-xs font-medium rounded-lg">+{project.tags.length - 3}</span>}
+                    {project.tags?.length > 3 && <span className="px-2 py-1 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-medium rounded-lg">+{project.tags.length - 3}</span>}
                   </div>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center py-16 text-center">
-              <FolderGit2 className="w-12 h-12 text-slate-600 mb-4" />
-              <p className="text-slate-400 text-lg font-semibold">No Projects</p>
-              <p className="text-slate-500 text-sm mt-1">{targetUser.name} hasn't added any projects yet.</p>
+            <div className="flex flex-col items-center justify-center py-16 text-center rounded-2xl border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+              <FolderGit2 className="w-12 h-12 text-slate-300 dark:text-slate-600 mb-4" />
+              <p className="text-slate-700 dark:text-slate-400 text-lg font-semibold">No Projects</p>
+              <p className="text-slate-500 text-sm mt-1">{targetUser.name} hasn&apos;t added any projects yet.</p>
             </div>
           )}
         </motion.div>
@@ -742,18 +884,18 @@ const UserProfile = () => {
             { label: 'Followers', data: connData?.data?.followers },
             { label: 'Following', data: connData?.data?.following },
           ].map(({ label, data }) => (
-            <div key={label} className="rounded-2xl p-5 border border-slate-700/50" style={{ background: '#0f172a' }}>
-              <h3 className="text-sm font-bold text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2">
+            <div key={label} className="rounded-2xl p-5 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+              <h3 className="text-sm font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2">
                 <Users className="w-4 h-4" />{label} ({data?.length ?? 0})
               </h3>
               <div className="space-y-3 max-h-72 overflow-y-auto">
                 {(!data || data.length === 0) ? (
-                  <p className="text-slate-600 text-sm italic">None yet</p>
+                  <p className="text-slate-400 dark:text-slate-500 text-sm italic">None yet</p>
                 ) : data.map(u => (
                   <div
                     key={u._id}
                     onClick={() => navigate(`/users/${u._id}`)}
-                    className="flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 cursor-pointer transition-colors"
+                    className="flex items-center gap-3 p-3 rounded-xl hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer transition-colors"
                   >
                     {u.photo && u.photo !== 'default-avatar.png' ? (
                       <img loading="lazy" src={u.photo} alt={u.name} className="w-9 h-9 rounded-full object-cover flex-shrink-0" />
@@ -761,8 +903,8 @@ const UserProfile = () => {
                       <DefaultAvatar className="w-9 h-9 flex-shrink-0" />
                     )}
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-white truncate">{u.name}</p>
-                      <p className="text-xs text-slate-500 capitalize truncate">{u.role}</p>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">{u.name}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 capitalize truncate">{u.role}</p>
                     </div>
                   </div>
                 ))}

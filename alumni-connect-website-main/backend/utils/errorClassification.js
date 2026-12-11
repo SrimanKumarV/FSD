@@ -257,6 +257,28 @@ function classifyError(error, context = {}) {
       return result;
     }
 
+    // D2. Insufficient OAuth Scopes / Granular Consent Missing Required Permissions (403)
+    if (
+      rawStatus === 403 &&
+      (fullErrorString.includes('insufficient authentication scopes') ||
+       fullErrorString.includes('insufficientpermissions') ||
+       fullErrorString.includes('insufficient_scope') ||
+       fullErrorString.includes('insufficient permission'))
+    ) {
+      result.internalCode = 'GOOGLE_AUTH_INSUFFICIENT_SCOPES';
+      result.category = CATEGORIES.AUTHORIZATION_REQUIRED;
+      result.severity = SEVERITIES.MEDIUM;
+      result.httpStatus = 403;
+      result.retryable = false;
+      result.requiresReauth = true;
+      result.requiresAdminAction = false;
+      result.userSafeCode = 'CALENDAR_REAUTH_REQUIRED';
+      result.userSafeMessage = 'Your Google Calendar connection needs updated permissions. Please reconnect your Google Calendar and grant all requested permissions.';
+      result.adminMessage = `Google OAuth token lacks required calendar scopes (${rawMessage || 'insufficient authentication scopes'}).`;
+      result.recommendedAction = 'Have the affected user reconnect Google Calendar via Calendar Settings and ensure all Calendar permissions are granted.';
+      return result;
+    }
+
     // E. Quota / Rate Limit Exceeded
     if (
       rawStatus === 429 ||

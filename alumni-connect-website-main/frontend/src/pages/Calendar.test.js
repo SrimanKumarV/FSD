@@ -105,8 +105,9 @@ describe('Unified Events & Calendar Page', () => {
       expect(screen.getAllByText('LeetCode Weekly Contest 999').length).toBeGreaterThanOrEqual(1);
     });
 
-    // Redesigned Upcoming Schedule count UI
-    expect(screen.getByLabelText('Upcoming total count 2')).toBeInTheDocument();
+    // Upcoming Schedule header must not have the removed Total badge, while showing section counts
+    expect(screen.queryByLabelText(/Upcoming total count/i)).toBeNull();
+    expect(screen.queryByText('Total')).toBeNull();
 
     // Switch main view using the Coding & Contests section tab near Agenda
     const headerTablist = screen.getByRole('tablist', { name: 'Events sections' });

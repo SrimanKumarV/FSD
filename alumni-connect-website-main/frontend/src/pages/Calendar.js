@@ -29,6 +29,7 @@ import {
 import toast from 'react-hot-toast';
 import { addMonths, subMonths, addWeeks, subWeeks, addDays, subDays } from 'date-fns';
 import { AlertCircle, ExternalLink, RefreshCw } from 'lucide-react';
+import { getCachedSnapshot, getCachedSnapshotEntry, setCachedSnapshot } from '../utils/eventsCache';
 
 const Calendar = () => {
   const { user } = useAuth();
@@ -36,6 +37,7 @@ const Calendar = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { socket } = useSocket();
   const [oauthNotice, setOauthNotice] = useState(null);
+  const currentUserId = user?._id || user?.id || 'current';
 
   // URL query param notifications
   useEffect(() => {
@@ -80,57 +82,108 @@ const Calendar = () => {
   const [isCommunityCreateModalOpen, setIsCommunityCreateModalOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  // Google Calendar Queries & Mutations
-  const { data: statusData, refetch: refetchStatus } = useGoogleCalendarStatus();
-  const { data: rawEvents = [], refetch: refetchEvents } = useGoogleCalendarEvents();
+  // Google Calendar Queries & Mutations (backed by local cache + fast SWR revalidation)
+  const { data: statusData, refetch: refetchStatus } = useGoogleCalendarStatus(currentUserId);
+  const { data: rawEvents = [], refetch: refetchEvents } = useGoogleCalendarEvents({}, currentUserId);
   const syncMutation = useGoogleCalendarSync();
   const createEventMutation = useCreateGoogleCalendarEvent();
   const deleteEventMutation = useDeleteGoogleCalendarEvent();
   const exportAlumnexEventMutation = useExportAlumnexEvent();
 
-  // Alumnex Community Events & Coding Contests queries
+  // Alumnex Community Events & Coding Contests queries with persistent cache fallback
   const { data: alumnexEventsResp, refetch: refetchAlumnexEvents } = useQuery(
     ['events'],
-    () => api.get('/events', { params: { limit: 100 } }),
-    { keepPreviousData: true }
+    async () => {
+      const response = await api.get('/events', { params: { limit: 100 } });
+      const eventsList = response?.data?.events || response?.events || [];
+      if (Array.isArray(eventsList)) {
+        setCachedSnapshot('alumnex_events', eventsList);
+      }
+      return response;
+    },
+    {
+      initialData: () => {
+        const entry = getCachedSnapshotEntry('alumnex_events');
+        return entry?.data ? { data: { events: entry.data } } : undefined;
+      },
+      initialDataUpdatedAt: () => getCachedSnapshotEntry('alumnex_events')?.updatedAt,
+      staleTime: 30 * 1000,
+      refetchOnMount: 'always',
+      keepPreviousData: true
+    }
   );
 
   const { data: localContestsResp, isLoading: contestsLoading } = useQuery(
     ['contests'],
-    () => api.get('/contests', { params: { limit: 100 } }),
-    { keepPreviousData: true }
+    async () => {
+      const response = await api.get('/contests', { params: { limit: 100 } });
+      const contestsList = response?.data?.contests || response?.contests || [];
+      if (Array.isArray(contestsList)) {
+        setCachedSnapshot('local_contests', contestsList);
+      }
+      return response;
+    },
+    {
+      initialData: () => {
+        const entry = getCachedSnapshotEntry('local_contests');
+        return entry?.data ? { data: { contests: entry.data } } : undefined;
+      },
+      initialDataUpdatedAt: () => getCachedSnapshotEntry('local_contests')?.updatedAt,
+      staleTime: 60 * 1000,
+      refetchOnMount: 'always',
+      keepPreviousData: true
+    }
   );
 
   const { data: externalContests = [], isLoading: externalLoading } = useQuery(
     ['external-contests'],
     async () => {
+      const cachedFallback = getCachedSnapshot('external_contests');
       try {
         const response = await api.get('/contests/external');
-        return response.contests || response.data?.contests || [];
+        const list = response.contests || response.data?.contests || [];
+        if (Array.isArray(list) && list.length > 0) {
+          setCachedSnapshot('external_contests', list);
+          return list;
+        }
+        return Array.isArray(cachedFallback) ? cachedFallback : [];
       } catch (err) {
-        return [];
+        return Array.isArray(cachedFallback) ? cachedFallback : [];
       }
     },
-    { refetchOnWindowFocus: false }
+    {
+      initialData: () => getCachedSnapshotEntry('external_contests')?.data,
+      initialDataUpdatedAt: () => getCachedSnapshotEntry('external_contests')?.updatedAt,
+      placeholderData: () => getCachedSnapshotEntry('external_contests')?.data,
+      staleTime: 60 * 1000,
+      refetchOnMount: 'always',
+      refetchOnWindowFocus: false
+    }
   );
 
   const isConnected = Boolean(statusData?.connected);
   const isReauthRequired = statusData?.status === 'reauthorization_required';
   const canCreateCommunityEvent = user?.role === 'admin' || user?.role === 'alumni';
 
-  // Listen for realtime Socket.IO calendar updates
+  // Listen for realtime Socket.IO calendar and community events updates
   useEffect(() => {
     if (socket) {
       const handleSync = () => {
         refetchEvents();
         refetchStatus();
       };
+      const handleEventsUpdated = () => {
+        refetchAlumnexEvents();
+        queryClient.invalidateQueries(['events']);
+      };
       socket.on('calendar:sync_completed', handleSync);
+      socket.on('events:updated', handleEventsUpdated);
       return () => {
         socket.off('calendar:sync_completed', handleSync);
+        socket.off('events:updated', handleEventsUpdated);
       };
     }
-  }, [socket, refetchEvents, refetchStatus]);
+  }, [socket, refetchEvents, refetchStatus, refetchAlumnexEvents, queryClient]);
 
   // Date navigation handlers
   const handlePrevious = () => {
@@ -213,8 +266,8 @@ const Calendar = () => {
     return [...loc, ...ext].filter((c) => Boolean(c.start));
   }, [localContestsResp, externalContests]);
 
-  // Merge Google Calendar, Alumnex Community Events, and all Coding & Contests into one virtual calendar feed
-  const filteredEvents = useMemo(() => {
+  // Base merged schedule (search-filtered & deduplicated, independent of toolbar type pill)
+  const searchFilteredMergedEvents = useMemo(() => {
     const seenEventKeys = new Set();
     const syncedAlumnexIds = new Set(
       rawEvents
@@ -242,14 +295,6 @@ const Calendar = () => {
     return [...rawEvents, ...localAlumnexNormalized, ...allContests].filter((evt) => {
       if (!evt.start) return false;
 
-      // 1. Source / Type filter
-      if (activeFilter === 'google' && evt.source !== 'google' && evt.eventType !== 'google') return false;
-      if (activeFilter === 'alumnex_event' && evt.eventType !== 'alumnex_event') return false;
-      if (activeFilter === 'mentorship' && evt.eventType !== 'mentorship') return false;
-      if (activeFilter === 'career' && evt.eventType !== 'career') return false;
-      if (activeFilter === 'contest' && evt.eventType !== 'contest' && !evt.isContest) return false;
-
-      // 2. Search filter
       if (search.trim()) {
         const query = search.toLowerCase();
         const titleMatch = evt.summary?.toLowerCase().includes(query);
@@ -259,7 +304,6 @@ const Calendar = () => {
         if (!titleMatch && !descMatch && !locMatch && !platMatch) return false;
       }
 
-      // 3. Deduplicate identical events occurring on the same date & source/platform
       let startDateStr = '';
       try {
         startDateStr = new Date(evt.start).toISOString().split('T')[0];
@@ -274,10 +318,22 @@ const Calendar = () => {
 
       return true;
     });
-  }, [rawEvents, alumnexEvents, allContests, activeFilter, search]);
+  }, [rawEvents, alumnexEvents, allContests, search]);
+
+  // Apply CalendarToolbar source filter ONLY for the calendar view so Upcoming Schedule tabs never go blank
+  const filteredEvents = useMemo(() => {
+    return searchFilteredMergedEvents.filter((evt) => {
+      if (activeFilter === 'google' && evt.source !== 'google' && evt.eventType !== 'google') return false;
+      if (activeFilter === 'alumnex_event' && evt.eventType !== 'alumnex_event') return false;
+      if (activeFilter === 'mentorship' && evt.eventType !== 'mentorship') return false;
+      if (activeFilter === 'career' && evt.eventType !== 'career') return false;
+      if (activeFilter === 'contest' && evt.eventType !== 'contest' && !evt.isContest) return false;
+      return true;
+    });
+  }, [searchFilteredMergedEvents, activeFilter]);
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-3 lg:h-dvh lg:flex lg:flex-col lg:overflow-hidden">
+    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 space-y-3 lg:h-[calc(100dvh-3.5rem)] lg:flex lg:flex-col lg:overflow-hidden">
       {/* 0. OAuth Status / Restriction Notice Banner */}
       {oauthNotice && (
         <motion.div
@@ -396,9 +452,9 @@ const Calendar = () => {
       </div>
 
       {/* 4. Main Toggleable Workspace + Upcoming Schedule Sidebar (No Outer Page Scroll on Desktop) */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 lg:flex-1 lg:min-h-0">
+      <div className="grid grid-cols-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1fr)] gap-4 lg:flex-1 lg:min-h-0">
         {/* Left/Center Main Section (3 columns) */}
-        <div className="lg:col-span-3 min-w-0 w-full lg:h-full lg:min-h-0 flex flex-col">
+        <div className="lg:col-span-3 min-w-0 w-full min-h-[380px] lg:min-h-0 lg:h-full flex flex-col">
           {view === 'contests' ? (
             <CodingContestsPanel
               contests={allContests}
@@ -427,10 +483,10 @@ const Calendar = () => {
           )}
         </div>
 
-        {/* Right Sidebar: Upcoming Schedule with All/Events/Coding & Contests Toggles & Redesigned Count UI */}
-        <div className="lg:col-span-1 w-full lg:h-full lg:min-h-0">
+        {/* Right Sidebar: Upcoming Schedule with All/Events/Coding & Contests Toggles & Count UI */}
+        <div className="lg:col-span-1 w-full min-h-[340px] lg:min-h-0 lg:h-full">
           <UpcomingEvents
-            events={filteredEvents}
+            events={searchFilteredMergedEvents}
             onSelectEvent={handleSelectEvent}
             maxItems={30}
           />

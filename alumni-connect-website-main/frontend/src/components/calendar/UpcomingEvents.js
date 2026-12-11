@@ -71,39 +71,23 @@ export const UpcomingEvents = ({
 
   return (
     <div className="w-full h-full flex flex-col rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm p-4 overflow-hidden min-h-0">
-      {/* Header + Redesigned Total Count Badge */}
-      <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="p-1.5 rounded-lg bg-primary-50 dark:bg-primary-950/60 text-primary-600 dark:text-primary-400 flex-shrink-0">
-            <Calendar className="w-4 h-4" />
-          </div>
-          <h3 className="font-bold text-xs sm:text-sm text-gray-900 dark:text-white uppercase tracking-wider truncate">
-            Upcoming Schedule
-          </h3>
+      {/* Header (clean title without Total pill) */}
+      <div className="flex items-center gap-2.5 mb-3 shrink-0">
+        <div className="p-1.5 rounded-lg bg-primary-50 dark:bg-primary-950/60 text-primary-600 dark:text-primary-400 flex-shrink-0">
+          <Calendar className="w-4 h-4" />
         </div>
-
-        {/* Redesigned Total Count Pill */}
-        <div
-          aria-label={`Upcoming total count ${allUpcoming.length}`}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-gradient-to-r from-primary-50 to-indigo-50 dark:from-primary-950/70 dark:to-indigo-950/70 border border-primary-200/80 dark:border-primary-800/70 shadow-xs shrink-0"
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-primary-500 animate-pulse" />
-          <span className="text-xs font-extrabold text-primary-700 dark:text-primary-300 tabular-nums">
-            {allUpcoming.length}
-          </span>
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-primary-600/80 dark:text-primary-400/80">
-            Total
-          </span>
-        </div>
+        <h3 className="font-bold text-xs sm:text-sm text-gray-900 dark:text-white uppercase tracking-wider truncate">
+          Upcoming Schedule
+        </h3>
       </div>
 
-      {/* Redesigned Events Count Summary Strip */}
-      <div className="grid grid-cols-3 gap-1.5 mb-3 shrink-0">
-        <div className="rounded-xl px-2.5 py-1.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 flex flex-col">
+      {/* Events Count Summary Strip */}
+      <div className="grid grid-cols-3 gap-2 mb-3 shrink-0">
+        <div className="rounded-xl px-2.5 py-2 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 flex flex-col">
           <span className="text-[10px] font-semibold text-emerald-700/80 dark:text-emerald-300/80 uppercase tracking-wider">
             Today
           </span>
-          <span className="text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums leading-tight">
+          <span className="text-base font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums leading-tight mt-0.5">
             {todayCount}
           </span>
         </div>
@@ -111,7 +95,7 @@ export const UpcomingEvents = ({
         <button
           type="button"
           onClick={() => setSection('events')}
-          className={`rounded-xl px-2.5 py-1.5 text-left border transition-all flex flex-col ${
+          className={`rounded-xl px-2.5 py-2 text-left border transition-all flex flex-col ${
             section === 'events'
               ? 'bg-indigo-100/80 dark:bg-indigo-900/50 border-indigo-400 dark:border-indigo-600'
               : 'bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-200/70 dark:border-indigo-800/50 hover:border-indigo-300 dark:hover:border-indigo-700'
@@ -121,7 +105,7 @@ export const UpcomingEvents = ({
             <Sparkles className="w-2.5 h-2.5" />
             <span>Events</span>
           </span>
-          <span className="text-base font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums leading-tight">
+          <span className="text-base font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums leading-tight mt-0.5">
             {eventsOnly.length}
           </span>
         </button>
@@ -129,7 +113,7 @@ export const UpcomingEvents = ({
         <button
           type="button"
           onClick={() => setSection('contests')}
-          className={`rounded-xl px-2.5 py-1.5 text-left border transition-all flex flex-col ${
+          className={`rounded-xl px-2.5 py-2 text-left border transition-all flex flex-col ${
             section === 'contests'
               ? 'bg-amber-100/80 dark:bg-amber-900/50 border-amber-400 dark:border-amber-600'
               : 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200/70 dark:border-amber-800/50 hover:border-amber-300 dark:hover:border-amber-700'
@@ -139,17 +123,17 @@ export const UpcomingEvents = ({
             <Code2 className="w-2.5 h-2.5" />
             <span>Contests</span>
           </span>
-          <span className="text-base font-extrabold text-amber-700 dark:text-amber-300 tabular-nums leading-tight">
+          <span className="text-base font-extrabold text-amber-700 dark:text-amber-300 tabular-nums leading-tight mt-0.5">
             {contestsOnly.length}
           </span>
         </button>
       </div>
 
-      {/* Section Toggle Switcher */}
+      {/* Section Toggle Switcher with clean padding, margin, and wrapping so Coding & Contests never clips */}
       <div
         role="tablist"
         aria-label="Upcoming schedule sections"
-        className="flex p-1 mb-3 bg-gray-100 dark:bg-gray-800/80 rounded-xl border border-gray-200/60 dark:border-gray-700/60 shrink-0 gap-1"
+        className="flex flex-wrap items-center p-1.5 mb-3.5 bg-gray-100 dark:bg-gray-800/80 rounded-xl border border-gray-200/60 dark:border-gray-700/60 shrink-0 gap-1.5"
       >
         {sections.map((s) => {
           const isActive = section === s.id;
@@ -160,15 +144,15 @@ export const UpcomingEvents = ({
               role="tab"
               aria-selected={isActive}
               onClick={() => setSection(s.id)}
-              className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all ${
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-all ${
                 isActive
                   ? 'bg-white dark:bg-gray-900 text-primary-600 dark:text-primary-400 shadow-xs'
                   : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
               }`}
             >
-              <span className="truncate">{s.label}</span>
+              <span>{s.label}</span>
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none tabular-nums ${
                   isActive
                     ? 'bg-primary-100 text-primary-700 dark:bg-primary-900/60 dark:text-primary-300'
                     : 'bg-gray-200/80 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
@@ -192,7 +176,7 @@ export const UpcomingEvents = ({
               : 'No upcoming schedule items.'}
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {activeList.map((evt) => {
               const hasMeet = Boolean(evt.conferenceData?.meetUrl || evt.meetUrl);
               const isContest = evt.eventType === 'contest' || evt.isContest;
@@ -201,7 +185,7 @@ export const UpcomingEvents = ({
                 <div
                   key={evt._id || evt.googleEventId || evt.id}
                   onClick={() => onSelectEvent(evt)}
-                  className={`p-2.5 rounded-xl border transition-all cursor-pointer group ${
+                  className={`p-3 rounded-xl border transition-all cursor-pointer group ${
                     isContest
                       ? 'border-amber-200/70 dark:border-amber-900/60 hover:border-amber-400 dark:hover:border-amber-700 bg-amber-50/40 dark:bg-amber-950/20'
                       : 'border-gray-100 dark:border-gray-800 hover:border-primary-200 dark:hover:border-primary-800 bg-gray-50/60 dark:bg-gray-800/40 hover:bg-primary-50/20 dark:hover:bg-primary-950/20'

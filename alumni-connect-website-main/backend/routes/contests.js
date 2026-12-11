@@ -6,6 +6,140 @@ const { protect, alumni, verified, approved } = require('../middleware/auth');
 const Contest = require('../models/Contest');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
+const cache = require('../utils/cache');
+const fetchWithTimeout = require('../utils/fetchWithTimeout');
+
+const CONTESTS_CACHE_VERSION_KEY = 'contests:cache:version';
+
+async function getContestsCacheVersion() {
+  const v = await cache.get(CONTESTS_CACHE_VERSION_KEY);
+  return v || '1';
+}
+
+async function fetchExternalContestsFresh() {
+  const contests = [];
+
+  // Concurrent fetching with Promise.allSettled and 5-second timeout
+  const fetchPromises = [
+    // 1. Fetch Codeforces
+    (async () => {
+      const cfRes = await fetchWithTimeout('https://codeforces.com/api/contest.list?gym=false');
+      const cfData = await cfRes.json();
+      if (cfData.status === 'OK') {
+        return cfData.result.filter(c => c.phase === 'BEFORE').map(c => ({
+          _id: `cf-${c.id}`,
+          title: c.name,
+          description: `Global competitive programming contest on Codeforces.`,
+          category: 'coding',
+          status: 'upcoming',
+          startDate: new Date(c.startTimeSeconds * 1000).toISOString(),
+          endDate: new Date((c.startTimeSeconds + c.durationSeconds) * 1000).toISOString(),
+          participants: [],
+          maxParticipants: '∞',
+          prizeAmount: 0,
+          isExternal: true,
+          platform: 'Codeforces',
+          externalLink: `https://codeforces.com/contests/${c.id}`
+        }));
+      }
+      return [];
+    })(),
+
+    // 2. Fetch LeetCode
+    (async () => {
+      const lcQuery = JSON.stringify({ query: '{ allContests { title titleSlug startTime duration } }' });
+      const lcRes = await fetchWithTimeout('https://leetcode.com/graphql', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: lcQuery
+      });
+      const lcData = await lcRes.json();
+      if (lcData.data && lcData.data.allContests) {
+        const now = Date.now() / 1000;
+        return lcData.data.allContests.filter(c => c.startTime > now).map(c => ({
+          _id: `lc-${c.titleSlug}`,
+          title: c.title,
+          description: `Global competitive programming contest on LeetCode.`,
+          category: 'coding',
+          status: 'upcoming',
+          startDate: new Date(c.startTime * 1000).toISOString(),
+          endDate: new Date((c.startTime + c.duration) * 1000).toISOString(),
+          participants: [],
+          maxParticipants: '∞',
+          prizeAmount: 0,
+          isExternal: true,
+          platform: 'LeetCode',
+          externalLink: `https://leetcode.com/contest/${c.titleSlug}`
+        }));
+      }
+      return [];
+    })(),
+
+    // 3. Fetch CodeChef
+    (async () => {
+      const ccRes = await fetchWithTimeout('https://www.codechef.com/api/list/contests/all?sort_by=START&sorting_order=asc&offset=0&mode=premium');
+      const ccData = await ccRes.json();
+      if (ccData.status === 'success' && ccData.future_contests) {
+        return ccData.future_contests.map(c => ({
+          _id: `cc-${c.contest_code}`,
+          title: c.contest_name,
+          description: `Global competitive programming contest on CodeChef.`,
+          category: 'coding',
+          status: 'upcoming',
+          startDate: new Date(c.contest_start_date_iso).toISOString(),
+          endDate: new Date(c.contest_end_date_iso).toISOString(),
+          participants: [],
+          maxParticipants: '∞',
+          prizeAmount: 0,
+          isExternal: true,
+          platform: 'CodeChef',
+          externalLink: `https://www.codechef.com/${c.contest_code}`
+        }));
+      }
+      return [];
+    })(),
+
+    // 4. Fetch GeeksForGeeks
+    (async () => {
+      const gfgRes = await fetchWithTimeout('https://practiceapi.geeksforgeeks.org/api/vr/events/?page_number=1&sub_type=all&type=contest');
+      const gfgData = await gfgRes.json();
+      if (gfgData.results && gfgData.results.upcoming) {
+        return gfgData.results.upcoming.map(c => ({
+          _id: `gfg-${c.slug}`,
+          title: c.name,
+          description: `Global competitive programming contest on GeeksForGeeks.`,
+          category: 'coding',
+          status: 'upcoming',
+          startDate: new Date(c.start_time).toISOString(),
+          endDate: new Date(c.end_time).toISOString(),
+          participants: [],
+          maxParticipants: '∞',
+          prizeAmount: 0,
+          isExternal: true,
+          platform: 'GeeksForGeeks',
+          externalLink: `https://practice.geeksforgeeks.org/contest/${c.slug}`
+        }));
+      }
+      return [];
+    })()
+  ];
+
+  const results = await Promise.allSettled(fetchPromises);
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') {
+      contests.push(...result.value);
+    } else {
+      console.error(`External fetch failed at index ${index}:`, result.reason);
+    }
+  });
+
+  if (contests.length > 0) {
+    // Primary hot cache (15 minutes) + long-lived stale fallback (24 hours) so contests never vanish
+    await cache.set('external_contests', contests, 900);
+    await cache.set('external_contests_stale', contests, 86400);
+  }
+  return contests;
+}
 
 // @desc    Get all contests with filters
 // @route   GET /api/contests
@@ -56,6 +190,23 @@ router.get('/', async (req, res) => {
         sortOption = { startDate: 1 };
     }
 
+    const version = await getContestsCacheVersion();
+    const cacheKey = `contests:list:v${version}:${JSON.stringify({
+      q: q || '',
+      contestType: contestType || '',
+      category: category || '',
+      status: status || '',
+      difficulty: difficulty || '',
+      page,
+      limit,
+      sort
+    })}`;
+    const cached = await cache.get(cacheKey);
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      return res.json(cached);
+    }
+
     const contests = await Contest.find(query)
       .populate('organizer', 'name photo role')
       .skip(skip)
@@ -64,7 +215,7 @@ router.get('/', async (req, res) => {
 
     const total = await Contest.countDocuments(query);
 
-    res.json({
+    const payload = {
       contests,
       pagination: {
         current: parseInt(page),
@@ -73,151 +224,66 @@ router.get('/', async (req, res) => {
         hasNext: parseInt(page) * parseInt(limit) < total,
         hasPrev: parseInt(page) > 1
       }
-    });
+    };
+    await cache.set(cacheKey, payload, 300);
+    res.set('X-Cache', 'MISS');
+    res.json(payload);
   } catch (error) {
     console.error('Error fetching contests:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
 
-const cache = require('../utils/cache');
-const fetchWithTimeout = require('../utils/fetchWithTimeout');
-
-// @desc    Get external contests
+// @desc    Get external contests (with Redis/Memory stale-while-revalidate cache)
 // @route   GET /api/contests/external
 // @access  Public
 router.get('/external', async (req, res) => {
   try {
+    const forceRefresh = req.query.refresh === 'true';
     const cacheKey = 'external_contests';
-    const cachedContests = await cache.get(cacheKey);
+    const staleKey = 'external_contests_stale';
 
-    if (cachedContests) {
-      return res.json({ contests: cachedContests });
+    if (!forceRefresh) {
+      const cachedContests = await cache.get(cacheKey);
+      if (Array.isArray(cachedContests) && cachedContests.length > 0) {
+        res.set('X-Cache', 'HIT');
+        return res.json({ contests: cachedContests });
+      }
+
+      // Stale-while-revalidate: serve stale backup immediately and refresh asynchronously
+      const staleContests = await cache.get(staleKey);
+      if (Array.isArray(staleContests) && staleContests.length > 0) {
+        res.set('X-Cache', 'STALE');
+        res.json({ contests: staleContests });
+        cache.acquireLock('lock:external_contests_refresh', 30).then(async (lock) => {
+          if (!lock.acquired) return;
+          try {
+            await fetchExternalContestsFresh();
+          } finally {
+            await cache.releaseLock('lock:external_contests_refresh', lock.lockValue);
+          }
+        }).catch(() => {});
+        return;
+      }
     }
 
-    const contests = [];
-
-    // Concurrent fetching with Promise.allSettled and 5-second timeout
-    const fetchPromises = [
-      // 1. Fetch Codeforces
-      (async () => {
-        const cfRes = await fetchWithTimeout('https://codeforces.com/api/contest.list?gym=false');
-        const cfData = await cfRes.json();
-        if (cfData.status === 'OK') {
-          return cfData.result.filter(c => c.phase === 'BEFORE').map(c => ({
-            _id: `cf-${c.id}`,
-            title: c.name,
-            description: `Global competitive programming contest on Codeforces.`,
-            category: 'coding',
-            status: 'upcoming',
-            startDate: new Date(c.startTimeSeconds * 1000).toISOString(),
-            endDate: new Date((c.startTimeSeconds + c.durationSeconds) * 1000).toISOString(),
-            participants: [],
-            maxParticipants: '∞',
-            prizeAmount: 0,
-            isExternal: true,
-            platform: 'Codeforces',
-            externalLink: `https://codeforces.com/contests/${c.id}`
-          }));
-        }
-        return [];
-      })(),
-
-      // 2. Fetch LeetCode
-      (async () => {
-        const lcQuery = JSON.stringify({ query: '{ allContests { title titleSlug startTime duration } }' });
-        const lcRes = await fetchWithTimeout('https://leetcode.com/graphql', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: lcQuery
-        });
-        const lcData = await lcRes.json();
-        if (lcData.data && lcData.data.allContests) {
-          const now = Date.now() / 1000;
-          return lcData.data.allContests.filter(c => c.startTime > now).map(c => ({
-            _id: `lc-${c.titleSlug}`,
-            title: c.title,
-            description: `Global competitive programming contest on LeetCode.`,
-            category: 'coding',
-            status: 'upcoming',
-            startDate: new Date(c.startTime * 1000).toISOString(),
-            endDate: new Date((c.startTime + c.duration) * 1000).toISOString(),
-            participants: [],
-            maxParticipants: '∞',
-            prizeAmount: 0,
-            isExternal: true,
-            platform: 'LeetCode',
-            externalLink: `https://leetcode.com/contest/${c.titleSlug}`
-          }));
-        }
-        return [];
-      })(),
-
-      // 3. Fetch CodeChef
-      (async () => {
-        const ccRes = await fetchWithTimeout('https://www.codechef.com/api/list/contests/all?sort_by=START&sorting_order=asc&offset=0&mode=premium');
-        const ccData = await ccRes.json();
-        if (ccData.status === 'success' && ccData.future_contests) {
-          return ccData.future_contests.map(c => ({
-            _id: `cc-${c.contest_code}`,
-            title: c.contest_name,
-            description: `Global competitive programming contest on CodeChef.`,
-            category: 'coding',
-            status: 'upcoming',
-            startDate: new Date(c.contest_start_date_iso).toISOString(),
-            endDate: new Date(c.contest_end_date_iso).toISOString(),
-            participants: [],
-            maxParticipants: '∞',
-            prizeAmount: 0,
-            isExternal: true,
-            platform: 'CodeChef',
-            externalLink: `https://www.codechef.com/${c.contest_code}`
-          }));
-        }
-        return [];
-      })(),
-
-      // 4. Fetch GeeksForGeeks
-      (async () => {
-        const gfgRes = await fetchWithTimeout('https://practiceapi.geeksforgeeks.org/api/vr/events/?page_number=1&sub_type=all&type=contest');
-        const gfgData = await gfgRes.json();
-        if (gfgData.results && gfgData.results.upcoming) {
-          return gfgData.results.upcoming.map(c => ({
-            _id: `gfg-${c.slug}`,
-            title: c.name,
-            description: `Global competitive programming contest on GeeksForGeeks.`,
-            category: 'coding',
-            status: 'upcoming',
-            startDate: new Date(c.start_time).toISOString(),
-            endDate: new Date(c.end_time).toISOString(),
-            participants: [],
-            maxParticipants: '∞',
-            prizeAmount: 0,
-            isExternal: true,
-            platform: 'GeeksForGeeks',
-            externalLink: `https://practice.geeksforgeeks.org/contest/${c.slug}`
-          }));
-        }
-        return [];
-      })()
-    ];
-
-    const results = await Promise.allSettled(fetchPromises);
-
-    results.forEach((result, index) => {
-      if (result.status === 'fulfilled') {
-        contests.push(...result.value);
-      } else {
-        console.error(`External fetch failed at index ${index}:`, result.reason);
+    const freshContests = await fetchExternalContestsFresh();
+    if (freshContests.length === 0) {
+      const staleFallback = await cache.get(staleKey);
+      if (Array.isArray(staleFallback) && staleFallback.length > 0) {
+        res.set('X-Cache', 'FALLBACK');
+        return res.json({ contests: staleFallback });
       }
-    });
+    }
 
-    // Cache the merged results for 30 minutes
-    await cache.set(cacheKey, contests);
-
-    res.json({ contests });
+    res.set('X-Cache', 'MISS');
+    res.json({ contests: freshContests });
   } catch (error) {
     console.error('Error fetching external contests:', error);
+    const staleFallback = await cache.get('external_contests_stale');
+    if (Array.isArray(staleFallback) && staleFallback.length > 0) {
+      return res.json({ contests: staleFallback });
+    }
     res.status(500).json({ message: 'Server error' });
   }
 });

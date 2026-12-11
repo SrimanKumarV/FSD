@@ -6,6 +6,24 @@ const { protect, alumniOrAdmin, verified, approved } = require('../middleware/au
 const Event = require('../models/Event');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
+const cache = require('../utils/cache');
+
+const EVENTS_CACHE_VERSION_KEY = 'events:cache:version';
+
+async function getEventsCacheVersion() {
+  const v = await cache.get(EVENTS_CACHE_VERSION_KEY);
+  return v || '1';
+}
+
+async function invalidateEventsCache(req) {
+  const newVer = String(Date.now());
+  await cache.set(EVENTS_CACHE_VERSION_KEY, newVer, 86400);
+  await cache.del('events:upcoming:5');
+  const io = req?.app?.get?.('io');
+  if (io) {
+    io.emit('events:updated', { version: newVer });
+  }
+}
 
 // @desc    Get all events with filters
 // @route   GET /api/events
@@ -65,6 +83,27 @@ router.get('/', async (req, res) => {
         sortOption = { startDate: 1 };
     }
 
+    const version = await getEventsCacheVersion();
+    const cacheKey = `events:list:v${version}:${JSON.stringify({
+      q: q || '',
+      category: category || '',
+      eventType: eventType || '',
+      location: location || '',
+      isVirtual: isVirtual ?? '',
+      startDate: startDate || '',
+      endDate: endDate || '',
+      isFree: isFree ?? '',
+      page,
+      limit,
+      sort
+    })}`;
+
+    const cached = await cache.get(cacheKey);
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      return res.json(cached);
+    }
+
     const events = await Event.find(query)
       .populate('organizer', 'name photo role')
       .skip(skip)
@@ -73,7 +112,7 @@ router.get('/', async (req, res) => {
 
     const total = await Event.countDocuments(query);
 
-    res.json({
+    const payload = {
       events,
       pagination: {
         current: parseInt(page),
@@ -82,7 +121,11 @@ router.get('/', async (req, res) => {
         hasNext: parseInt(page) * parseInt(limit) < total,
         hasPrev: parseInt(page) > 1
       }
-    });
+    };
+
+    await cache.set(cacheKey, payload, 300);
+    res.set('X-Cache', 'MISS');
+    res.json(payload);
   } catch (error) {
     console.error('Error fetching events:', error);
     res.status(500).json({ message: 'Server error' });
@@ -273,6 +316,7 @@ router.post('/', [protect, alumniOrAdmin, approved], [
 
     // Populate for response
     await event.populate('organizer', 'name photo role');
+    await invalidateEventsCache(req);
 
     res.status(201).json({ event });
   } catch (error) {
@@ -341,6 +385,7 @@ router.put('/:id', protect, [
     }
 
     await event.save();
+    await invalidateEventsCache(req);
 
     res.json({ event });
   } catch (error) {
@@ -364,6 +409,7 @@ router.delete('/:id', protect, async (req, res) => {
     }
 
     await event.deleteOne();
+    await invalidateEventsCache(req);
     res.json({ message: 'Event deleted successfully' });
   } catch (error) {
     console.error('Error deleting event:', error);
@@ -403,6 +449,7 @@ router.post('/:id/register', protect, async (req, res) => {
     }
 
     await event.registerUser(req.user.id);
+    await invalidateEventsCache(req);
 
     // Create notification for organizer
     await Notification.createNotification({
@@ -432,6 +479,7 @@ router.delete('/:id/register', protect, async (req, res) => {
     }
 
     await event.unregisterUser(req.user.id);
+    await invalidateEventsCache(req);
     res.json({ message: 'Unregistered successfully' });
   } catch (error) {
     console.error('Error unregistering from event:', error);
@@ -456,6 +504,7 @@ router.put('/:id/publish', protect, async (req, res) => {
     }
 
     await event.publish();
+    await invalidateEventsCache(req);
     res.json({ message: 'Event published successfully' });
   } catch (error) {
     console.error('Error publishing event:', error);
@@ -485,6 +534,7 @@ router.put('/:id/cancel', protect, [
     }
 
     await event.cancel(req.body.reason);
+    await invalidateEventsCache(req);
 
     // Notify all registered users
     const notificationPromises = event.registrations.map(registration =>

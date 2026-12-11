@@ -72,7 +72,7 @@ export const CodingContestsPanel = ({ contests = [], search = '', isLoading = fa
   }, [contests, platformFilter, search]);
 
   return (
-    <div className="w-full h-full flex flex-col rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm overflow-hidden min-h-0">
+    <div className="w-full min-h-[380px] lg:min-h-0 lg:h-full flex flex-col rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm overflow-hidden">
       {/* Header + Platform Filter Pills */}
       <div className="p-4 border-b border-gray-100 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 bg-gray-50/50 dark:bg-gray-800/30">
         <div className="flex items-center gap-2">
@@ -269,7 +269,7 @@ export const CommunityEventsPanel = ({
   };
 
   return (
-    <div className="w-full h-full flex flex-col rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm overflow-hidden min-h-0">
+    <div className="w-full min-h-[380px] lg:min-h-0 lg:h-full flex flex-col rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm overflow-hidden">
       <div className="p-4 border-b border-gray-100 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 bg-gray-50/50 dark:bg-gray-800/30">
         <div className="flex items-center gap-2">
           <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">

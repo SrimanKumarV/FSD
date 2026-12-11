@@ -9,9 +9,20 @@ const GoogleCalendarEvent = require('../models/GoogleCalendarEvent');
 const googleCalendarService = require('../services/googleCalendarService');
 const calendarSyncService = require('../services/calendarSyncService');
 const Notification = require('../models/Notification');
+const cache = require('../utils/cache');
 const { sendUserSafeError } = require('../middleware/errorHandler');
 const { classifyError } = require('../utils/errorClassification');
 const incidentService = require('../services/incidentService');
+
+async function getCalendarCacheVersion(userId) {
+  const ver = await cache.get(`gcal:cache:v:${userId}`);
+  return ver || '1';
+}
+
+async function invalidateUserCalendarCache(userId) {
+  await cache.set(`gcal:cache:v:${userId}`, String(Date.now()), 86400);
+  await cache.del(`calendar:events:${userId}`);
+}
 
 // Validation helper
 const checkValidation = (req, res) => {
@@ -449,6 +460,7 @@ router.post('/disconnect', protect, async (req, res) => {
     if (connection) {
       await googleCalendarService.revokeConnection(connection);
     }
+    await invalidateUserCalendarCache(req.user._id);
     res.json({ success: true, message: 'Google Calendar disconnected successfully' });
   } catch (error) {
     console.error('[Google Calendar] Disconnect error:', error.message);
@@ -509,6 +521,7 @@ router.put('/settings', protect, [
     }
 
     await connection.save();
+    await invalidateUserCalendarCache(req.user._id);
     res.json({ success: true, ...connection.toSafeJSON() });
   } catch (error) {
     console.error('[Google Calendar] Update settings error:', error.message);
@@ -535,6 +548,20 @@ router.get('/events', protect, [
 
   try {
     const { startDate, endDate, calendarId, eventType } = req.query;
+    const version = await getCalendarCacheVersion(req.user._id);
+    const cacheKey = `gcal:events:${req.user._id}:v${version}:${JSON.stringify({
+      startDate: startDate || '',
+      endDate: endDate || '',
+      calendarId: calendarId || 'all',
+      eventType: eventType || 'all'
+    })}`;
+
+    const cached = await cache.get(cacheKey);
+    if (cached) {
+      res.set('X-Cache', 'HIT');
+      return res.json(cached);
+    }
+
     const filter = {
       userId: req.user._id,
       status: { $ne: 'cancelled' }
@@ -560,7 +587,10 @@ router.get('/events', protect, [
       .populate('alumnexMentorshipSessionId', 'date time status')
       .lean();
 
-    res.json({ success: true, count: events.length, events });
+    const payload = { success: true, count: events.length, events };
+    await cache.set(cacheKey, payload, 300);
+    res.set('X-Cache', 'MISS');
+    res.json(payload);
   } catch (error) {
     console.error('[Google Calendar] Events query error:', error.message);
     res.status(500).json({ message: 'Failed to fetch calendar events' });
@@ -620,6 +650,8 @@ router.post('/events', protect, [
       { $set: normalized },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
+
+    await invalidateUserCalendarCache(req.user._id);
 
     res.status(201).json({
       success: true,
@@ -686,6 +718,8 @@ router.put('/events/:eventId', protect, [
       { new: true }
     );
 
+    await invalidateUserCalendarCache(req.user._id);
+
     res.json({
       success: true,
       message: 'Event updated successfully',
@@ -731,6 +765,7 @@ router.delete('/events/:eventId', protect, [
       googleCalendarId: calendarId,
       googleEventId
     });
+    await invalidateUserCalendarCache(req.user._id);
 
     res.json({ success: true, message: 'Event deleted successfully' });
   } catch (error) {
@@ -827,6 +862,7 @@ router.post('/events/from-alumnex', protect, [
       req.body.eventId,
       { createMeet: req.body.createMeet }
     );
+    await invalidateUserCalendarCache(req.user._id);
     res.json(result);
   } catch (error) {
     console.error('[Google Calendar] Export Alumnex event error:', error.message);
@@ -851,6 +887,7 @@ router.post('/events/from-mentorship', protect, [
       req.body.sessionId,
       { createMeet: req.body.createMeet !== false }
     );
+    await invalidateUserCalendarCache(req.user._id);
     res.json(result);
   } catch (error) {
     console.error('[Google Calendar] Export Mentorship session error:', error.message);

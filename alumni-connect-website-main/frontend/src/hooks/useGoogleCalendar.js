@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import api from '../utils/api';
 import toast from 'react-hot-toast';
+import { getCachedSnapshotEntry, setCachedSnapshot, removeCachedSnapshot } from '../utils/eventsCache';
 
 export const CALENDAR_KEYS = {
   status: ['googleCalendarStatus'],
@@ -12,15 +13,21 @@ export const CALENDAR_KEYS = {
 /**
  * Hook to retrieve Google Calendar connection status
  */
-export const useGoogleCalendarStatus = () => {
+export const useGoogleCalendarStatus = (userId = 'current') => {
+  const cacheKey = `gcal_status:${userId}`;
   return useQuery(
     CALENDAR_KEYS.status,
     async () => {
       const response = await api.get('/google-calendar/status');
-      return response.data || response;
+      const data = response.data || response;
+      setCachedSnapshot(cacheKey, data);
+      return data;
     },
     {
-      staleTime: 60 * 1000, // 1 minute
+      initialData: () => getCachedSnapshotEntry(cacheKey)?.data,
+      initialDataUpdatedAt: () => getCachedSnapshotEntry(cacheKey)?.updatedAt,
+      staleTime: 30 * 1000, // Revalidate quickly in background
+      refetchOnMount: 'always',
       refetchOnWindowFocus: true
     }
   );
@@ -38,7 +45,7 @@ export const useGoogleCalendars = (enabled = true) => {
     },
     {
       enabled,
-      staleTime: 5 * 60 * 1000 // 5 minutes
+      staleTime: 5 * 60 * 1000
     }
   );
 };
@@ -46,15 +53,23 @@ export const useGoogleCalendars = (enabled = true) => {
 /**
  * Hook to retrieve synchronized calendar events with date range / calendar filters
  */
-export const useGoogleCalendarEvents = (filters = {}) => {
+export const useGoogleCalendarEvents = (filters = {}, userId = 'current') => {
+  const filterKey = JSON.stringify(filters || {});
+  const cacheKey = `gcal_events:${userId}:${filterKey}`;
   return useQuery(
     CALENDAR_KEYS.events(filters),
     async () => {
       const response = await api.get('/google-calendar/events', { params: filters });
-      return response.data?.events || response.events || [];
+      const events = response.data?.events || response.events || [];
+      setCachedSnapshot(cacheKey, events);
+      return events;
     },
     {
-      staleTime: 2 * 60 * 1000,
+      initialData: () => getCachedSnapshotEntry(cacheKey)?.data,
+      initialDataUpdatedAt: () => getCachedSnapshotEntry(cacheKey)?.updatedAt,
+      placeholderData: () => getCachedSnapshotEntry(cacheKey)?.data,
+      staleTime: 30 * 1000, // Instant cache read, fast background re-update
+      refetchOnMount: 'always',
       keepPreviousData: true
     }
   );
@@ -214,6 +229,8 @@ export const useDisconnectGoogleCalendar = () => {
     {
       onSuccess: () => {
         toast.success('Google Calendar disconnected');
+        removeCachedSnapshot('gcal_status:current');
+        removeCachedSnapshot('gcal_events:current:{}');
         queryClient.invalidateQueries(CALENDAR_KEYS.status);
         queryClient.invalidateQueries(CALENDAR_KEYS.calendars);
         queryClient.invalidateQueries(['googleCalendarEvents']);

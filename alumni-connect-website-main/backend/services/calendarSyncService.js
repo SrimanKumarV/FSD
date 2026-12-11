@@ -177,9 +177,10 @@ class CalendarSyncService {
       connection.lastError = null;
       await connection.save();
 
-      // Invalidate relevant Redis caches for activity intelligence
+      // Invalidate relevant Redis caches for activity intelligence and calendar events
       await cache.del(`activity:dashboard:${userId}`);
       await cache.del(`calendar:events:${userId}`);
+      await cache.set(`gcal:cache:v:${userId}`, String(Date.now()), 86400);
 
       // Record recovery for any active Google Calendar incidents
       incidentService.recordRecovery('google-calendar', 'GOOGLE_CALENDAR_API_DISABLED');

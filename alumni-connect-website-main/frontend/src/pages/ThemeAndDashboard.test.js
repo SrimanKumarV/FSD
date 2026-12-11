@@ -86,6 +86,14 @@ describe('Theme Pruning & Dashboard Swapped Layout', () => {
     expect(screen.queryByText('Cyber Neon')).not.toBeInTheDocument();
     expect(screen.queryByText('HeroUI Light')).not.toBeInTheDocument();
     expect(screen.queryByText('HeroUI Dark')).not.toBeInTheDocument();
+
+    // Language selector & label remain untranslated when switching platform language
+    const languageHeading = screen.getByText('Language');
+    expect(languageHeading).toHaveClass('notranslate');
+    expect(languageHeading).toHaveAttribute('translate', 'no');
+    const languageSelect = screen.getByRole('combobox', { name: 'Language' });
+    expect(languageSelect).toHaveClass('notranslate');
+    expect(languageSelect).toHaveAttribute('translate', 'no');
   });
 
   test('DefaultDashboard swaps Upcoming Events and Your Streaks and puts Upcoming Events in an inner scroll container', async () => {

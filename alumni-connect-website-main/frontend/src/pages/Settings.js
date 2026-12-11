@@ -399,18 +399,20 @@ const Settings = () => {
             {/* Language Switcher */}
             <div className="mt-4 flex flex-col md:flex-row md:items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
               <div className="mb-4 md:mb-0">
-                <p className="font-medium text-gray-900 dark:text-white flex items-center gap-2">
+                <p translate="no" className="notranslate font-medium text-gray-900 dark:text-white flex items-center gap-2">
                   <Globe className="w-4 h-4 text-primary-500" />
                   Language
                 </p>
                 <p className="text-sm text-gray-500 dark:text-gray-400">Instantly translate the entire platform.</p>
               </div>
               <select
+                aria-label="Language"
+                translate="no"
                 value={currentLang}
                 onChange={handleLanguageChange}
-                className="px-4 py-2.5 bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-primary-500 focus:border-transparent text-gray-900 dark:text-white font-medium outline-none transition-all shadow-sm cursor-pointer min-w-[200px]"
+                className="notranslate px-4 py-2.5 bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-primary-500 focus:border-transparent text-gray-900 dark:text-white font-medium outline-none transition-all shadow-sm cursor-pointer min-w-[200px]"
               >
-                <optgroup label="Global Languages">
+                <optgroup label="Global Languages" translate="no" className="notranslate">
                   <option value="en">English (Default)</option>
                   <option value="es">Español (Spanish)</option>
                   <option value="fr">Français (French)</option>
@@ -423,7 +425,7 @@ const Settings = () => {
                   <option value="it">Italiano (Italian)</option>
                   <option value="ko">한국어 (Korean)</option>
                 </optgroup>
-                <optgroup label="Indian Regional Languages">
+                <optgroup label="Indian Regional Languages" translate="no" className="notranslate">
                   <option value="hi">हिन्दी (Hindi)</option>
                   <option value="bn">বাংলা (Bengali)</option>
                   <option value="te">తెలుగు (Telugu)</option>

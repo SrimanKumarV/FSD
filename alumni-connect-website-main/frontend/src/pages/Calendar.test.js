@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from 'react-query';
@@ -35,9 +35,12 @@ jest.mock('../hooks/useGoogleCalendar', () => ({
 }));
 
 describe('Unified Events & Calendar Page', () => {
-  test('renders Calendar schedule together with integrated Events & Coding Contests section', async () => {
-    const futureStart = new Date(Date.now() + 86400000).toISOString();
-    const futureEnd = new Date(Date.now() + 90000000).toISOString();
+  test('includes coding contests in virtual calendar, toggles sections cleanly, and renders Upcoming Schedule section toggles + count UI', async () => {
+    const now = Date.now();
+    const futureStart = new Date(now + 24 * 60 * 60 * 1000).toISOString();
+    const futureEnd = new Date(now + 25 * 60 * 60 * 1000).toISOString();
+    const contestStart = new Date(now + 48 * 60 * 60 * 1000).toISOString();
+    const contestEnd = new Date(now + 50 * 60 * 60 * 1000).toISOString();
 
     api.get.mockImplementation((url) => {
       if (url === '/events') {
@@ -65,7 +68,18 @@ describe('Unified Events & Calendar Page', () => {
         return Promise.resolve({ data: { contests: [] } });
       }
       if (url === '/contests/external') {
-        return Promise.resolve({ contests: [] });
+        return Promise.resolve({
+          contests: [
+            {
+              _id: 'lc-weekly-999',
+              title: 'LeetCode Weekly Contest 999',
+              platform: 'LeetCode',
+              startDate: contestStart,
+              endDate: contestEnd,
+              externalLink: 'https://leetcode.com/contest/',
+            },
+          ],
+        });
       }
       return Promise.resolve({ data: {} });
     });
@@ -83,11 +97,34 @@ describe('Unified Events & Calendar Page', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Events' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Events & Coding Contests' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create Community Event' })).toBeInTheDocument();
 
+    // Wait for both Alumnex Event and Coding Contest to appear inside virtual calendar & upcoming schedule
     await waitFor(() => {
       expect(screen.getAllByText('Alumni System Design Talk').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('LeetCode Weekly Contest 999').length).toBeGreaterThanOrEqual(1);
     });
-    expect(screen.getByRole('button', { name: 'Create Community Event' })).toBeInTheDocument();
+
+    // Redesigned Upcoming Schedule count UI
+    expect(screen.getByLabelText('Upcoming total count 2')).toBeInTheDocument();
+
+    // Switch main view using the Coding & Contests section tab near Agenda
+    const headerTablist = screen.getByRole('tablist', { name: 'Events sections' });
+    const contestsHeaderTab = Array.from(headerTablist.querySelectorAll('[role="tab"]')).find(
+      (el) => el.textContent.includes('Coding & Contests')
+    );
+    expect(contestsHeaderTab).toBeTruthy();
+    fireEvent.click(contestsHeaderTab);
+
+    expect(screen.getByRole('heading', { name: 'Coding & Contests' })).toBeInTheDocument();
+    expect(screen.getByText('Coding & Contests Hub')).toBeInTheDocument();
+
+    // Toggle Upcoming Schedule section to Coding & Contests
+    const upcomingTablist = screen.getByRole('tablist', { name: 'Upcoming schedule sections' });
+    const upcomingContestsTab = Array.from(upcomingTablist.querySelectorAll('[role="tab"]')).find(
+      (el) => el.textContent.includes('Coding & Contests')
+    );
+    fireEvent.click(upcomingContestsTab);
+    expect(screen.getAllByText('LeetCode Weekly Contest 999').length).toBeGreaterThanOrEqual(1);
   });
 });

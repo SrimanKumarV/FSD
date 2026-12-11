@@ -32,7 +32,7 @@ export const CalendarView = ({
     const sortedDates = Object.keys(grouped).sort();
 
     return (
-      <div className="w-full space-y-4">
+      <div className="w-full h-full overflow-y-auto custom-scrollbar pr-1 space-y-3">
         {sortedDates.length === 0 ? (
           <div className="p-12 text-center rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm">
             <CalendarIcon className="w-8 h-8 text-gray-400 mx-auto mb-2 opacity-60" />
@@ -98,8 +98,8 @@ export const CalendarView = ({
     const weekDays = eachDayOfInterval({ start: weekStart, end: addDays(weekStart, 6) });
 
     return (
-      <div className="w-full rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm overflow-hidden min-w-0">
-        <div className="grid grid-cols-7 border-b border-gray-200/80 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-800/60 text-center">
+      <div className="w-full h-full flex flex-col rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm overflow-hidden min-w-0">
+        <div className="grid grid-cols-7 border-b border-gray-200/80 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-800/60 text-center shrink-0">
           {weekDays.map((d) => (
             <div
               key={d.toISOString()}
@@ -118,7 +118,7 @@ export const CalendarView = ({
           ))}
         </div>
 
-        <div className="grid grid-cols-7 min-h-[360px] divide-x divide-gray-100 dark:divide-gray-800">
+        <div className="grid grid-cols-7 flex-1 min-h-0 overflow-y-auto custom-scrollbar divide-x divide-gray-100 dark:divide-gray-800">
           {weekDays.map((d) => {
             const dayEvents = events.filter(e => isSameDay(new Date(e.start), d));
             return (
@@ -144,8 +144,8 @@ export const CalendarView = ({
     const dayEvents = events.filter(e => isSameDay(new Date(e.start), currentDate));
 
     return (
-      <div className="w-full rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm p-4 sm:p-6">
-        <div className="border-b border-gray-100 dark:border-gray-800 pb-3 mb-4 flex items-center justify-between">
+      <div className="w-full h-full flex flex-col rounded-2xl border border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900 shadow-sm p-4 sm:p-5 overflow-hidden">
+        <div className="border-b border-gray-100 dark:border-gray-800 pb-3 mb-3 flex items-center justify-between shrink-0">
           <h3 className="font-bold text-base text-gray-900 dark:text-white">
             {format(currentDate, 'EEEE, MMMM d, yyyy')}
           </h3>
@@ -159,7 +159,7 @@ export const CalendarView = ({
             No events scheduled for this day.
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2.5 flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-1">
             {dayEvents.map((evt) => (
               <CalendarEvent
                 key={evt._id || evt.googleEventId || evt.id}

@@ -51,7 +51,7 @@ export const CalendarEventModal = ({
           {/* Header Banner */}
           <div className="p-5 sm:p-6 border-b border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/40 flex items-start justify-between gap-4">
             <div className="space-y-1.5 min-w-0 flex-1">
-              <GoogleCalendarBadge source={event.source} eventType={event.eventType} size="xs" />
+              <GoogleCalendarBadge source={event.source} eventType={event.eventType} platform={event.platform} size="xs" />
               <h3 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white leading-snug break-words">
                 {event.summary || '(No title)'}
               </h3>
@@ -157,17 +157,30 @@ export const CalendarEventModal = ({
             )}
 
             {/* External Web Link */}
-            {event.htmlLink && (
-              <div className="pt-2">
-                <a
-                  href={event.htmlLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-600 hover:text-primary-700 dark:text-primary-400"
-                >
-                  <span>Open in Google Calendar web</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+            {(event.htmlLink || event.externalLink) && (
+              <div className="pt-2 flex flex-wrap gap-4">
+                {event.htmlLink && (
+                  <a
+                    href={event.htmlLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-600 hover:text-primary-700 dark:text-primary-400"
+                  >
+                    <span>Open in Google Calendar web</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+                {event.externalLink && (
+                  <a
+                    href={event.externalLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 hover:text-amber-700 dark:text-amber-400"
+                  >
+                    <span>Open on {event.platform || 'Platform'}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
               </div>
             )}
           </div>
@@ -194,6 +207,16 @@ export const CalendarEventModal = ({
                 <CalendarIcon className="w-4 h-4" />
                 <span>{isExporting ? 'Adding...' : 'Add to Google Calendar'}</span>
               </button>
+            ) : event.eventType === 'contest' ? (
+              <a
+                href={`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(event.summary || '')}&dates=${new Date(event.start).toISOString().replace(/-|:|\.\d\d\d/g, '')}/${new Date(event.end || event.start).toISOString().replace(/-|:|\.\d\d\d/g, '')}&details=${encodeURIComponent(event.description || '')}&location=${encodeURIComponent(event.platform || 'Online')}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-xl transition-colors"
+              >
+                <CalendarIcon className="w-4 h-4" />
+                <span>Add to Google Calendar</span>
+              </a>
             ) : (
               <div />
             )}

@@ -30,7 +30,7 @@ export const CalendarGrid = ({
         {weekDays.map((wd) => (
           <div
             key={wd}
-            className="py-2.5 text-xs font-bold text-gray-600 dark:text-gray-300 uppercase tracking-wider"
+            className="py-1.5 text-[11px] font-bold text-gray-600 dark:text-gray-300 uppercase tracking-wider"
           >
             {wd}
           </div>

@@ -1,10 +1,18 @@
 import React from 'react';
 import { Video, MapPin, Clock } from 'lucide-react';
 import { format } from 'date-fns';
+import PlatformIcon from '../PlatformIcon';
 
 export const CalendarEvent = ({ event, onClick, compact = false }) => {
   const getEventStyle = () => {
     switch (event.eventType) {
+      case 'contest':
+        return {
+          bg: 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/60',
+          border: 'border-l-amber-500 border-amber-200 dark:border-amber-800',
+          text: 'text-amber-900 dark:text-amber-200',
+          time: 'text-amber-600 dark:text-amber-400'
+        };
       case 'mentorship':
         return {
           bg: 'bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:hover:bg-purple-900/60',
@@ -53,10 +61,16 @@ export const CalendarEvent = ({ event, onClick, compact = false }) => {
     return (
       <button
         type="button"
-        onClick={() => onClick(event)}
-        className={`w-full text-left px-2 py-1 rounded-md text-[11px] font-medium border-l-[3px] border transition-all truncate flex items-center justify-between gap-1 shadow-xs ${style.bg} ${style.border} ${style.text}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick(event);
+        }}
+        className={`w-full text-left px-1.5 py-0.5 rounded-md text-[11px] font-medium border-l-[3px] border transition-all truncate flex items-center justify-between gap-1 shadow-xs ${style.bg} ${style.border} ${style.text}`}
       >
         <div className="flex items-center gap-1 min-w-0">
+          {event.eventType === 'contest' && event.platform && (
+            <PlatformIcon platform={event.platform} className="w-3 h-3 flex-shrink-0" />
+          )}
           <span className="font-semibold flex-shrink-0 text-[10px] opacity-80">{formatTime()}</span>
           <span className="truncate">{event.summary || '(No title)'}</span>
         </div>
@@ -72,9 +86,14 @@ export const CalendarEvent = ({ event, onClick, compact = false }) => {
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <h4 className={`text-sm font-bold truncate ${style.text}`}>
-            {event.summary || '(No title)'}
-          </h4>
+          <div className="flex items-center gap-2">
+            {event.eventType === 'contest' && event.platform && (
+              <PlatformIcon platform={event.platform} className="w-4 h-4 flex-shrink-0" />
+            )}
+            <h4 className={`text-sm font-bold truncate ${style.text}`}>
+              {event.summary || '(No title)'}
+            </h4>
+          </div>
           <div className="flex items-center gap-3 text-xs text-gray-500 dark:text-gray-400 mt-1 flex-wrap">
             <span className="flex items-center gap-1 font-medium">
               <Clock className="w-3.5 h-3.5" />

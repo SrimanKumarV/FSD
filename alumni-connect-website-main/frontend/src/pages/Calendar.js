@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from 'react-query';
 import { motion } from 'framer-motion';
-import { useQuery } from 'react-query';
 import { api } from '../utils/api';
+import { useAuth } from '../contexts/AuthContext';
 import { 
   useGoogleCalendarStatus, 
   useGoogleCalendarEvents, 
@@ -20,12 +21,18 @@ import CalendarEventModal from '../components/calendar/CalendarEventModal';
 import CreateCalendarEventModal from '../components/calendar/CreateCalendarEventModal';
 import CalendarSettings from '../components/calendar/CalendarSettings';
 import UpcomingEvents from '../components/calendar/UpcomingEvents';
-import EventsHubSection from '../components/calendar/EventsHubSection';
+import {
+  CodingContestsPanel,
+  CommunityEventsPanel,
+  CreateCommunityEventModal
+} from '../components/calendar/EventsHubSection';
 import toast from 'react-hot-toast';
 import { addMonths, subMonths, addWeeks, subWeeks, addDays, subDays } from 'date-fns';
-import { AlertCircle, Calendar as CalendarIcon, ExternalLink, RefreshCw } from 'lucide-react';
+import { AlertCircle, ExternalLink, RefreshCw } from 'lucide-react';
 
 const Calendar = () => {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const { socket } = useSocket();
   const [oauthNotice, setOauthNotice] = useState(null);
@@ -46,7 +53,7 @@ const Calendar = () => {
       } else if (category === 'authorization' || statusParam?.includes('reauth')) {
         toast.error('Your Google Calendar connection needs to be renewed. Reconnect to continue syncing.');
       } else {
-        toast('Calendar connection is temporarily unavailable. We\'ll try again automatically.', { icon: 'ℹ️' });
+        toast("Calendar connection is temporarily unavailable. We'll try again automatically.", { icon: 'ℹ️' });
       }
       searchParams.delete('error');
       searchParams.delete('error_category');
@@ -57,7 +64,7 @@ const Calendar = () => {
     }
   }, [searchParams, setSearchParams]);
 
-  // View state: 'month' | 'week' | 'day' | 'agenda'
+  // View / active section state: 'month' | 'week' | 'day' | 'agenda' | 'contests' | 'community'
   const isMobileInitial = typeof window !== 'undefined' && window.innerWidth < 768;
   const [view, setView] = useState(isMobileInitial ? 'agenda' : 'month');
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -70,23 +77,46 @@ const Calendar = () => {
   const [selectedEvent, setSelectedEvent] = useState(null);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isCommunityCreateModalOpen, setIsCommunityCreateModalOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  // Queries & Mutations
-  const { data: statusData, isLoading: loadingStatus, refetch: refetchStatus } = useGoogleCalendarStatus();
-  const { data: rawEvents = [], isLoading: loadingEvents, refetch: refetchEvents } = useGoogleCalendarEvents();
-  const { data: alumnexEventsResp } = useQuery(
-    ['events'],
-    () => api.get('/events', { params: { limit: 100 } }),
-    { keepPreviousData: true }
-  );
+  // Google Calendar Queries & Mutations
+  const { data: statusData, refetch: refetchStatus } = useGoogleCalendarStatus();
+  const { data: rawEvents = [], refetch: refetchEvents } = useGoogleCalendarEvents();
   const syncMutation = useGoogleCalendarSync();
   const createEventMutation = useCreateGoogleCalendarEvent();
   const deleteEventMutation = useDeleteGoogleCalendarEvent();
   const exportAlumnexEventMutation = useExportAlumnexEvent();
 
+  // Alumnex Community Events & Coding Contests queries
+  const { data: alumnexEventsResp, refetch: refetchAlumnexEvents } = useQuery(
+    ['events'],
+    () => api.get('/events', { params: { limit: 100 } }),
+    { keepPreviousData: true }
+  );
+
+  const { data: localContestsResp, isLoading: contestsLoading } = useQuery(
+    ['contests'],
+    () => api.get('/contests', { params: { limit: 100 } }),
+    { keepPreviousData: true }
+  );
+
+  const { data: externalContests = [], isLoading: externalLoading } = useQuery(
+    ['external-contests'],
+    async () => {
+      try {
+        const response = await api.get('/contests/external');
+        return response.contests || response.data?.contests || [];
+      } catch (err) {
+        return [];
+      }
+    },
+    { refetchOnWindowFocus: false }
+  );
+
   const isConnected = Boolean(statusData?.connected);
   const isReauthRequired = statusData?.status === 'reauthorization_required';
+  const canCreateCommunityEvent = user?.role === 'admin' || user?.role === 'alumni';
 
   // Listen for realtime Socket.IO calendar updates
   useEffect(() => {
@@ -104,24 +134,26 @@ const Calendar = () => {
 
   // Date navigation handlers
   const handlePrevious = () => {
-    if (view === 'month') setCurrentDate(prev => subMonths(prev, 1));
-    else if (view === 'week') setCurrentDate(prev => subWeeks(prev, 1));
-    else setCurrentDate(prev => subDays(prev, 1));
+    if (view === 'month') setCurrentDate((prev) => subMonths(prev, 1));
+    else if (view === 'week') setCurrentDate((prev) => subWeeks(prev, 1));
+    else setCurrentDate((prev) => subDays(prev, 1));
   };
 
   const handleNext = () => {
-    if (view === 'month') setCurrentDate(prev => addMonths(prev, 1));
-    else if (view === 'week') setCurrentDate(prev => addWeeks(prev, 1));
-    else setCurrentDate(prev => addDays(prev, 1));
+    if (view === 'month') setCurrentDate((prev) => addMonths(prev, 1));
+    else if (view === 'week') setCurrentDate((prev) => addWeeks(prev, 1));
+    else setCurrentDate((prev) => addDays(prev, 1));
   };
 
   const handleToday = () => {
     setCurrentDate(new Date());
   };
 
-  const handleSelectDay = (day) => {
+  const handleSelectDay = (day, forceDayView = false) => {
     setCurrentDate(day);
-    if (window.innerWidth < 768) {
+    if (forceDayView) {
+      setView('day');
+    } else if (window.innerWidth < 768) {
       setView('agenda');
     }
   };
@@ -143,7 +175,45 @@ const Calendar = () => {
     }
   };
 
-  // Merge synced Google Calendar events with local Alumnex community events, then filter and deduplicate
+  const alumnexEvents = useMemo(
+    () => alumnexEventsResp?.data?.events || [],
+    [alumnexEventsResp]
+  );
+
+  // Normalize local & external coding contests for both the virtual calendar and Coding & Contests section
+  const allContests = useMemo(() => {
+    const loc = (localContestsResp?.data?.contests || []).map((c, idx) => ({
+      _id: c._id || `local_contest_${idx}`,
+      summary: c.title,
+      description: c.description || `${c.platform || 'Coding'} Contest`,
+      platform: c.platform || 'Contest',
+      location: c.platform || 'Online',
+      start: c.startDate,
+      end: c.endDate || c.startDate,
+      externalLink: c.externalLink,
+      eventType: 'contest',
+      source: 'contest',
+      isContest: true
+    }));
+
+    const ext = (externalContests || []).map((c, idx) => ({
+      _id: c._id || `ext_contest_${c.platform || 'code'}_${idx}`,
+      summary: c.title,
+      description: c.description || `${c.platform || 'Coding'} Contest`,
+      platform: c.platform || 'Contest',
+      location: c.platform || 'Online',
+      start: c.startDate,
+      end: c.endDate || c.startDate,
+      externalLink: c.externalLink,
+      eventType: 'contest',
+      source: 'contest',
+      isContest: true
+    }));
+
+    return [...loc, ...ext].filter((c) => Boolean(c.start));
+  }, [localContestsResp, externalContests]);
+
+  // Merge Google Calendar, Alumnex Community Events, and all Coding & Contests into one virtual calendar feed
   const filteredEvents = useMemo(() => {
     const seenEventKeys = new Set();
     const syncedAlumnexIds = new Set(
@@ -153,7 +223,7 @@ const Calendar = () => {
         .map(String)
     );
 
-    const localAlumnexNormalized = (alumnexEventsResp?.data?.events || [])
+    const localAlumnexNormalized = alumnexEvents
       .filter((e) => !syncedAlumnexIds.has(String(e._id)))
       .map((e) => ({
         _id: `alumnex_${e._id}`,
@@ -163,17 +233,21 @@ const Calendar = () => {
         location: e.location,
         start: e.startDate,
         end: e.endDate || e.startDate,
+        externalLink: e.meetingLink,
         eventType: 'alumnex_event',
         source: 'alumnex',
         isAlumnexOnly: true
       }));
 
-    return [...rawEvents, ...localAlumnexNormalized].filter(evt => {
+    return [...rawEvents, ...localAlumnexNormalized, ...allContests].filter((evt) => {
+      if (!evt.start) return false;
+
       // 1. Source / Type filter
       if (activeFilter === 'google' && evt.source !== 'google' && evt.eventType !== 'google') return false;
       if (activeFilter === 'alumnex_event' && evt.eventType !== 'alumnex_event') return false;
       if (activeFilter === 'mentorship' && evt.eventType !== 'mentorship') return false;
       if (activeFilter === 'career' && evt.eventType !== 'career') return false;
+      if (activeFilter === 'contest' && evt.eventType !== 'contest' && !evt.isContest) return false;
 
       // 2. Search filter
       if (search.trim()) {
@@ -181,12 +255,18 @@ const Calendar = () => {
         const titleMatch = evt.summary?.toLowerCase().includes(query);
         const descMatch = evt.description?.toLowerCase().includes(query);
         const locMatch = evt.location?.toLowerCase().includes(query);
-        if (!titleMatch && !descMatch && !locMatch) return false;
+        const platMatch = evt.platform?.toLowerCase().includes(query);
+        if (!titleMatch && !descMatch && !locMatch && !platMatch) return false;
       }
 
-      // 3. Deduplicate identical events occurring on the same date (e.g. from multiple holiday subscriptions)
-      const startDateStr = evt.start ? new Date(evt.start).toISOString().split('T')[0] : '';
-      const dedupeKey = `${(evt.summary || '').trim().toLowerCase()}_${startDateStr}`;
+      // 3. Deduplicate identical events occurring on the same date & source/platform
+      let startDateStr = '';
+      try {
+        startDateStr = new Date(evt.start).toISOString().split('T')[0];
+      } catch {
+        return false;
+      }
+      const dedupeKey = `${(evt.summary || '').trim().toLowerCase()}_${startDateStr}_${evt.platform || evt.eventType || ''}`;
       if (seenEventKeys.has(dedupeKey)) {
         return false;
       }
@@ -194,57 +274,38 @@ const Calendar = () => {
 
       return true;
     });
-  }, [rawEvents, alumnexEventsResp, activeFilter, search]);
+  }, [rawEvents, alumnexEvents, allContests, activeFilter, search]);
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-      {/* Page Title Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 dark:text-white tracking-tight flex items-center gap-2.5">
-            <CalendarIcon className="w-7 h-7 text-primary-600 dark:text-primary-400" />
-            <span>Events</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-1">
-            Manage your schedule, Google Calendar sync, community events, and coding contests in one place.
-          </p>
-        </div>
-        <a
-          href="#events-hub-section"
-          className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-bold transition-colors self-start sm:self-auto"
-        >
-          <CalendarIcon className="w-4 h-4" />
-          <span>Browse Events & Contests</span>
-        </a>
-      </div>
+    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-3 lg:h-dvh lg:flex lg:flex-col lg:overflow-hidden">
       {/* 0. OAuth Status / Restriction Notice Banner */}
       {oauthNotice && (
         <motion.div
           initial={{ opacity: 0, y: -6 }}
           animate={{ opacity: 1, y: 0 }}
-          className="p-4 sm:p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0"
         >
-          <div className="flex items-start gap-3">
-            <div className="p-2 rounded-xl bg-amber-500/20 text-amber-500 flex-shrink-0 mt-0.5">
-              <AlertCircle className="w-5 h-5" />
+          <div className="flex items-start gap-2.5">
+            <div className="p-1.5 rounded-xl bg-amber-500/20 text-amber-500 flex-shrink-0">
+              <AlertCircle className="w-4 h-4" />
             </div>
             <div>
-              <h4 className="font-bold text-sm text-gray-900 dark:text-white">
+              <h4 className="font-bold text-xs sm:text-sm text-gray-900 dark:text-white">
                 {oauthNotice.title}
               </h4>
-              <p className="text-xs text-gray-600 dark:text-gray-300 mt-1 leading-relaxed max-w-2xl">
+              <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5 leading-relaxed max-w-2xl">
                 {oauthNotice.message}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-shrink-0">
             {oauthNotice.actionUrl && (
               <a
                 href={oauthNotice.actionUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-md shadow-amber-500/20 transition-all active:scale-95"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all"
               >
                 <span>{oauthNotice.actionText || 'Open Console'}</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -253,7 +314,7 @@ const Calendar = () => {
             <button
               type="button"
               onClick={() => setOauthNotice(null)}
-              className="px-3 py-2 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+              className="px-2.5 py-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
             >
               Dismiss
             </button>
@@ -261,104 +322,122 @@ const Calendar = () => {
         </motion.div>
       )}
 
-      {/* 1. Connection / Reauthorization Banner */}
+      {/* 1. Compact Google Calendar Connection / Reauthorization Banner */}
       {(!isConnected || isReauthRequired) && (
-        <CalendarConnectCard
-          isReauth={isReauthRequired}
-          onConnectSuccess={() => {
-            refetchStatus();
-            refetchEvents();
-          }}
-        />
+        <div className="shrink-0">
+          <CalendarConnectCard
+            compact={true}
+            isReauth={isReauthRequired}
+            onConnectSuccess={() => {
+              refetchStatus();
+              refetchEvents();
+            }}
+          />
+        </div>
       )}
 
-      {/* 1b. Temporary Sync Status Notice (Non-intrusive, reassuring, user-safe) */}
+      {/* 1b. Temporary Sync Status Notice */}
       {isConnected && (statusData?.status === 'error' || statusData?.lastError) && (
         <motion.div
           initial={{ opacity: 0, y: -6 }}
           animate={{ opacity: 1, y: 0 }}
-          className="p-4 sm:p-5 rounded-2xl bg-amber-500/10 border border-amber-500/20 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          className="px-4 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0"
         >
-          <div className="flex items-start gap-3">
-            <div className="p-2 rounded-xl bg-amber-500/20 text-amber-500 flex-shrink-0 mt-0.5">
-              <AlertCircle className="w-5 h-5" />
+          <div className="flex items-center gap-2.5">
+            <div className="p-1.5 rounded-xl bg-amber-500/20 text-amber-500 flex-shrink-0">
+              <AlertCircle className="w-4 h-4" />
             </div>
-            <div>
-              <h4 className="font-bold text-sm text-gray-900 dark:text-white">
-                Calendar sync is temporarily delayed
-              </h4>
-              <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5 leading-relaxed max-w-2xl">
-                Your existing calendar data is safe. We'll keep trying automatically, or you can update manually.
-              </p>
-            </div>
+            <p className="text-xs text-gray-700 dark:text-gray-200">
+              <span className="font-bold">Calendar sync is temporarily delayed.</span> Your existing calendar data is safe.
+            </p>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => syncMutation.mutate()}
-              disabled={syncMutation.isLoading}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 shadow-sm transition-all disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncMutation.isLoading ? 'animate-spin text-primary-500' : ''}`} />
-              <span>{syncMutation.isLoading ? 'Updating...' : 'Try Again'}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => syncMutation.mutate()}
+            disabled={syncMutation.isLoading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 shadow-xs transition-all disabled:opacity-50 shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncMutation.isLoading ? 'animate-spin text-primary-500' : ''}`} />
+            <span>{syncMutation.isLoading ? 'Updating...' : 'Try Again'}</span>
+          </button>
         </motion.div>
       )}
 
-      {/* 2. Calendar Header */}
-      <CalendarHeader
-        currentDate={currentDate}
-        view={view}
-        onViewChange={setView}
-        onPrevious={handlePrevious}
-        onNext={handleNext}
-        onToday={handleToday}
-        onCreateEvent={() => setIsCreateModalOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onSync={() => syncMutation.mutate()}
-        isSyncing={syncMutation.isLoading}
-        isConnected={isConnected}
-        status={statusData?.status}
-      />
+      {/* 2. Events Header & Section Switcher (Month | Week | Day | Agenda | Coding & Contests | Community) */}
+      <div className="shrink-0">
+        <CalendarHeader
+          currentDate={currentDate}
+          view={view}
+          onViewChange={setView}
+          onPrevious={handlePrevious}
+          onNext={handleNext}
+          onToday={handleToday}
+          onCreateEvent={() => setIsCreateModalOpen(true)}
+          onCreateCommunityEvent={() => setIsCommunityCreateModalOpen(true)}
+          canCreateCommunityEvent={canCreateCommunityEvent}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onSync={() => syncMutation.mutate()}
+          isSyncing={syncMutation.isLoading}
+          isConnected={isConnected}
+          status={statusData?.status}
+        />
+      </div>
 
-      {/* 3. Toolbar & Filters */}
-      <CalendarToolbar
-        search={search}
-        onSearchChange={setSearch}
-        activeFilter={activeFilter}
-        onFilterChange={setActiveFilter}
-        eventCount={filteredEvents.length}
-      />
+      {/* 3. Compact Toolbar & Filters */}
+      <div className="shrink-0">
+        <CalendarToolbar
+          search={search}
+          onSearchChange={setSearch}
+          activeFilter={activeFilter}
+          onFilterChange={setActiveFilter}
+          eventCount={filteredEvents.length}
+        />
+      </div>
 
-      {/* 4. Main Calendar Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
-        {/* Calendar Core View (Takes 3 columns on desktop, full width on mobile) */}
-        <div className="lg:col-span-3 min-w-0 w-full">
-          <CalendarView
-            view={view}
-            currentDate={currentDate}
-            events={filteredEvents}
-            onSelectEvent={handleSelectEvent}
-            onSelectDay={handleSelectDay}
-          />
+      {/* 4. Main Toggleable Workspace + Upcoming Schedule Sidebar (No Outer Page Scroll on Desktop) */}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 lg:flex-1 lg:min-h-0">
+        {/* Left/Center Main Section (3 columns) */}
+        <div className="lg:col-span-3 min-w-0 w-full lg:h-full lg:min-h-0 flex flex-col">
+          {view === 'contests' ? (
+            <CodingContestsPanel
+              contests={allContests}
+              search={search}
+              isLoading={contestsLoading || externalLoading}
+            />
+          ) : view === 'community' ? (
+            <CommunityEventsPanel
+              events={alumnexEvents}
+              search={search}
+              isCalendarConnected={isConnected}
+              onOpenCreateModal={() => setIsCommunityCreateModalOpen(true)}
+              onRefreshEvents={async () => {
+                await refetchAlumnexEvents();
+                queryClient.invalidateQueries(['googleCalendarEvents']);
+              }}
+            />
+          ) : (
+            <CalendarView
+              view={view}
+              currentDate={currentDate}
+              events={filteredEvents}
+              onSelectEvent={handleSelectEvent}
+              onSelectDay={handleSelectDay}
+            />
+          )}
         </div>
 
-        {/* Sidebar: Upcoming Schedule & Schedule Info */}
-        <div className="lg:col-span-1 space-y-5 w-full">
+        {/* Right Sidebar: Upcoming Schedule with All/Events/Coding & Contests Toggles & Redesigned Count UI */}
+        <div className="lg:col-span-1 w-full lg:h-full lg:min-h-0">
           <UpcomingEvents
             events={filteredEvents}
             onSelectEvent={handleSelectEvent}
-            maxItems={6}
+            maxItems={30}
           />
         </div>
       </div>
 
-      {/* 5. Integrated Events & Coding Contests Section */}
-      <EventsHubSection isCalendarConnected={isConnected} />
-
-      {/* 6. Modals */}
+      {/* 5. Modals */}
       <CalendarEventModal
         event={selectedEvent}
         isOpen={isDetailsModalOpen}
@@ -376,6 +455,15 @@ const Calendar = () => {
         onSubmit={handleCreateEventSubmit}
         isSubmitting={createEventMutation.isLoading}
         defaultDate={currentDate}
+      />
+
+      <CreateCommunityEventModal
+        isOpen={isCommunityCreateModalOpen}
+        onClose={() => setIsCommunityCreateModalOpen(false)}
+        onCreated={async () => {
+          await refetchAlumnexEvents();
+          queryClient.invalidateQueries(['googleCalendarEvents']);
+        }}
       />
 
       <CalendarSettings

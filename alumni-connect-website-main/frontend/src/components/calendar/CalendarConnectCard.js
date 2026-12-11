@@ -6,7 +6,7 @@ import { Browser } from '@capacitor/browser';
 import api from '../../utils/api';
 import toast from 'react-hot-toast';
 
-export const CalendarConnectCard = ({ isReauth = false, onConnectSuccess }) => {
+export const CalendarConnectCard = ({ isReauth = false, onConnectSuccess, compact = false }) => {
   const [loading, setLoading] = useState(false);
 
   const handleConnect = async () => {
@@ -38,6 +38,56 @@ export const CalendarConnectCard = ({ isReauth = false, onConnectSuccess }) => {
       setLoading(false);
     }
   };
+
+  if (compact) {
+    return (
+      <div
+        className={`w-full rounded-2xl border px-4 py-2.5 backdrop-blur-xl shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+          isReauth
+            ? 'border-amber-300 dark:border-amber-800/80 bg-gradient-to-r from-amber-50/90 via-white to-amber-50/60 dark:from-amber-950/30 dark:via-gray-900 dark:to-amber-950/20'
+            : 'border-blue-200/80 dark:border-blue-900/60 bg-gradient-to-r from-blue-50/80 via-white to-indigo-50/70 dark:from-blue-950/25 dark:via-gray-900 dark:to-indigo-950/25'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className={`p-2 rounded-xl flex-shrink-0 ${isReauth ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300'}`}>
+            {isReauth ? <AlertCircle className="w-4 h-4" /> : <Calendar className="w-4 h-4" />}
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white truncate">
+              {isReauth ? 'Reconnect Google Calendar to resume live sync' : 'Sync your Google Calendar & Meet links with Alumnex Events'}
+            </h2>
+            <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate hidden md:block">
+              Read-only schedule sync, one-click event export, and OAuth 2.0 least-privilege access.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleConnect}
+          disabled={loading}
+          className={`inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition-all active:scale-95 disabled:opacity-50 text-white shrink-0 ${
+            isReauth
+              ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-500/20'
+              : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-blue-500/20'
+          }`}
+        >
+          {loading ? (
+            <>
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              <span>Opening Google...</span>
+            </>
+          ) : (
+            <>
+              <Calendar className="w-3.5 h-3.5" />
+              <span>{isReauth ? 'Reconnect Google Calendar' : 'Connect Google Calendar'}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </>
+          )}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <motion.div

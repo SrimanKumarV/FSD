@@ -1,7 +1,14 @@
 import React from 'react';
 
-export const GoogleCalendarBadge = ({ source = 'google', eventType = 'google', size = 'sm' }) => {
+export const GoogleCalendarBadge = ({ source = 'google', eventType = 'google', platform = '', size = 'sm' }) => {
   const getBadgeConfig = () => {
+    if (eventType === 'contest' || source === 'contest') {
+      return {
+        label: platform ? `${platform} Contest` : 'Coding Contest',
+        className: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+        dotColor: 'bg-amber-500'
+      };
+    }
     if (source === 'google' || eventType === 'google') {
       return {
         label: 'Google Calendar',

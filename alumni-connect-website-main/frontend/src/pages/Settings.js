@@ -25,6 +25,7 @@ import { isAndroidApp, checkForUpdate, getCurrentAppInfo } from '../services/upd
 import GoogleCalendarSettingsCard from '../components/settings/GoogleCalendarSettingsCard';
 import NotificationSettingsCard from '../components/settings/NotificationSettingsCard';
 import BlockedUsersCard from '../components/settings/BlockedUsersCard';
+import InlineFieldNotice from '../components/ui/InlineFieldNotice';
 
 const Settings = () => {
   const { user, logout } = useAuth();
@@ -54,6 +55,15 @@ const Settings = () => {
     return null;
   });
 
+  // Inline section/field confirmations
+  const [updateNotice, setUpdateNotice] = useState(null);
+  const [phoneNotice, setPhoneNotice] = useState(null);
+  const [phoneModalNotice, setPhoneModalNotice] = useState(null);
+  const [securityNotice, setSecurityNotice] = useState(null);
+  const [securityModalNotice, setSecurityModalNotice] = useState(null);
+  const [deleteNotice, setDeleteNotice] = useState(null);
+  const [deleteModalNotice, setDeleteModalNotice] = useState(null);
+
   useEffect(() => {
     getCurrentAppInfo().then(info => setAppInfo(info));
   }, []);
@@ -63,6 +73,7 @@ const Settings = () => {
       return;
     }
     setIsCheckingUpdate(true);
+    setUpdateNotice(null);
     try {
       const res = await checkForUpdate(true);
       const nowStr = new Date().toLocaleString('en-US', {
@@ -77,18 +88,16 @@ const Settings = () => {
       if (res?.hasUpdate && res.latestRelease) {
         setUpdateStatus('update-available');
         setAvailableRelease(res.latestRelease);
-        toast.success(`New update available: v${res.latestRelease.versionName}!`);
+        setUpdateNotice({ type: 'success', message: `New update available: v${res.latestRelease.versionName}!` });
         window.dispatchEvent(new CustomEvent('alumnex_open_update_modal', { detail: res }));
       } else if (res?.error) {
-        toast.error(res.error);
+        setUpdateNotice({ type: 'error', message: res.error });
       } else {
         setUpdateStatus('up-to-date');
-        toast.success(`You're using the latest version (v${appInfo.versionName}).`, {
-          icon: '✨'
-        });
+        setUpdateNotice({ type: 'success', message: `You're using the latest version (v${appInfo.versionName}).` });
       }
     } catch (err) {
-      toast.error('Failed to check for updates.');
+      setUpdateNotice({ type: 'error', message: 'Failed to check for updates.' });
     } finally {
       setIsCheckingUpdate(false);
     }
@@ -122,9 +131,10 @@ const Settings = () => {
   }, [user]);
 
   const handleUpdatePhone = async () => {
+    setPhoneNotice(null);
     // Strict validation
     if (!phoneNumber || phoneNumber.length < 7 || phoneNumber.length > 15) {
-      toast.error('Please enter a valid phone number');
+      setPhoneNotice({ type: 'error', message: 'Please enter a valid phone number' });
       return;
     }
     
@@ -134,21 +144,25 @@ const Settings = () => {
       await updateUser({ phoneNumber: fullPhone });
       // After updating, if it changed, it will be unverified. Ask to send OTP
       const res = await api.post('/users/profile/phone/send-otp');
-      toast.success(res.data.message || 'OTP sent successfully');
+      setPhoneNotice({ type: 'success', message: res.data.message || 'OTP sent successfully' });
+      setPhoneModalNotice({ type: 'success', message: res.data.message || 'OTP sent successfully' });
       setShowPhoneModal(true);
     } catch(err) {
-      toast.error(err.response?.data?.message || 'Failed to update phone');
+      setPhoneNotice({ type: 'error', message: err.response?.data?.message || 'Failed to update phone' });
     } finally {
       setIsUpdatingPhone(false);
     }
   };
 
   const handleVerifyPhone = async () => {
+    setPhoneModalNotice(null);
     try {
       setIsVerifyingPhone(true);
       setPhoneOtpStatus('loading');
       const res = await api.post('/users/profile/phone/verify-otp', { otp: phoneOtp });
-      toast.success(res.data.message || 'Phone verified');
+      const verifiedMsg = res.data.message || 'Phone verified';
+      setPhoneModalNotice({ type: 'success', message: verifiedMsg });
+      setPhoneNotice({ type: 'success', message: verifiedMsg });
       setPhoneOtpStatus('success');
       setTimeout(() => {
         setShowPhoneModal(false);
@@ -159,22 +173,23 @@ const Settings = () => {
       }, 1500);
     } catch(err) {
       setPhoneOtpStatus('error');
-      toast.error(err.response?.data?.message || 'Verification failed');
+      setPhoneModalNotice({ type: 'error', message: err.response?.data?.message || 'Verification failed' });
     } finally {
       setIsVerifyingPhone(false);
     }
   };
 
   const handleToggleSms = async () => {
+    setPhoneNotice(null);
     if (!user?.phoneVerified) {
-      toast.error('Please verify your phone number first');
+      setPhoneNotice({ type: 'error', message: 'Please verify your phone number first' });
       return;
     }
     try {
       await updateUser({ smsNotifications: !user?.smsNotifications });
-      toast.success('SMS Preferences Updated');
+      setPhoneNotice({ type: 'success', message: 'SMS Preferences Updated' });
     } catch(err) {
-      toast.error('Failed to update SMS preferences');
+      setPhoneNotice({ type: 'error', message: 'Failed to update SMS preferences' });
     }
   };
 
@@ -224,25 +239,29 @@ const Settings = () => {
   const [isChangingPassword, setIsChangingPassword] = useState(false);
 
   const requestPasswordOtp = async () => {
+    setSecurityNotice(null);
+    setSecurityModalNotice(null);
     try {
       setIsRequestingOtp(true);
       await api.post('/auth/forgot-password', { email: user.email });
       setShowPasswordModal(true);
-      toast.success('Security code sent to your email');
+      setSecurityNotice({ type: 'success', message: 'Security code sent to your email' });
+      setSecurityModalNotice({ type: 'success', message: 'Security code sent to your email' });
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to send security code');
+      setSecurityNotice({ type: 'error', message: error.response?.data?.message || 'Failed to send security code' });
     } finally {
       setIsRequestingOtp(false);
     }
   };
 
   const confirmPasswordChange = async () => {
+    setSecurityModalNotice(null);
     if (!recoverySecurityCode || recoverySecurityCode.length !== 6) {
-      toast.error('Please enter a valid 6-digit security code');
+      setSecurityModalNotice({ type: 'error', message: 'Please enter a valid 6-digit security code' });
       return;
     }
     if (!newPassword || newPassword.length < 6) {
-      toast.error('New password must be at least 6 characters');
+      setSecurityModalNotice({ type: 'error', message: 'New password must be at least 6 characters' });
       return;
     }
     
@@ -254,7 +273,8 @@ const Settings = () => {
         otp: recoverySecurityCode, 
         newPassword: newPassword 
       });
-      toast.success('Password changed successfully');
+      setSecurityModalNotice({ type: 'success', message: 'Password changed successfully' });
+      setSecurityNotice({ type: 'success', message: 'Password changed successfully' });
       setOtpVerificationStep('success');
       setTimeout(() => {
         setShowPasswordModal(false);
@@ -264,7 +284,7 @@ const Settings = () => {
       }, 1500);
     } catch (error) {
       setOtpVerificationStep('error');
-      toast.error(error.response?.data?.message || 'Failed to change password');
+      setSecurityModalNotice({ type: 'error', message: error.response?.data?.message || 'Failed to change password' });
     } finally {
       setIsChangingPassword(false);
     }
@@ -273,28 +293,32 @@ const Settings = () => {
 
 
   const requestDeleteAccount = async () => {
+    setDeleteNotice(null);
+    setDeleteModalNotice(null);
     try {
       setDeletingAccount(true);
       await api.post('/users/delete-request');
       setShowDeleteModal(true);
-      toast.success('OTP sent to your email');
+      setDeleteNotice({ type: 'success', message: 'OTP sent to your email' });
+      setDeleteModalNotice({ type: 'success', message: 'OTP sent to your email' });
     } catch (error) {
-      toast.error('Failed to send OTP');
+      setDeleteNotice({ type: 'error', message: 'Failed to send OTP' });
     } finally {
       setDeletingAccount(false);
     }
   };
 
   const confirmDeleteAccount = async () => {
+    setDeleteModalNotice(null);
     if (!deleteOtp || deleteOtp.length !== 6) {
-      toast.error('Please enter the OTP');
+      setDeleteModalNotice({ type: 'error', message: 'Please enter the OTP' });
       return;
     }
     try {
       setDeletingAccount(true);
       setDeleteOtpStatus('loading');
       await api.delete('/users/me', { data: { otp: deleteOtp } });
-      toast.success('Account deleted successfully');
+      setDeleteModalNotice({ type: 'success', message: 'Account deleted successfully' });
       setDeleteOtpStatus('success');
       setTimeout(() => {
         setShowDeleteModal(false);
@@ -303,7 +327,7 @@ const Settings = () => {
       }, 1500);
     } catch (error) {
       setDeleteOtpStatus('error');
-      toast.error(error.response?.data?.message || 'Failed to delete account');
+      setDeleteModalNotice({ type: 'error', message: error.response?.data?.message || 'Failed to delete account' });
       setDeletingAccount(false);
     }
   };
@@ -543,6 +567,7 @@ const Settings = () => {
                     </div>
                   )}
                 </div>
+                <InlineFieldNotice notice={phoneNotice} onDismiss={() => setPhoneNotice(null)} />
               </div>
 
               {/* Password Change */}
@@ -563,6 +588,7 @@ const Settings = () => {
                   {isRequestingOtp && !showPasswordModal ? 'Sending Code...' : 'Change Password'}
                 </button>
               </div>
+              <InlineFieldNotice notice={securityNotice} onDismiss={() => setSecurityNotice(null)} />
             </div>
           </div>
         </div>
@@ -654,6 +680,7 @@ const Settings = () => {
                   )}
                 </div>
               </div>
+              <InlineFieldNotice notice={updateNotice} onDismiss={() => setUpdateNotice(null)} />
             </div>
           </div>
 
@@ -677,6 +704,7 @@ const Settings = () => {
                 <Trash2 className="w-4 h-4 mr-2" />
                 {deletingAccount && !showDeleteModal ? 'Sending OTP...' : 'Delete Account'}
               </button>
+              <InlineFieldNotice notice={deleteNotice} onDismiss={() => setDeleteNotice(null)} />
             </div>
           </div>
 
@@ -694,7 +722,7 @@ const Settings = () => {
             <p className="text-gray-600 dark:text-gray-300 mb-6 text-sm">
               We've sent an OTP to your email. Please enter it below to permanently delete your account. This action cannot be undone.
             </p>
-            <div className="mb-6">
+            <div className="mb-4">
               <AnimatedOTP 
                 status={deleteOtpStatus} 
                 onChange={(val) => {
@@ -703,6 +731,7 @@ const Settings = () => {
                 }}
                 onClear={() => setDeleteOtp('')}
               />
+              <InlineFieldNotice notice={deleteModalNotice} onDismiss={() => setDeleteModalNotice(null)} />
             </div>
             <div className="flex justify-end space-x-3">
               <button
@@ -765,6 +794,7 @@ const Settings = () => {
                   className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white"
                 />
               </div>
+              <InlineFieldNotice notice={securityModalNotice} onDismiss={() => setSecurityModalNotice(null)} />
             </div>
 
             <div className="flex justify-end space-x-3">
@@ -817,6 +847,7 @@ const Settings = () => {
                   onClear={() => setPhoneOtp('')}
                 />
               </div>
+              <InlineFieldNotice notice={phoneModalNotice} onDismiss={() => setPhoneModalNotice(null)} />
             </div>
 
             <div className="flex justify-end space-x-3">

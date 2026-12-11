@@ -72,8 +72,19 @@ router.get('/:email', protect, async (req, res) => {
     const now = new Date();
     const hasLinkedFetchError = ['github', 'leetcode', 'hackerrank', 'gfg', 'codechef', 'codeforces', 'duolingo']
       .some((key) => profile.usernames?.[key]?.username && profile.stats?.[key]?.fetchError);
+    // Refresh legacy caches missing distinct GitHub language colors or detailed LeetCode contest metadata
+    const needsLanguageColorUpgrade = Array.isArray(profile.stats?.github?.languages)
+      && profile.stats.github.languages.length > 1
+      && new Set(profile.stats.github.languages.map(l => l.color)).size <= 1;
+    const needsLeetCodeContestUpgrade = Boolean(profile.usernames?.leetcode?.username)
+      && profile.stats?.leetcode
+      && !profile.stats.leetcode.fetchError
+      && profile.stats.leetcode.attendedContestsCount === undefined;
     const cacheWindowMs = hasLinkedFetchError ? ERROR_CACHE_MS : (CACHE_MINUTES * 60 * 1000);
-    const isCacheValid = profile.lastUpdated && (now - profile.lastUpdated) < cacheWindowMs;
+    const isCacheValid = profile.lastUpdated
+      && (now - profile.lastUpdated) < cacheWindowMs
+      && !needsLanguageColorUpgrade
+      && !needsLeetCodeContestUpgrade;
     const forceRefresh = req.query.force === 'true';
 
     if (isCacheValid && !forceRefresh) {

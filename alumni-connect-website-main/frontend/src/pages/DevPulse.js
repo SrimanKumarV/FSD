@@ -43,6 +43,59 @@ const PLATFORMS = [
   { key: 'duolingo',   label: 'Duolingo',     icon: (props) => <PlatformIcon platform="duolingo" {...props} />,      color: '#58CC02' },
 ];
 
+const GITHUB_LANG_COLOR_MAP = {
+  JavaScript: '#f1e05a',
+  TypeScript: '#3178c6',
+  Python: '#3572A5',
+  Java: '#b07219',
+  'C++': '#f34b7d',
+  C: '#555555',
+  'C#': '#178600',
+  Go: '#00ADD8',
+  Rust: '#dea584',
+  HTML: '#e34c26',
+  CSS: '#563d7c',
+  SCSS: '#c6538c',
+  Kotlin: '#A97BFF',
+  Swift: '#F05138',
+  Dart: '#00B4AB',
+  PHP: '#4F5D95',
+  Ruby: '#701516',
+  Shell: '#89e051',
+  'Jupyter Notebook': '#DA5B0B',
+  Vue: '#41b883',
+  Svelte: '#ff3e00',
+  SQL: '#e38c00',
+};
+
+const LANG_PALETTE = [
+  '#f1e05a',
+  '#3178c6',
+  '#10b981',
+  '#f97316',
+  '#f34b7d',
+  '#8b5cf6',
+  '#06b6d4',
+  '#e34c26',
+  '#22c55e',
+  '#ec4899',
+];
+
+const resolveDistinctLanguages = (languages = []) => {
+  if (!Array.isArray(languages) || languages.length === 0) return [];
+  const used = new Set();
+  const hasDuplicates = new Set(languages.map(l => (l.color || '').toLowerCase()).filter(Boolean)).size <= 1 && languages.length > 1;
+  return languages.map((lang) => {
+    const preferred = hasDuplicates ? (GITHUB_LANG_COLOR_MAP[lang.name] || null) : (lang.color || GITHUB_LANG_COLOR_MAP[lang.name]);
+    let color = preferred;
+    if (!color || used.has(color.toLowerCase())) {
+      color = LANG_PALETTE.find(c => !used.has(c.toLowerCase())) || LANG_PALETTE[used.size % LANG_PALETTE.length];
+    }
+    used.add(color.toLowerCase());
+    return { ...lang, color };
+  });
+};
+
 const platformUrl = (stats, usernames, key) => {
   if (stats?.[key]?.url) return stats[key].url;
   const u = usernames?.[key]?.username;
@@ -594,26 +647,29 @@ const DevPulse = () => {
               {/* Languages Breakdown */}
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col">
                 <h3 className="font-bold text-gray-900 dark:text-white mb-6">Languages</h3>
-                {g.languages?.length > 0 ? (
-                  <>
-                    <div className="w-full h-4 rounded-full overflow-hidden flex mb-6">
-                      {g.languages.map(lang => (
-                        <div key={lang.name} style={{ width: `${lang.percentage}%`, backgroundColor: lang.color }} className="h-full" title={`${lang.name}: ${lang.percentage}%`} />
-                      ))}
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-3 gap-x-4">
-                      {g.languages.map(lang => (
-                        <div key={lang.name} className="flex items-center gap-2">
-                          <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: lang.color }} />
-                          <span className="text-sm font-semibold text-gray-700 dark:text-slate-300 flex-1 truncate">{lang.name}</span>
-                          <span className="text-xs font-bold text-gray-500 dark:text-slate-500">{lang.percentage}%</span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex-1 flex items-center justify-center text-sm text-gray-500 dark:text-slate-500">No language data found.</div>
-                )}
+                {(() => {
+                  const displayLanguages = resolveDistinctLanguages(g.languages);
+                  return displayLanguages.length > 0 ? (
+                    <>
+                      <div className="w-full h-4 rounded-full overflow-hidden flex mb-6 gap-0.5 bg-gray-100 dark:bg-slate-900/40">
+                        {displayLanguages.map(lang => (
+                          <div key={lang.name} style={{ width: `${lang.percentage}%`, backgroundColor: lang.color }} className="h-full" title={`${lang.name}: ${lang.percentage}%`} />
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-3 gap-x-4">
+                        {displayLanguages.map(lang => (
+                          <div key={lang.name} className="flex items-center gap-2">
+                            <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: lang.color }} />
+                            <span className="text-sm font-semibold text-gray-700 dark:text-slate-300 flex-1 truncate">{lang.name}</span>
+                            <span className="text-xs font-bold text-gray-500 dark:text-slate-500">{lang.percentage}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex-1 flex items-center justify-center text-sm text-gray-500 dark:text-slate-500">No language data found.</div>
+                  );
+                })()}
               </div>
 
               {/* Stats */}
@@ -721,8 +777,10 @@ const DevPulse = () => {
                 <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Global Rank</p>
               </div>
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-5 border border-gray-200 dark:border-slate-700/50 flex flex-col justify-center">
-                <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{lc.contestRating ? Math.round(lc.contestRating) : '—'}</h3>
-                <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Contest Rating</p>
+                <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{lc.contestRating ? Math.round(lc.contestRating) : (lc.attendedContestsCount === 0 ? 'Unrated' : '—')}</h3>
+                <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">
+                  Contest Rating{lc.contestTopPercentage != null ? ` · Top ${lc.contestTopPercentage}%` : ''}
+                </p>
               </div>
             </div>
 
@@ -816,26 +874,52 @@ const DevPulse = () => {
               )}
             </div>
 
-            {/* LeetCode Rating History Chart */}
-            {lc.ratingHistory && lc.ratingHistory.length > 0 && (
-              <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col">
-                <h3 className="font-bold text-gray-900 dark:text-white mb-5">📈 Contest Rating History</h3>
-                <div className="flex-1 w-full" style={{ minHeight: '300px' }}>
+            {/* LeetCode Contest & Ratings */}
+            <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                <h3 className="font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                  <Trophy className="w-5 h-5 text-amber-500" /> Contest &amp; Ratings
+                </h3>
+                <div className="flex flex-wrap gap-3 text-xs font-semibold">
+                  <span className="px-3 py-1 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                    Rating: {lc.contestRating ? Math.round(lc.contestRating) : 'Unrated'}
+                  </span>
+                  <span className="px-3 py-1 rounded-xl bg-gray-100 dark:bg-slate-900/50 text-gray-700 dark:text-slate-300 border border-gray-200 dark:border-slate-700/40">
+                    Attended: {lc.attendedContestsCount ?? lc.ratingHistory?.length ?? 0}
+                  </span>
+                  {lc.contestGlobalRanking && (
+                    <span className="px-3 py-1 rounded-xl bg-gray-100 dark:bg-slate-900/50 text-gray-700 dark:text-slate-300 border border-gray-200 dark:border-slate-700/40">
+                      Contest Rank: #{lc.contestGlobalRanking.toLocaleString()}
+                    </span>
+                  )}
+                  {lc.contestTopPercentage != null && (
+                    <span className="px-3 py-1 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                      Top {lc.contestTopPercentage}%
+                    </span>
+                  )}
+                </div>
+              </div>
+              {lc.ratingHistory && lc.ratingHistory.length > 0 ? (
+                <div className="flex-1 w-full" style={{ minHeight: '280px' }}>
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={lc.ratingHistory} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} />
                       <XAxis dataKey="contest.title" hide />
                       <YAxis domain={['auto', 'auto']} tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                      <RechartsTooltip 
-                        contentStyle={{ backgroundColor: '#1e293b', border: 'none', borderRadius: '8px', color: '#fff', fontSize: '12px' }} 
+                      <RechartsTooltip
+                        contentStyle={{ backgroundColor: '#1e293b', border: 'none', borderRadius: '8px', color: '#fff', fontSize: '12px' }}
                         labelFormatter={(label, payload) => payload?.[0]?.payload?.contest?.title || label}
                       />
                       <Line type="monotone" dataKey="rating" stroke="#f59e0b" strokeWidth={3} dot={false} activeDot={{ r: 6, fill: '#f59e0b' }} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
-              </div>
-            )}
+              ) : (
+                <p className="text-sm text-gray-500 dark:text-slate-400 py-4">
+                  No rated LeetCode contests participated in yet. Attend a Weekly or Biweekly Contest to unlock your rating curve.
+                </p>
+              )}
+            </div>
 
             {/* LeetCode real badges */}
             {lc.badges?.length > 0 && (

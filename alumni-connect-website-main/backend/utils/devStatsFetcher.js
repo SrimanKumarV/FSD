@@ -3,6 +3,63 @@ const cheerio = require('cheerio');
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
+const GITHUB_LANGUAGE_COLORS = {
+  JavaScript: '#f1e05a',
+  TypeScript: '#3178c6',
+  Python: '#3572A5',
+  Java: '#b07219',
+  'C++': '#f34b7d',
+  C: '#555555',
+  'C#': '#178600',
+  Go: '#00ADD8',
+  Rust: '#dea584',
+  HTML: '#e34c26',
+  CSS: '#563d7c',
+  SCSS: '#c6538c',
+  Kotlin: '#A97BFF',
+  Swift: '#F05138',
+  Dart: '#00B4AB',
+  PHP: '#4F5D95',
+  Ruby: '#701516',
+  Shell: '#89e051',
+  PowerShell: '#012456',
+  'Jupyter Notebook': '#DA5B0B',
+  Vue: '#41b883',
+  Svelte: '#ff3e00',
+  SQL: '#e38c00',
+  PLpgSQL: '#336790',
+  R: '#198CE7',
+  Scala: '#c22d40',
+  Dockerfile: '#384d54',
+  Makefile: '#427819',
+  Solidity: '#AA6746',
+};
+
+const DISTINCT_LANGUAGE_PALETTE = [
+  '#f1e05a',
+  '#3178c6',
+  '#10b981',
+  '#f97316',
+  '#f34b7d',
+  '#8b5cf6',
+  '#06b6d4',
+  '#e34c26',
+  '#22c55e',
+  '#ec4899',
+];
+
+const pickLanguageColor = (name, preferredColor, usedColors) => {
+  const candidate = preferredColor || GITHUB_LANGUAGE_COLORS[name];
+  if (candidate && !usedColors.has(candidate.toLowerCase())) {
+    usedColors.add(candidate.toLowerCase());
+    return candidate;
+  }
+  const unused = DISTINCT_LANGUAGE_PALETTE.find(c => !usedColors.has(c.toLowerCase()));
+  const chosen = unused || DISTINCT_LANGUAGE_PALETTE[usedColors.size % DISTINCT_LANGUAGE_PALETTE.length];
+  usedColors.add(chosen.toLowerCase());
+  return chosen;
+};
+
 const cleanUsername = (input) => {
   if (!input) return '';
   let str = String(input).trim();
@@ -301,16 +358,29 @@ const fetchGitHubStats = async (rawUsername) => {
       restRepos.filter(r => !r.fork && r.language).forEach(r => {
         langCounts[r.language] = (langCounts[r.language] || 0) + 1;
       });
+      if (Object.keys(langCounts).length === 0 && Array.isArray(htmlParsed.pinnedRepos)) {
+        htmlParsed.pinnedRepos.forEach(repo => {
+          if (repo.primaryLanguage?.name) {
+            langCounts[repo.primaryLanguage.name] = (langCounts[repo.primaryLanguage.name] || 0) + 1;
+          }
+        });
+      }
       const totalLangRepos = Object.values(langCounts).reduce((a, b) => a + b, 0);
+      const usedLangColors = new Set();
+      const pinnedLangColorMap = new Map(
+        (htmlParsed.pinnedRepos || [])
+          .filter(r => r.primaryLanguage?.name && r.primaryLanguage?.color)
+          .map(r => [r.primaryLanguage.name, r.primaryLanguage.color])
+      );
       const restLanguages = Object.entries(langCounts)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
         .map(([name, size]) => ({
           name,
           size,
-          color: '#6366f1',
+          color: pickLanguageColor(name, pinnedLangColorMap.get(name), usedLangColors),
           percentage: totalLangRepos > 0 ? ((size / totalLangRepos) * 100).toFixed(1) : '0.0'
-        }))
-        .sort((a, b) => b.size - a.size)
-        .slice(0, 6);
+        }));
 
       return {
         publicRepos: restUser?.public_repos ?? htmlParsed.publicRepos ?? 0,
@@ -347,9 +417,16 @@ const fetchGitHubStats = async (rawUsername) => {
       });
     });
 
-    const languages = Object.entries(langSize).map(([name, size]) => ({
-      name, size, color: langColor[name], percentage: totalSize > 0 ? ((size / totalSize) * 100).toFixed(1) : '0.0'
-    })).sort((a, b) => b.size - a.size).slice(0, 6);
+    const usedGraphqlColors = new Set();
+    const languages = Object.entries(langSize)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([name, size]) => ({
+        name,
+        size,
+        color: pickLanguageColor(name, langColor[name], usedGraphqlColors),
+        percentage: totalSize > 0 ? ((size / totalSize) * 100).toFixed(1) : '0.0'
+      }));
 
     const stars = data.repositories.nodes.reduce((acc, r) => acc + r.stargazerCount, 0);
     const heatmapPoints = [];
@@ -400,7 +477,14 @@ const fetchLeetCodeStats = async (rawUsername) => {
   const username = cleanUsername(rawUsername);
   if (!username) return null;
   try {
-    const query = `
+    const lcHeaders = {
+      'Content-Type': 'application/json',
+      Origin: 'https://leetcode.com',
+      Referer: `https://leetcode.com/u/${username}/`,
+      'User-Agent': BROWSER_UA,
+    };
+
+    const profileQuery = `
       query getUserProfile($username: String!) {
         matchedUser(username: $username) {
           submitStats: submitStatsGlobal { acSubmissionNum { difficulty count submissions } }
@@ -414,21 +498,60 @@ const fetchLeetCodeStats = async (rawUsername) => {
             fundamental { tagName problemsSolved }
           }
         }
-        userContestRanking(username: $username) { rating globalRanking attendedContestsCount }
-        userContestRankingHistory(username: $username) { rating contest { title startTime } }
       }
     `;
-    const response = await axios.post('https://leetcode.com/graphql', { query, variables: { username } }, {
-      headers: { 'Content-Type': 'application/json', 'Referer': 'https://leetcode.com', 'User-Agent': BROWSER_UA }
-    });
-    if (response.data.errors) return null;
-    const user = response.data.data.matchedUser;
+
+    const contestQuery = `
+      query getUserContest($username: String!) {
+        userContestRanking(username: $username) {
+          rating
+          globalRanking
+          totalParticipants
+          topPercentage
+          attendedContestsCount
+        }
+        userContestRankingHistory(username: $username) {
+          attended
+          rating
+          ranking
+          trendDirection
+          contest { title startTime }
+        }
+      }
+    `;
+
+    const [profileRes, initialContestRes] = await Promise.allSettled([
+      axios.post('https://leetcode.com/graphql', { query: profileQuery, variables: { username } }, { headers: lcHeaders, timeout: 10000 }),
+      axios.post('https://leetcode.com/graphql', { query: contestQuery, variables: { username } }, { headers: lcHeaders, timeout: 10000 }),
+    ]);
+
+    if (profileRes.status !== 'fulfilled') {
+      throw profileRes.reason || new Error('LeetCode profile GraphQL request failed');
+    }
+
+    const user = profileRes.value?.data?.data?.matchedUser;
     if (!user) return null;
 
-    const totalSolved  = user.submitStats.acSubmissionNum.find(d => d.difficulty === 'All')?.count || 0;
-    const easySolved   = user.submitStats.acSubmissionNum.find(d => d.difficulty === 'Easy')?.count || 0;
-    const mediumSolved = user.submitStats.acSubmissionNum.find(d => d.difficulty === 'Medium')?.count || 0;
-    const hardSolved   = user.submitStats.acSubmissionNum.find(d => d.difficulty === 'Hard')?.count || 0;
+    // Retry contest ranking query once if the parallel request hit a transient error
+    let contestData = initialContestRes.status === 'fulfilled' ? initialContestRes.value?.data?.data : null;
+    if (!contestData) {
+      try {
+        const retryRes = await axios.post(
+          'https://leetcode.com/graphql',
+          { query: contestQuery, variables: { username } },
+          { headers: lcHeaders, timeout: 10000 }
+        );
+        contestData = retryRes.data?.data || null;
+      } catch (contestErr) {
+        console.warn(`LeetCode contest fetch fallback failed for ${username}: ${contestErr.message}`);
+      }
+    }
+
+    const acNums = user.submitStats?.acSubmissionNum || [];
+    const totalSolved  = acNums.find(d => d.difficulty === 'All')?.count || 0;
+    const easySolved   = acNums.find(d => d.difficulty === 'Easy')?.count || 0;
+    const mediumSolved = acNums.find(d => d.difficulty === 'Medium')?.count || 0;
+    const hardSolved   = acNums.find(d => d.difficulty === 'Hard')?.count || 0;
 
     const badges = (user.badges || []).map(b => {
       let imageUrl = null;
@@ -437,24 +560,48 @@ const fetchLeetCodeStats = async (rawUsername) => {
       return { id: b.id, name: b.displayName || b.name, imageUrl, icon: '🏅', color: '#f59e0b', earnedAt: b.creationDate, type: 'real' };
     });
 
-    const ci = response.data.data.userContestRanking;
+    const ci = contestData?.userContestRanking || null;
 
     let topics = [];
     if (user.tagProblemCounts) {
       const { advanced = [], intermediate = [], fundamental = [] } = user.tagProblemCounts;
       topics = [...advanced, ...intermediate, ...fundamental]
         .map(t => ({ name: t.tagName, solved: t.problemsSolved }))
-        .sort((a, b) => b.solved - a.solved); // highest solved first
+        .sort((a, b) => b.solved - a.solved);
     }
 
-    let ratingHistory = [];
-    if (response.data.data.userContestRankingHistory) {
-      ratingHistory = response.data.data.userContestRankingHistory.filter(c => c.rating);
+    const rawHistory = contestData?.userContestRankingHistory || [];
+    const ratingHistory = rawHistory.filter(c => c && c.rating && c.attended !== false);
+    const derivedRating = ci?.rating ?? (ratingHistory.length > 0 ? ratingHistory[ratingHistory.length - 1].rating : null);
+
+    let parsedCalendar = null;
+    if (user.userCalendar?.submissionCalendar) {
+      try {
+        parsedCalendar = JSON.parse(user.userCalendar.submissionCalendar);
+      } catch (e) {
+        parsedCalendar = null;
+      }
     }
 
-    return { totalSolved, easySolved, mediumSolved, hardSolved, ranking: user.profile.ranking, reputation: user.profile.reputation,
-      calendar: user.userCalendar?.submissionCalendar ? JSON.parse(user.userCalendar.submissionCalendar) : null,
-      url: `https://leetcode.com/${username}`, badges, activeBadge: user.activeBadge, contestRating: ci?.rating, ratingHistory, topics };
+    return {
+      totalSolved,
+      easySolved,
+      mediumSolved,
+      hardSolved,
+      ranking: user.profile?.ranking || null,
+      reputation: user.profile?.reputation || 0,
+      calendar: parsedCalendar,
+      url: `https://leetcode.com/${username}`,
+      badges,
+      activeBadge: user.activeBadge || null,
+      contestRating: derivedRating,
+      contestGlobalRanking: ci?.globalRanking || null,
+      contestTotalParticipants: ci?.totalParticipants || null,
+      contestTopPercentage: ci?.topPercentage ?? null,
+      attendedContestsCount: ci?.attendedContestsCount ?? ratingHistory.length,
+      ratingHistory,
+      topics,
+    };
   } catch (error) {
     console.error(`LeetCode fetch failed for ${username}:`, error.message);
     return null;

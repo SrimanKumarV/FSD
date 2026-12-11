@@ -1,5 +1,5 @@
 const axios = require('axios');
-const { cleanUsername, fetchGitHubStats } = require('../utils/devStatsFetcher');
+const { cleanUsername, fetchGitHubStats, fetchLeetCodeStats } = require('../utils/devStatsFetcher');
 
 jest.mock('axios');
 
@@ -112,5 +112,97 @@ describe('DevStatsFetcher — GitHub Connectivity & Fallbacks', () => {
 
     const stats = await fetchGitHubStats('nonexistent-gh-user-xyz');
     expect(stats).toBeNull();
+  });
+
+  test('fetchGitHubStats assigns distinct colors to different languages in REST fallback', async () => {
+    axios.get.mockImplementation((url) => {
+      if (url === 'https://github.com/polyglot') {
+        return Promise.resolve({ status: 200, data: '<html><body></body></html>' });
+      }
+      if (url === 'https://api.github.com/users/polyglot') {
+        return Promise.resolve({ data: { public_repos: 6, followers: 10, following: 2, created_at: '2020-01-01', html_url: 'https://github.com/polyglot' } });
+      }
+      if (url.includes('/repos?')) {
+        return Promise.resolve({
+          data: [
+            { fork: false, stargazers_count: 5, language: 'JavaScript' },
+            { fork: false, stargazers_count: 3, language: 'Python' },
+            { fork: false, stargazers_count: 2, language: 'C++' },
+            { fork: false, stargazers_count: 1, language: 'HTML' },
+          ],
+        });
+      }
+      if (url.includes('/contributions')) {
+        return Promise.resolve({ data: '<h2>10 contributions in the last year</h2>' });
+      }
+      return Promise.reject(new Error('Unexpected URL'));
+    });
+
+    const stats = await fetchGitHubStats('polyglot');
+    expect(stats.languages.length).toBe(4);
+    const colors = stats.languages.map(l => l.color);
+    expect(new Set(colors).size).toBe(4);
+    expect(colors).not.toEqual(['#6366f1', '#6366f1', '#6366f1', '#6366f1']);
+  });
+
+  test('fetchLeetCodeStats splits profile and contest queries and retries contest fetch on transient failure', async () => {
+    let contestCalls = 0;
+    axios.post.mockImplementation((url, body) => {
+      expect(url).toBe('https://leetcode.com/graphql');
+      if (body.query.includes('getUserProfile')) {
+        return Promise.resolve({
+          data: {
+            data: {
+              matchedUser: {
+                submitStats: {
+                  acSubmissionNum: [
+                    { difficulty: 'All', count: 120 },
+                    { difficulty: 'Easy', count: 50 },
+                    { difficulty: 'Medium', count: 55 },
+                    { difficulty: 'Hard', count: 15 },
+                  ],
+                },
+                profile: { ranking: 45000, reputation: 12 },
+                userCalendar: { submissionCalendar: '{}' },
+                badges: [],
+                activeBadge: null,
+                tagProblemCounts: { advanced: [], intermediate: [], fundamental: [] },
+              },
+            },
+          },
+        });
+      }
+      contestCalls++;
+      if (contestCalls === 1) {
+        return Promise.reject(new Error('Transient 502'));
+      }
+      return Promise.resolve({
+        data: {
+          data: {
+            userContestRanking: {
+              rating: 1742.5,
+              globalRanking: 18420,
+              totalParticipants: 500000,
+              topPercentage: 3.8,
+              attendedContestsCount: 6,
+            },
+            userContestRankingHistory: [
+              { attended: false, rating: 1500, contest: { title: 'Skipped', startTime: 1 } },
+              { attended: true, rating: 1742.5, ranking: 900, trendDirection: 'UP', contest: { title: 'Weekly Contest 420', startTime: 2 } },
+            ],
+          },
+        },
+      });
+    });
+
+    const stats = await fetchLeetCodeStats('coder123');
+    expect(contestCalls).toBe(2);
+    expect(stats).not.toBeNull();
+    expect(stats.contestRating).toBe(1742.5);
+    expect(stats.contestGlobalRanking).toBe(18420);
+    expect(stats.contestTopPercentage).toBe(3.8);
+    expect(stats.attendedContestsCount).toBe(6);
+    expect(stats.ratingHistory).toHaveLength(1);
+    expect(stats.ratingHistory[0].contest.title).toBe('Weekly Contest 420');
   });
 });

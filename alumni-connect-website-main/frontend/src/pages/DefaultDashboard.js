@@ -65,6 +65,18 @@ const DefaultDashboard = () => {
 
   const { stats, recentActivities, upcomingEvents, activity } = dashboardData;
 
+  const weekUpcomingEvents = React.useMemo(() => {
+    const now = Date.now();
+    const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
+    return (upcomingEvents || []).filter((evt) => {
+      const rawDate = evt.startDate || evt.date;
+      if (!rawDate) return true;
+      const ts = new Date(rawDate).getTime();
+      if (Number.isNaN(ts)) return true;
+      return ts >= now && ts < now + oneWeekMs;
+    });
+  }, [upcomingEvents]);
+
   const quickActions = [
     {
       name: 'Find Mentor',
@@ -318,7 +330,10 @@ const DefaultDashboard = () => {
                 <div className="p-2 rounded-xl bg-violet-50 dark:bg-violet-950/40 text-violet-600 dark:text-violet-400">
                   <Calendar className="w-5 h-5" />
                 </div>
-                <h2 className="text-xl font-bold text-gray-900 dark:text-white">Upcoming Events</h2>
+                <div>
+                  <h2 className="text-xl font-bold text-gray-900 dark:text-white">Upcoming Events</h2>
+                  <p className="text-[11px] font-medium text-gray-500 dark:text-gray-400">Within the next 7 days</p>
+                </div>
               </div>
               <Link to="/events" className="text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline">
                 View all →
@@ -326,26 +341,32 @@ const DefaultDashboard = () => {
             </div>
             <div className="p-6">
               <div className="space-y-4">
-                {(!upcomingEvents || upcomingEvents.length === 0) ? (
+                {weekUpcomingEvents.length === 0 ? (
                   <div className="text-center py-6 text-gray-500 dark:text-gray-400">
                     <Calendar className="w-10 h-10 mx-auto mb-3 opacity-20" />
-                    <p className="text-sm font-medium mb-3">No upcoming events right now.</p>
+                    <p className="text-sm font-medium mb-3">No upcoming events in the next 7 days.</p>
                     <Link to="/events" className="inline-block px-4 py-2 bg-emerald-500/10 hover:bg-emerald-500 text-emerald-600 hover:text-white rounded-lg text-sm font-bold transition-colors hover:no-underline">
                       Explore Events
                     </Link>
                   </div>
                 ) : (
-                  upcomingEvents.map((event) => (
-                    <motion.div whileHover={{ x: 5 }} key={event.id} className="flex items-start space-x-4 p-3 hover:bg-gray-50/50 dark:hover:bg-gray-800/50 rounded-xl transition-colors">
-                      <div className="flex-shrink-0">
-                        <div className="w-3 h-3 bg-primary-500 rounded-full mt-1.5 shadow-[0_0_10px_rgba(59,130,246,0.5)]"></div>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-gray-900 dark:text-white">{event.title}</p>
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 flex items-center"><Calendar className="w-3 h-3 mr-1"/> {event.date}</p>
-                        <p className="text-xs font-medium text-primary-600 dark:text-primary-400 mt-1">{event.host}</p>
-                      </div>
-                    </motion.div>
+                  weekUpcomingEvents.map((event) => (
+                    <Link key={event.id} to="/events" className="block hover:no-underline">
+                      <motion.div whileHover={{ x: 5 }} className="flex items-start space-x-4 p-3 hover:bg-gray-50/50 dark:hover:bg-gray-800/50 rounded-xl transition-colors">
+                        <div className="flex-shrink-0">
+                          <div className={`w-3 h-3 rounded-full mt-1.5 ${
+                            event.source === 'contest' || event.type === 'contest'
+                              ? 'bg-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.5)]'
+                              : 'bg-primary-500 shadow-[0_0_10px_rgba(59,130,246,0.5)]'
+                          }`}></div>
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">{event.title}</p>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 flex items-center"><Calendar className="w-3 h-3 mr-1"/> {event.date}</p>
+                          <p className="text-xs font-medium text-primary-600 dark:text-primary-400 mt-1 truncate">{event.host}</p>
+                        </div>
+                      </motion.div>
+                    </Link>
                   ))
                 )}
               </div>

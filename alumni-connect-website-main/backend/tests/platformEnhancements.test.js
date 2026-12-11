@@ -312,4 +312,102 @@ describe('Platform Enhancements Verification', () => {
     expect(fleetRes.body.summary.backendsHealthy).toBe(3);
     expect(fleetRes.body.summary.overallStatus).toBe('operational');
   });
+
+  test('Dashboard upcomingEvents returns only events strictly within less than a week (< 7 days)', async () => {
+    const Event = require('../models/Event');
+    const GoogleCalendarEvent = require('../models/GoogleCalendarEvent');
+    const cache = require('../utils/cache');
+
+    await Event.deleteMany({});
+    await GoogleCalendarEvent.deleteMany({});
+    await cache.del('external_contests');
+    await cache.del('external_contests_stale');
+
+    const now = Date.now();
+    const inTwoDays = new Date(now + 2 * 24 * 60 * 60 * 1000);
+    const inThreeDays = new Date(now + 3 * 24 * 60 * 60 * 1000);
+    const inFiveDays = new Date(now + 5 * 24 * 60 * 60 * 1000);
+    const inTenDays = new Date(now + 10 * 24 * 60 * 60 * 1000);
+    const yesterday = new Date(now - 24 * 60 * 60 * 1000);
+
+    await Event.create([
+      {
+        title: 'Near Term Alumni Meetup',
+        description: 'Community networking session within this week',
+        eventType: 'meetup',
+        category: 'networking',
+        location: 'Campus Auditorium',
+        startDate: inTwoDays,
+        endDate: new Date(inTwoDays.getTime() + 3600000),
+        organizer: adminUser._id,
+        status: 'published'
+      },
+      {
+        title: 'Far Future Conference',
+        description: 'More than a week away and should be excluded',
+        eventType: 'conference',
+        category: 'technology',
+        location: 'Main Hall',
+        startDate: inTenDays,
+        endDate: new Date(inTenDays.getTime() + 3600000),
+        organizer: adminUser._id,
+        status: 'published'
+      },
+      {
+        title: 'Past Event Ignored',
+        description: 'Already finished yesterday',
+        eventType: 'webinar',
+        category: 'technology',
+        location: 'Online',
+        startDate: yesterday,
+        endDate: new Date(yesterday.getTime() + 3600000),
+        organizer: adminUser._id,
+        status: 'completed'
+      }
+    ]);
+
+    await GoogleCalendarEvent.create({
+      userId: studentUsers[0]._id,
+      googleCalendarId: 'primary',
+      googleEventId: 'gcal_week_evt_1',
+      summary: 'Mentor Check-in Call',
+      start: inThreeDays,
+      end: new Date(inThreeDays.getTime() + 3600000),
+      status: 'confirmed',
+      source: 'google',
+      eventType: 'google'
+    });
+
+    await cache.set('external_contests', [
+      {
+        _id: 'lc-week-1',
+        title: 'LeetCode Biweekly Soon',
+        platform: 'LeetCode',
+        startDate: inFiveDays.toISOString(),
+        endDate: new Date(inFiveDays.getTime() + 5400000).toISOString()
+      },
+      {
+        _id: 'cf-later-1',
+        title: 'Codeforces Next Month',
+        platform: 'Codeforces',
+        startDate: inTenDays.toISOString(),
+        endDate: new Date(inTenDays.getTime() + 7200000).toISOString()
+      }
+    ], 300);
+
+    const dashRes = await request(app)
+      .get('/api/users/dashboard')
+      .set('Authorization', `Bearer ${studentToken}`);
+
+    expect(dashRes.statusCode).toBe(200);
+    const titles = (dashRes.body.upcomingEvents || []).map((e) => e.title);
+    expect(titles).toEqual([
+      'Near Term Alumni Meetup',
+      'Mentor Check-in Call',
+      'LeetCode Biweekly Soon'
+    ]);
+    expect(titles).not.toContain('Far Future Conference');
+    expect(titles).not.toContain('Past Event Ignored');
+    expect(titles).not.toContain('Codeforces Next Month');
+  });
 });

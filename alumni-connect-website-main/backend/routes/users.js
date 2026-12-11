@@ -12,6 +12,9 @@ const Notification = require('../models/Notification');
 const Mentorship = require('../models/Mentorship');
 const Job = require('../models/Job');
 const Event = require('../models/Event');
+const GoogleCalendarEvent = require('../models/GoogleCalendarEvent');
+const Contest = require('../models/Contest');
+const cache = require('../utils/cache');
 const ForumPost = require('../models/ForumPost');
 const Message = require('../models/Message');
 const Report = require('../models/Report');
@@ -77,21 +80,113 @@ router.get('/dashboard', protect, async (req, res) => {
       };
     });
 
-    // 3. Fetch Upcoming Events
-    const upcomingEventsData = await Event.find({
-      attendees: userId,
-      startDate: { $gte: new Date() }
-    })
-      .sort({ startDate: 1 })
-      .limit(3);
+    // 3. Fetch Upcoming Events strictly within less than a week (< 7 days)
+    const now = new Date();
+    const oneWeekFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-    const upcomingEvents = upcomingEventsData.map(ev => ({
-      id: ev._id,
-      title: ev.title,
-      date: new Date(ev.startDate).toLocaleString(),
-      host: ev.organizer?.name || 'Organizer',
-      type: ev.eventType
-    }));
+    const [
+      alumnexWeekEvents,
+      calendarWeekEvents,
+      localContestsWeek,
+      cachedExtPrimary,
+      cachedExtStale
+    ] = await Promise.all([
+      Event.find({
+        status: 'published',
+        startDate: { $gte: now, $lt: oneWeekFromNow }
+      })
+        .populate('organizer', 'name')
+        .sort({ startDate: 1 })
+        .limit(10)
+        .lean(),
+      GoogleCalendarEvent.find({
+        userId,
+        status: { $ne: 'cancelled' },
+        start: { $gte: now, $lt: oneWeekFromNow }
+      })
+        .sort({ start: 1 })
+        .limit(10)
+        .lean(),
+      Contest.find({
+        isPublic: true,
+        startDate: { $gte: now, $lt: oneWeekFromNow }
+      })
+        .sort({ startDate: 1 })
+        .limit(10)
+        .lean(),
+      cache.get('external_contests').catch(() => null),
+      cache.get('external_contests_stale').catch(() => null)
+    ]);
+
+    const extContestsSource = Array.isArray(cachedExtPrimary) && cachedExtPrimary.length > 0
+      ? cachedExtPrimary
+      : (Array.isArray(cachedExtStale) ? cachedExtStale : []);
+
+    const combinedWeekEvents = [
+      ...alumnexWeekEvents.map((ev) => ({
+        id: String(ev._id),
+        title: ev.title,
+        start: new Date(ev.startDate),
+        host: ev.organizer?.name || ev.location || 'Community Event',
+        type: ev.eventType || 'event',
+        source: 'event'
+      })),
+      ...calendarWeekEvents.map((ev) => ({
+        id: String(ev._id || ev.googleEventId),
+        title: ev.summary || '(No title)',
+        start: new Date(ev.start),
+        host: ev.location || (ev.source === 'google' ? 'Google Calendar' : 'Calendar'),
+        type: ev.eventType || 'google',
+        source: ev.source || 'google'
+      })),
+      ...localContestsWeek.map((c) => ({
+        id: String(c._id),
+        title: c.title,
+        start: new Date(c.startDate),
+        host: c.platform || 'Coding Contest',
+        type: 'contest',
+        source: 'contest'
+      })),
+      ...extContestsSource
+        .filter((c) => {
+          const d = new Date(c.startDate);
+          return !Number.isNaN(d.getTime()) && d >= now && d < oneWeekFromNow;
+        })
+        .map((c) => ({
+          id: String(c._id),
+          title: c.title,
+          start: new Date(c.startDate),
+          host: c.platform || 'Coding Contest',
+          type: 'contest',
+          source: 'contest'
+        }))
+    ];
+
+    const seenKeys = new Set();
+    const upcomingEvents = combinedWeekEvents
+      .filter((item) => !Number.isNaN(item.start.getTime()) && item.start >= now && item.start < oneWeekFromNow)
+      .sort((a, b) => a.start - b.start)
+      .filter((item) => {
+        const key = `${(item.title || '').trim().toLowerCase()}_${item.start.toISOString().split('T')[0]}`;
+        if (seenKeys.has(key)) return false;
+        seenKeys.add(key);
+        return true;
+      })
+      .slice(0, 6)
+      .map((item) => ({
+        id: item.id,
+        title: item.title,
+        date: item.start.toLocaleString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        }),
+        startDate: item.start.toISOString(),
+        host: item.host,
+        type: item.type,
+        source: item.source
+      }));
 
     let activity = null;
     try {

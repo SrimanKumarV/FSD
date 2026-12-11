@@ -99,7 +99,7 @@ const ScoreRing = ({ score, max = 1000 }) => {
 };
 
 /** Platform connection status card */
-const ConnectionStatus = ({ platformKey, stats, username, url, isPublicView }) => {
+const ConnectionStatus = ({ platformKey, stats, username, url, isPublicView, onRetry }) => {
   if (!username) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -129,9 +129,20 @@ const ConnectionStatus = ({ platformKey, stats, username, url, isPublicView }) =
           Could not fetch data from {platformKey}. The profile may be private, the username may be incorrect, or the platform is temporarily unavailable.
         </p>
         {!isPublicView && (
-          <Link to="/settings" className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300 rounded-xl text-sm font-semibold hover:bg-slate-700 transition-colors">
-            <RefreshCw className="w-4 h-4" /> Re-save Username to Retry
-          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-semibold transition-colors"
+              >
+                <RefreshCw className="w-4 h-4" /> Retry Sync
+              </button>
+            )}
+            <Link to="/settings" className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-slate-300 rounded-xl text-sm font-semibold hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors">
+              <Settings className="w-4 h-4" /> Re-save Username to Retry
+            </Link>
+          </div>
         )}
       </div>
     );
@@ -527,7 +538,7 @@ const DevPulse = () => {
         const g = stats?.github;
         const uname = usernames?.github?.username;
         const url = platformUrl(stats, usernames, 'github');
-        if (!uname || !g || g.fetchError) return <ConnectionStatus platformKey="GitHub" stats={g} username={uname} url={url} isPublicView={isPublicView} />;
+        if (!uname || !g || g.fetchError) return <ConnectionStatus platformKey="GitHub" stats={g} username={uname} url={url} isPublicView={isPublicView} onRetry={handleForceSync} />;
 
         return (
           <div className="space-y-6">
@@ -682,7 +693,7 @@ const DevPulse = () => {
         const lc = stats?.leetcode;
         const uname = usernames?.leetcode?.username;
         const url = platformUrl(stats, usernames, 'leetcode');
-        if (!uname || !lc || lc.fetchError) return <ConnectionStatus platformKey="LeetCode" stats={lc} username={uname} url={url} isPublicView={isPublicView} />;
+        if (!uname || !lc || lc.fetchError) return <ConnectionStatus platformKey="LeetCode" stats={lc} username={uname} url={url} isPublicView={isPublicView} onRetry={handleForceSync} />;
 
         const totalDsa = (lc.easySolved || 0) + (lc.mediumSolved || 0) + (lc.hardSolved || 0);
         const dsaData = [
@@ -844,7 +855,7 @@ const DevPulse = () => {
         const hr = stats?.hackerrank;
         const uname = usernames?.hackerrank?.username;
         const url = platformUrl(stats, usernames, 'hackerrank');
-        if (!uname || !hr || hr.fetchError) return <ConnectionStatus platformKey="HackerRank" stats={hr} username={uname} url={url} isPublicView={isPublicView} />;
+        if (!uname || !hr || hr.fetchError) return <ConnectionStatus platformKey="HackerRank" stats={hr} username={uname} url={url} isPublicView={isPublicView} onRetry={handleForceSync} />;
 
         // Separate domain badges from level badge
         const domainBadges = (hr.badges || []).filter(b => b.id !== 'hr-lvl');
@@ -926,7 +937,7 @@ const DevPulse = () => {
         const gfg = stats?.gfg;
         const uname = usernames?.gfg?.username;
         const url = platformUrl(stats, usernames, 'gfg');
-        if (!uname || !gfg || gfg.fetchError) return <ConnectionStatus platformKey="GeeksforGeeks" stats={gfg} username={uname} url={url} isPublicView={isPublicView} />;
+        if (!uname || !gfg || gfg.fetchError) return <ConnectionStatus platformKey="GeeksforGeeks" stats={gfg} username={uname} url={url} isPublicView={isPublicView} onRetry={handleForceSync} />;
 
         const gfgData = [ { name: 'Total Solved', value: gfg.problemsSolved || 0, color: '#10b981' } ];
 
@@ -1002,7 +1013,7 @@ const DevPulse = () => {
         const cc = stats?.codechef;
         const uname = usernames?.codechef?.username;
         const url = platformUrl(stats, usernames, 'codechef');
-        if (!uname || !cc || cc.fetchError) return <ConnectionStatus platformKey="CodeChef" stats={cc} username={uname} url={url} isPublicView={isPublicView} />;
+        if (!uname || !cc || cc.fetchError) return <ConnectionStatus platformKey="CodeChef" stats={cc} username={uname} url={url} isPublicView={isPublicView} onRetry={handleForceSync} />;
 
         return (
           <div className="space-y-6">
@@ -1066,7 +1077,7 @@ const DevPulse = () => {
         const cf = stats?.codeforces;
         const uname = usernames?.codeforces?.username;
         const url = platformUrl(stats, usernames, 'codeforces');
-        if (!uname || !cf || cf.fetchError) return <ConnectionStatus platformKey="Codeforces" stats={cf} username={uname} url={url} isPublicView={isPublicView} />;
+        if (!uname || !cf || cf.fetchError) return <ConnectionStatus platformKey="Codeforces" stats={cf} username={uname} url={url} isPublicView={isPublicView} onRetry={handleForceSync} />;
 
         return (
           <div className="space-y-6">
@@ -1143,7 +1154,7 @@ const DevPulse = () => {
         const duo = stats?.duolingo;
         const uname = usernames?.duolingo?.username;
         const url = platformUrl(stats, usernames, 'duolingo');
-        if (!uname || !duo || duo.fetchError) return <ConnectionStatus platformKey="Duolingo" stats={duo} username={uname} url={url} isPublicView={isPublicView} />;
+        if (!uname || !duo || duo.fetchError) return <ConnectionStatus platformKey="Duolingo" stats={duo} username={uname} url={url} isPublicView={isPublicView} onRetry={handleForceSync} />;
 
         return (
           <div className="space-y-6">

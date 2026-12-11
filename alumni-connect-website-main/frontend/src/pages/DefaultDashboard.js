@@ -302,82 +302,85 @@ const DefaultDashboard = () => {
         />
       </div>
 
-      {/* 6. Row 2: Activity This Week + Your Streaks */}
+      {/* 6. Row 2: Activity This Week + Upcoming Events */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left (2 cols): Weekly Activity Chart */}
         <div className="lg:col-span-2">
           <DashboardWeeklyActivity activity={activity} />
         </div>
 
-        {/* Right (1 col): Category and Platform Streaks */}
+        {/* Right (1 col): Upcoming Events (scrollable inside component) */}
         <div className="lg:col-span-1">
-          <DashboardStreaks activity={activity} />
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, delay: 0.3 }}
+            className="glass-card rounded-2xl overflow-hidden border border-white/5 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.12)] flex flex-col justify-between h-full"
+          >
+            <div>
+              <div className="p-6 border-b border-gray-200/50 dark:border-gray-700/50 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-xl bg-violet-50 dark:bg-violet-950/40 text-violet-600 dark:text-violet-400">
+                    <Calendar className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-gray-900 dark:text-white">Upcoming Events</h2>
+                    <p className="text-[11px] font-medium text-gray-500 dark:text-gray-400">Within the next 7 days</p>
+                  </div>
+                </div>
+                <Link to="/events" className="text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline">
+                  View all →
+                </Link>
+              </div>
+              <div className="p-6">
+                <div
+                  data-testid="dashboard-upcoming-events-scroll"
+                  className="space-y-3 max-h-72 overflow-y-auto pr-1 custom-scrollbar"
+                >
+                  {weekUpcomingEvents.length === 0 ? (
+                    <div className="text-center py-6 text-gray-500 dark:text-gray-400">
+                      <Calendar className="w-10 h-10 mx-auto mb-3 opacity-20" />
+                      <p className="text-sm font-medium mb-3">No upcoming events in the next 7 days.</p>
+                      <Link to="/events" className="inline-block px-4 py-2 bg-emerald-500/10 hover:bg-emerald-500 text-emerald-600 hover:text-white rounded-lg text-sm font-bold transition-colors hover:no-underline">
+                        Explore Events
+                      </Link>
+                    </div>
+                  ) : (
+                    weekUpcomingEvents.map((event) => (
+                      <Link key={event.id} to="/events" className="block hover:no-underline">
+                        <motion.div whileHover={{ x: 5 }} className="flex items-start space-x-4 p-3 hover:bg-gray-50/50 dark:hover:bg-gray-800/50 rounded-xl transition-colors">
+                          <div className="flex-shrink-0">
+                            <div className={`w-3 h-3 rounded-full mt-1.5 ${
+                              event.source === 'contest' || event.type === 'contest'
+                                ? 'bg-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.5)]'
+                                : 'bg-primary-500 shadow-[0_0_10px_rgba(59,130,246,0.5)]'
+                            }`}></div>
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">{event.title}</p>
+                            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 flex items-center"><Calendar className="w-3 h-3 mr-1"/> {event.date}</p>
+                            <p className="text-xs font-medium text-primary-600 dark:text-primary-400 mt-1 truncate">{event.host}</p>
+                          </div>
+                        </motion.div>
+                      </Link>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="p-6 pt-0">
+              <Link to="/events" className="block w-full text-center text-sm font-semibold text-primary-600 dark:text-primary-400 hover:text-white py-2.5 border border-primary-200 dark:border-primary-800 rounded-xl hover:bg-primary-600 transition-all duration-300 hover:no-underline">
+                View All Events
+              </Link>
+            </div>
+          </motion.div>
         </div>
       </div>
 
-      {/* 7. Row 3: Upcoming Events (Existing) + Quick Actions (Existing) */}
+      {/* 7. Row 3: Your Streaks + Quick Actions */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Upcoming Events */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.3 }}
-          className="glass-card rounded-2xl overflow-hidden border border-white/5 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.12)] flex flex-col justify-between"
-        >
-          <div>
-            <div className="p-6 border-b border-gray-200/50 dark:border-gray-700/50 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-violet-50 dark:bg-violet-950/40 text-violet-600 dark:text-violet-400">
-                  <Calendar className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-xl font-bold text-gray-900 dark:text-white">Upcoming Events</h2>
-                  <p className="text-[11px] font-medium text-gray-500 dark:text-gray-400">Within the next 7 days</p>
-                </div>
-              </div>
-              <Link to="/events" className="text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline">
-                View all →
-              </Link>
-            </div>
-            <div className="p-6">
-              <div className="space-y-4">
-                {weekUpcomingEvents.length === 0 ? (
-                  <div className="text-center py-6 text-gray-500 dark:text-gray-400">
-                    <Calendar className="w-10 h-10 mx-auto mb-3 opacity-20" />
-                    <p className="text-sm font-medium mb-3">No upcoming events in the next 7 days.</p>
-                    <Link to="/events" className="inline-block px-4 py-2 bg-emerald-500/10 hover:bg-emerald-500 text-emerald-600 hover:text-white rounded-lg text-sm font-bold transition-colors hover:no-underline">
-                      Explore Events
-                    </Link>
-                  </div>
-                ) : (
-                  weekUpcomingEvents.map((event) => (
-                    <Link key={event.id} to="/events" className="block hover:no-underline">
-                      <motion.div whileHover={{ x: 5 }} className="flex items-start space-x-4 p-3 hover:bg-gray-50/50 dark:hover:bg-gray-800/50 rounded-xl transition-colors">
-                        <div className="flex-shrink-0">
-                          <div className={`w-3 h-3 rounded-full mt-1.5 ${
-                            event.source === 'contest' || event.type === 'contest'
-                              ? 'bg-amber-500 shadow-[0_0_10px_rgba(245,158,11,0.5)]'
-                              : 'bg-primary-500 shadow-[0_0_10px_rgba(59,130,246,0.5)]'
-                          }`}></div>
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">{event.title}</p>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 flex items-center"><Calendar className="w-3 h-3 mr-1"/> {event.date}</p>
-                          <p className="text-xs font-medium text-primary-600 dark:text-primary-400 mt-1 truncate">{event.host}</p>
-                        </div>
-                      </motion.div>
-                    </Link>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="p-6 pt-0">
-            <Link to="/events" className="block w-full text-center text-sm font-semibold text-primary-600 dark:text-primary-400 hover:text-white py-2.5 border border-primary-200 dark:border-primary-800 rounded-xl hover:bg-primary-600 transition-all duration-300 hover:no-underline">
-              View All Events
-            </Link>
-          </div>
-        </motion.div>
+        {/* Your Streaks (swapped into Row 3) */}
+        <DashboardStreaks activity={activity} />
 
         {/* Quick Actions */}
         <motion.div

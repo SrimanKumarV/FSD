@@ -157,55 +157,55 @@ const StitchDashboard = () => {
         />
       </div>
 
-      {/* 6. Row 2: Activity This Week + Your Streaks */}
+      {/* 6. Row 2: Activity This Week + Upcoming Events (< 7 days, scrollable) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <DashboardWeeklyActivity activity={activity} />
-        <DashboardStreaks activity={activity} />
+        <div className="glass-card rounded-2xl p-6 border border-white/5 flex flex-col">
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <h2 className="font-semibold text-white">Upcoming Events</h2>
+              <p className="text-[11px] text-slate-400">Within the next 7 days</p>
+            </div>
+            <Link to="/events" className="text-xs text-blue-400 hover:underline">View all →</Link>
+          </div>
+          <div className="grid grid-cols-1 gap-3 max-h-72 overflow-y-auto pr-1 custom-scrollbar">
+            {(() => {
+              const now = Date.now();
+              const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
+              const weekList = (upcomingEvents || []).filter((evt) => {
+                const raw = evt.startDate || evt.date;
+                if (!raw) return true;
+                const ts = new Date(raw).getTime();
+                return Number.isNaN(ts) || (ts >= now && ts < now + oneWeekMs);
+              });
+              return weekList.length > 0 ? weekList.map((evt, i) => {
+                const evtDate = new Date(evt.startDate || evt.date);
+                return (
+                  <Link key={evt.id || i} to="/events" className="flex items-center gap-4 p-3 rounded-xl hover:bg-white/5 transition-colors border border-white/5 hover:no-underline">
+                    <div className="w-12 h-12 rounded-xl flex flex-col items-center justify-center text-center flex-shrink-0" style={{ background:'linear-gradient(135deg,rgba(37,99,235,0.25),rgba(124,58,237,0.25))' }}>
+                      <span className="text-xs font-bold text-blue-400 uppercase leading-none">
+                        {Number.isNaN(evtDate.getTime()) ? 'SOON' : evtDate.toLocaleString('en', { month: 'short' })}
+                      </span>
+                      <span className="text-lg font-bold text-white leading-none mt-0.5">
+                        {Number.isNaN(evtDate.getTime()) ? '•' : evtDate.getDate()}
+                      </span>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-white truncate">{evt.title}</p>
+                      <p className="text-xs mt-0.5 truncate" style={{ color:'rgba(241,245,249,0.50)' }}>{evt.host || evt.location || evt.platform || 'Online'}</p>
+                    </div>
+                  </Link>
+                );
+              }) : (
+                <p className="text-sm text-center py-8" style={{ color:'rgba(241,245,249,0.40)' }}>No upcoming events in the next 7 days.</p>
+              );
+            })()}
+          </div>
+        </div>
       </div>
 
-      {/* 7. Upcoming Events (< 7 days) */}
-      <div className="glass-card rounded-2xl p-6 border border-white/5">
-        <div className="flex items-center justify-between mb-5">
-          <div>
-            <h2 className="font-semibold text-white">Upcoming Events</h2>
-            <p className="text-[11px] text-slate-400">Within the next 7 days</p>
-          </div>
-          <Link to="/events" className="text-xs text-blue-400 hover:underline">View all →</Link>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {(() => {
-            const now = Date.now();
-            const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
-            const weekList = (upcomingEvents || []).filter((evt) => {
-              const raw = evt.startDate || evt.date;
-              if (!raw) return true;
-              const ts = new Date(raw).getTime();
-              return Number.isNaN(ts) || (ts >= now && ts < now + oneWeekMs);
-            });
-            return weekList.length > 0 ? weekList.slice(0, 4).map((evt, i) => {
-              const evtDate = new Date(evt.startDate || evt.date);
-              return (
-                <Link key={evt.id || i} to="/events" className="flex items-center gap-4 p-3 rounded-xl hover:bg-white/5 transition-colors border border-white/5 hover:no-underline">
-                  <div className="w-12 h-12 rounded-xl flex flex-col items-center justify-center text-center flex-shrink-0" style={{ background:'linear-gradient(135deg,rgba(37,99,235,0.25),rgba(124,58,237,0.25))' }}>
-                    <span className="text-xs font-bold text-blue-400 uppercase leading-none">
-                      {Number.isNaN(evtDate.getTime()) ? 'SOON' : evtDate.toLocaleString('en', { month: 'short' })}
-                    </span>
-                    <span className="text-lg font-bold text-white leading-none mt-0.5">
-                      {Number.isNaN(evtDate.getTime()) ? '•' : evtDate.getDate()}
-                    </span>
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-white truncate">{evt.title}</p>
-                    <p className="text-xs mt-0.5 truncate" style={{ color:'rgba(241,245,249,0.50)' }}>{evt.host || evt.location || evt.platform || 'Online'}</p>
-                  </div>
-                </Link>
-              );
-            }) : (
-              <p className="text-sm text-center py-8 col-span-2" style={{ color:'rgba(241,245,249,0.40)' }}>No upcoming events in the next 7 days.</p>
-            );
-          })()}
-        </div>
-      </div>
+      {/* 7. Your Streaks */}
+      <DashboardStreaks activity={activity} />
 
       {/* 8. Quick Actions (Existing) */}
       <div>

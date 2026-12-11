@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const DevProfile = require('../models/DevProfile');
 const { protect } = require('../middleware/auth');
 const {
+  cleanUsername,
   fetchGitHubStats,
   fetchLeetCodeStats,
   fetchHackerRankStats,
@@ -65,10 +66,14 @@ router.get('/:email', protect, async (req, res) => {
       return res.status(404).json({ message: 'Developer profile not found or no usernames linked yet' });
     }
 
-    // Check if we need to fetch new stats (cache for 10 minutes)
+    // Check if we need to fetch new stats (cache for 10 minutes, or 30 seconds if a linked platform failed)
     const CACHE_MINUTES = 10;
+    const ERROR_CACHE_MS = 30 * 1000;
     const now = new Date();
-    const isCacheValid = profile.lastUpdated && (now - profile.lastUpdated) < (CACHE_MINUTES * 60 * 1000);
+    const hasLinkedFetchError = ['github', 'leetcode', 'hackerrank', 'gfg', 'codechef', 'codeforces', 'duolingo']
+      .some((key) => profile.usernames?.[key]?.username && profile.stats?.[key]?.fetchError);
+    const cacheWindowMs = hasLinkedFetchError ? ERROR_CACHE_MS : (CACHE_MINUTES * 60 * 1000);
+    const isCacheValid = profile.lastUpdated && (now - profile.lastUpdated) < cacheWindowMs;
     const forceRefresh = req.query.force === 'true';
 
     if (isCacheValid && !forceRefresh) {
@@ -193,18 +198,6 @@ router.post('/usernames', protect, async (req, res) => {
       });
     }
 
-    // Clean usernames (remove @ or full urls if user pasted them)
-    const cleanUsername = (input) => {
-      if (!input) return '';
-      let str = input.trim();
-      if (str.startsWith('@')) str = str.substring(1);
-      if (str.includes('/')) {
-        const parts = str.split('/');
-        str = parts[parts.length - 1] || parts[parts.length - 2];
-      }
-      return str;
-    };
-
     if (!profile.usernames) profile.usernames = {};
     if (!profile.usernames.github) profile.usernames.github = { username: '', isVerified: false };
     if (!profile.usernames.leetcode) profile.usernames.leetcode = { username: '', isVerified: false };
@@ -323,16 +316,6 @@ router.post('/verify-platform', protect, async (req, res) => {
       return res.status(400).json({ message: `No username provided for ${platform}` });
     }
 
-    const cleanUsername = (input) => {
-      if (!input) return '';
-      let str = input.trim();
-      if (str.startsWith('@')) str = str.substring(1);
-      if (str.includes('/')) {
-        const parts = str.split('/');
-        str = parts[parts.length - 1] || parts[parts.length - 2];
-      }
-      return str;
-    };
     const finalUsername = cleanUsername(username);
 
     let isVerified = false;

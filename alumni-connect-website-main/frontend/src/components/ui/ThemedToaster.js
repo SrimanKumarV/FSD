@@ -40,17 +40,8 @@ const getThemePalette = (theme, isDark) => {
     };
   }
 
-  const darkBg =
-    theme === 'cyber-neon'
-      ? 'rgba(18, 10, 36, 0.95)'
-      : theme === 'minimalist-dark'
-      ? 'rgba(30, 30, 30, 0.96)'
-      : 'rgba(15, 23, 42, 0.95)';
-
-  const baseBorder =
-    theme === 'cyber-neon'
-      ? '1px solid rgba(217, 70, 239, 0.35)'
-      : '1px solid rgba(255, 255, 255, 0.14)';
+  const darkBg = 'rgba(15, 23, 42, 0.95)';
+  const baseBorder = '1px solid rgba(255, 255, 255, 0.14)';
 
   return {
     isDarkMode: true,

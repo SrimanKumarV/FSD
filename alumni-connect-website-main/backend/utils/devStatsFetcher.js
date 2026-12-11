@@ -5,28 +5,188 @@ const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 
 const cleanUsername = (input) => {
   if (!input) return '';
-  let str = input.trim();
+  let str = String(input).trim();
   if (str.startsWith('@')) str = str.substring(1);
+  // Strip URL query strings and fragments before extracting the path segment
+  str = str.split('?')[0].split('#')[0].replace(/\/+$/, '');
   if (str.includes('/')) {
-    const parts = str.split('/');
-    str = parts[parts.length - 1] || parts[parts.length - 2];
+    const parts = str.split('/').filter(Boolean);
+    str = parts[parts.length - 1] || '';
   }
-  return str;
+  return str.trim();
+};
+
+const parseCompactCount = (rawText) => {
+  if (!rawText) return 0;
+  const cleaned = String(rawText).replace(/,/g, '').trim().toLowerCase();
+  const match = cleaned.match(/([\d.]+)\s*([km]?)/);
+  if (!match) return 0;
+  const num = parseFloat(match[1]);
+  if (Number.isNaN(num)) return 0;
+  if (match[2] === 'k') return Math.round(num * 1000);
+  if (match[2] === 'm') return Math.round(num * 1000000);
+  return Math.round(num);
+};
+
+const computeHeatmapStreaks = (points) => {
+  const today = new Date().toISOString().split('T')[0];
+  let maxStreak = 0;
+  let currentStreak = 0;
+  let tempStreak = 0;
+  const countMap = new Map(points.map(p => [p.date, p.count]));
+
+  // Walk sorted dates to compute longest streak and active current streak
+  const sortedDates = Array.from(countMap.keys()).sort();
+  let prevDate = null;
+  for (const d of sortedDates) {
+    if ((countMap.get(d) || 0) > 0) {
+      if (prevDate) {
+        const diffDays = Math.round((new Date(d) - new Date(prevDate)) / 86400000);
+        tempStreak = diffDays === 1 ? tempStreak + 1 : 1;
+      } else {
+        tempStreak = 1;
+      }
+      maxStreak = Math.max(maxStreak, tempStreak);
+      prevDate = d;
+    }
+  }
+
+  // Current streak from today or yesterday backward
+  const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
+  let cursor = countMap.get(today) > 0 ? new Date(today) : (countMap.get(yesterday) > 0 ? new Date(yesterday) : null);
+  while (cursor) {
+    const key = cursor.toISOString().split('T')[0];
+    if ((countMap.get(key) || 0) > 0) {
+      currentStreak++;
+      cursor = new Date(cursor.getTime() - 86400000);
+    } else {
+      break;
+    }
+  }
+
+  return { maxStreak, currentStreak };
+};
+
+const extractGitHubProfileHtml = (html, username) => {
+  const $ = cheerio.load(html);
+  const realBadges = [];
+  $('[data-hovercard-type="achievement"] img').each((_, el) => {
+    const src = $(el).attr('src') || '';
+    const alt = ($(el).attr('alt') || 'Achievement').replace(/^Achievement: /, '');
+    if (src && !realBadges.find(b => b.imageUrl === src)) {
+      realBadges.push({
+        id: alt.toLowerCase().replace(/[^a-z0-9]/g, '-'),
+        name: alt,
+        imageUrl: src,
+        icon: '🏅',
+        color: '#238636',
+        type: 'achievement'
+      });
+    }
+  });
+
+  const pinnedRepos = [];
+  $('.pinned-item-list-item').each((_, el) => {
+    const name = $(el).find('span.repo').first().text().trim();
+    const href = $(el).find('a[href]').first().attr('href') || '';
+    const desc = $(el).find('.pinned-item-desc').first().text().trim();
+    const langName = $(el).find('[itemprop="programmingLanguage"]').first().text().trim();
+    const langColor = $(el).find('.repo-language-color').first().attr('style')?.match(/background-color:\s*([^;]+)/i)?.[1]?.trim() || '#64748b';
+    const starText = $(el).find(`a[href*="/stargazers"]`).first().text().trim();
+    if (name) {
+      pinnedRepos.push({
+        name,
+        description: desc,
+        url: href.startsWith('http') ? href : `https://github.com${href}`,
+        stargazerCount: parseCompactCount(starText),
+        primaryLanguage: langName ? { name: langName, color: langColor } : null
+      });
+    }
+  });
+
+  const publicRepos = parseCompactCount(
+    $('a[href*="tab=repositories"] .Counter, [data-tab-item="repositories"] .Counter').first().text()
+  );
+  const followers = parseCompactCount(
+    $('a[href*="tab=followers"] span, a[href$="/followers"] span').first().text()
+  );
+  const following = parseCompactCount(
+    $('a[href*="tab=following"] span, a[href$="/following"] span').first().text()
+  );
+  const starsCounter = parseCompactCount(
+    $('a[href*="tab=stars"] .Counter').first().text()
+  );
+  const orgs = [];
+  $('[data-hovercard-type="organization"] img').each((_, el) => {
+    const login = ($(el).attr('alt') || '').replace(/^@/, '').trim();
+    const avatarUrl = $(el).attr('src') || '';
+    if (login && !orgs.find(o => o.login === login)) {
+      orgs.push({ login, avatarUrl });
+    }
+  });
+
+  return {
+    publicRepos,
+    followers,
+    following,
+    stars: starsCounter,
+    realBadges,
+    pinnedRepos,
+    organizations: orgs,
+    url: `https://github.com/${username}`
+  };
+};
+
+const fetchGitHubContributionsHtml = async (username) => {
+  try {
+    const res = await axios.get(`https://github.com/users/${encodeURIComponent(username)}/contributions`, {
+      headers: { 'User-Agent': BROWSER_UA },
+      timeout: 10000
+    });
+    const $ = cheerio.load(res.data);
+    const headingText = $('#js-contribution-activity-description, h2.f4, h2').first().text().replace(/\s+/g, ' ').trim();
+    const headingMatch = headingText.match(/([\d,]+)\s+contribution/i);
+    let totalContributions = headingMatch ? parseCompactCount(headingMatch[1]) : 0;
+
+    const LEVEL_ESTIMATE = { 0: 0, 1: 1, 2: 4, 3: 8, 4: 12 };
+    const points = [];
+    let countedTotal = 0;
+
+    $('td.ContributionCalendar-day, [data-date][data-level]').each((_, el) => {
+      const date = $(el).attr('data-date');
+      const level = parseInt($(el).attr('data-level') || '0', 10);
+      if (!date || level <= 0) return;
+
+      const id = $(el).attr('id');
+      const tipText = id ? $(`tool-tip[for="${id}"]`).text().trim() : '';
+      const tipMatch = tipText.match(/([\d,]+)\s+contribution/i);
+      const count = tipMatch ? parseCompactCount(tipMatch[1]) : (LEVEL_ESTIMATE[level] || 1);
+
+      if (count > 0) {
+        points.push({ date, count });
+        countedTotal += count;
+      }
+    });
+
+    if (!totalContributions && countedTotal > 0) {
+      totalContributions = countedTotal;
+    }
+
+    const { maxStreak, currentStreak } = computeHeatmapStreaks(points);
+    return { totalContributions, heatmap: { points, maxStreak, currentStreak } };
+  } catch (err) {
+    return { totalContributions: 0, heatmap: { points: [], maxStreak: 0, currentStreak: 0 } };
+  }
 };
 
 const fetchGitHubStats = async (rawUsername) => {
   const username = cleanUsername(rawUsername);
   if (!username) return null;
   try {
-    const headers = { 'User-Agent': BROWSER_UA };
-    
-    // Check if token is available
-    if (!process.env.GITHUB_TOKEN) {
-       console.warn("GITHUB_TOKEN is missing in env, GitHub detailed fetch may fail or be rate limited.");
-    } else {
-       // Clean token in case of weird whitespace
-       const token = process.env.GITHUB_TOKEN.replace(/\s+/g, '');
-       headers['Authorization'] = `bearer ${token}`;
+    const token = process.env.GITHUB_TOKEN ? process.env.GITHUB_TOKEN.replace(/\s+/g, '') : '';
+    const graphqlHeaders = { 'User-Agent': BROWSER_UA };
+    if (token) {
+      graphqlHeaders['Authorization'] = `bearer ${token}`;
     }
 
     const query = `
@@ -73,25 +233,112 @@ const fetchGitHubStats = async (rawUsername) => {
     `;
 
     const [graphqlRes, htmlRes] = await Promise.allSettled([
-      axios.post('https://api.github.com/graphql', { query, variables: { login: username } }, { headers }),
-      axios.get(`https://github.com/${username}`, { headers: { 'User-Agent': BROWSER_UA } })
+      token
+        ? axios.post('https://api.github.com/graphql', { query, variables: { login: username } }, { headers: graphqlHeaders, timeout: 10000 })
+        : Promise.reject(new Error('No GITHUB_TOKEN configured')),
+      axios.get(`https://github.com/${encodeURIComponent(username)}`, { headers: { 'User-Agent': BROWSER_UA }, timeout: 10000 })
     ]);
 
-    if (graphqlRes.status !== 'fulfilled' || graphqlRes.value.data.errors) {
-       // fallback to old logic if GraphQL fails (e.g. no token)
-       const apiRes = await axios.get(`https://api.github.com/users/${username}`, { headers: { 'User-Agent': BROWSER_UA, ...(process.env.GITHUB_TOKEN && {'Authorization': `token ${process.env.GITHUB_TOKEN.replace(/\s+/g, '')}`}) } });
-       const data = apiRes.data;
-       return { publicRepos: data.public_repos, followers: data.followers, following: data.following, createdAt: data.created_at, url: data.html_url, badges: [] };
+    const htmlParsed = htmlRes.status === 'fulfilled'
+      ? extractGitHubProfileHtml(htmlRes.value.data, username)
+      : { publicRepos: 0, followers: 0, following: 0, stars: 0, realBadges: [], pinnedRepos: [], organizations: [], url: `https://github.com/${username}` };
+
+    const graphqlUser = graphqlRes.status === 'fulfilled' ? graphqlRes.value?.data?.data?.user : null;
+
+    if (!graphqlUser) {
+      // Fallback Tier 2: GitHub REST API (retrying without token if a stale GITHUB_TOKEN causes 401)
+      let restUser = null;
+      let restRepos = [];
+      const fetchRestProfile = async (useToken) => {
+        const restHeaders = { 'User-Agent': BROWSER_UA };
+        if (useToken && token) {
+          restHeaders['Authorization'] = `token ${token}`;
+        }
+        const userRes = await axios.get(`https://api.github.com/users/${encodeURIComponent(username)}`, {
+          headers: restHeaders,
+          timeout: 10000
+        });
+        const reposRes = await axios.get(`https://api.github.com/users/${encodeURIComponent(username)}/repos?per_page=100&sort=pushed`, {
+          headers: restHeaders,
+          timeout: 10000
+        }).catch(() => ({ data: [] }));
+        return { user: userRes.data, repos: Array.isArray(reposRes.data) ? reposRes.data : [] };
+      };
+
+      try {
+        const restData = await fetchRestProfile(Boolean(token));
+        restUser = restData.user;
+        restRepos = restData.repos;
+      } catch (restErr) {
+        if (restErr.response?.status === 401 && token) {
+          try {
+            const unauthData = await fetchRestProfile(false);
+            restUser = unauthData.user;
+            restRepos = unauthData.repos;
+          } catch (unauthErr) {
+            // Fall through to HTML fallback unless genuine 404
+            if (unauthErr.response?.status === 404 && htmlRes.status !== 'fulfilled') {
+              return null;
+            }
+          }
+        } else if (restErr.response?.status === 404 && htmlRes.status !== 'fulfilled') {
+          return null;
+        }
+      }
+
+      // If neither REST nor HTML succeeded, the user does not exist or GitHub is unreachable
+      if (!restUser && htmlRes.status !== 'fulfilled') {
+        return null;
+      }
+
+      const contribFallback = await fetchGitHubContributionsHtml(username);
+
+      const repoStars = restRepos
+        .filter(r => !r.fork)
+        .reduce((acc, r) => acc + (r.stargazers_count || 0), 0);
+
+      const langCounts = {};
+      restRepos.filter(r => !r.fork && r.language).forEach(r => {
+        langCounts[r.language] = (langCounts[r.language] || 0) + 1;
+      });
+      const totalLangRepos = Object.values(langCounts).reduce((a, b) => a + b, 0);
+      const restLanguages = Object.entries(langCounts)
+        .map(([name, size]) => ({
+          name,
+          size,
+          color: '#6366f1',
+          percentage: totalLangRepos > 0 ? ((size / totalLangRepos) * 100).toFixed(1) : '0.0'
+        }))
+        .sort((a, b) => b.size - a.size)
+        .slice(0, 6);
+
+      return {
+        publicRepos: restUser?.public_repos ?? htmlParsed.publicRepos ?? 0,
+        followers: restUser?.followers ?? htmlParsed.followers ?? 0,
+        following: restUser?.following ?? htmlParsed.following ?? 0,
+        stars: repoStars || htmlParsed.stars || 0,
+        pullRequests: 0,
+        issues: 0,
+        totalContributions: contribFallback.totalContributions || 0,
+        languages: restLanguages,
+        heatmap: contribFallback.heatmap,
+        createdAt: restUser?.created_at || null,
+        url: restUser?.html_url || htmlParsed.url,
+        badges: htmlParsed.realBadges,
+        pinnedRepos: htmlParsed.pinnedRepos,
+        organizations: htmlParsed.organizations,
+        gists: restUser?.public_gists || 0,
+        sponsorships: 0
+      };
     }
 
-    const data = graphqlRes.value.data.data.user;
-    if (!data) return null;
+    const data = graphqlUser;
 
     // Process languages
     const langSize = {};
     const langColor = {};
     let totalSize = 0;
-    
+
     data.repositories.nodes.forEach(repo => {
       repo.languages.edges.forEach(edge => {
         langSize[edge.node.name] = (langSize[edge.node.name] || 0) + edge.size;
@@ -101,7 +348,7 @@ const fetchGitHubStats = async (rawUsername) => {
     });
 
     const languages = Object.entries(langSize).map(([name, size]) => ({
-      name, size, color: langColor[name], percentage: ((size / totalSize) * 100).toFixed(1)
+      name, size, color: langColor[name], percentage: totalSize > 0 ? ((size / totalSize) * 100).toFixed(1) : '0.0'
     })).sort((a, b) => b.size - a.size).slice(0, 6);
 
     const stars = data.repositories.nodes.reduce((acc, r) => acc + r.stargazerCount, 0);
@@ -125,19 +372,6 @@ const fetchGitHubStats = async (rawUsername) => {
       });
     });
 
-    // Scrape real badges
-    const realBadges = [];
-    if (htmlRes.status === 'fulfilled') {
-      const $ = cheerio.load(htmlRes.value.data);
-      $('[data-hovercard-type="achievement"] img').each((_, el) => {
-        const src = $(el).attr('src') || '';
-        const alt = ($(el).attr('alt') || 'Achievement').replace(/^Achievement: /, '');
-        if (src && !realBadges.find(b => b.imageUrl === src)) {
-          realBadges.push({ id: alt.toLowerCase().replace(/[^a-z0-9]/g, '-'), name: alt, imageUrl: src, icon: '🏅', color: '#238636', type: 'achievement' });
-        }
-      });
-    }
-
     return {
       followers: data.followers.totalCount,
       following: data.following.totalCount,
@@ -150,9 +384,9 @@ const fetchGitHubStats = async (rawUsername) => {
       heatmap: { points: heatmapPoints, maxStreak, currentStreak },
       createdAt: data.createdAt,
       url: data.url,
-      badges: realBadges,
-      pinnedRepos: data.pinnedItems?.nodes || [],
-      organizations: data.organizations?.nodes || [],
+      badges: htmlParsed.realBadges,
+      pinnedRepos: data.pinnedItems?.nodes || htmlParsed.pinnedRepos || [],
+      organizations: data.organizations?.nodes || htmlParsed.organizations || [],
       gists: data.gists?.totalCount || 0,
       sponsorships: data.sponsorshipsAsMaintainer?.totalCount || 0
     };
@@ -495,4 +729,4 @@ const fetchDuolingoStats = async (rawUsername) => {
   }
 };
 
-module.exports = { fetchGitHubStats, fetchLeetCodeStats, fetchHackerRankStats, fetchGFGStats, fetchCodechefStats, fetchCodeforcesStats, fetchDuolingoStats };
+module.exports = { cleanUsername, fetchGitHubStats, fetchLeetCodeStats, fetchHackerRankStats, fetchGFGStats, fetchCodechefStats, fetchCodeforcesStats, fetchDuolingoStats };

@@ -268,6 +268,7 @@ function safeFetchHtml(rawUrl, options = {}) {
         res.on('end', () => {
           resolve({
             html: body,
+            data: body,
             finalUrl: targetUrl,
             contentType,
             statusCode: res.statusCode

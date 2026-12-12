@@ -5,6 +5,7 @@ import {
   Globe, TrendingUp, Zap, Clock, Bell, Sparkles, Layers
 } from 'lucide-react';
 import PlatformIcon from '../PlatformIcon';
+import { FormError } from '../ui/FormField';
 
 const categories = [
   { id: 'coding', name: 'Coding & Algorithms', icon: Code, desc: 'LeetCode, GitHub, HackerRank, Codeforces' },
@@ -32,6 +33,8 @@ const platformOptions = [
 
 const GoalBuilderModal = ({ isOpen, onClose, onSave, initialGoal = null }) => {
   const [step, setStep] = useState(1);
+  const [titleError, setTitleError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
   const [formData, setFormData] = useState({
     title: '',
     category: 'coding',
@@ -94,10 +97,20 @@ const GoalBuilderModal = ({ isOpen, onClose, onSave, initialGoal = null }) => {
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e?.preventDefault();
-    if (!formData.title.trim()) return;
-    onSave(formData);
+    if (isSaving) return;
+    if (!formData.title.trim()) {
+      setTitleError('Please enter a goal title.');
+      setStep(3);
+      return;
+    }
+    try {
+      setIsSaving(true);
+      await Promise.resolve(onSave(formData));
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -267,17 +280,27 @@ const GoalBuilderModal = ({ isOpen, onClose, onSave, initialGoal = null }) => {
           {step === 3 && (
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1.5">
-                  Goal Title *
+                <label htmlFor="goal-builder-title-input" className="block text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-1.5">
+                  Goal Title <span className="text-red-500">*</span>
                 </label>
                 <input
+                  id="goal-builder-title-input"
                   type="text"
                   required
+                  aria-invalid={titleError ? 'true' : 'false'}
                   placeholder="e.g., Solve 1 LeetCode problem, Push GitHub commits"
                   value={formData.title}
-                  onChange={e => setFormData(prev => ({ ...prev, title: e.target.value }))}
-                  className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+                  onChange={e => {
+                    setFormData(prev => ({ ...prev, title: e.target.value }));
+                    if (titleError && e.target.value.trim()) setTitleError('');
+                  }}
+                  className={`w-full px-4 py-3 rounded-xl border bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white outline-none focus:ring-2 text-sm ${
+                    titleError
+                      ? 'border-red-500 focus:ring-red-500'
+                      : 'border-gray-200 dark:border-gray-700 focus:ring-indigo-500'
+                  }`}
                 />
+                <FormError error={titleError} />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -463,9 +486,10 @@ const GoalBuilderModal = ({ isOpen, onClose, onSave, initialGoal = null }) => {
               type="button"
               onClick={() => {
                 if (step === 3 && !formData.title.trim()) {
-                  alert('Please enter a goal title.');
+                  setTitleError('Please enter a goal title before continuing.');
                   return;
                 }
+                setTitleError('');
                 setStep(prev => prev + 1);
               }}
               className="flex items-center gap-1.5 px-4 sm:px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold uppercase tracking-wider shadow-md transition-all active:scale-95 min-h-[44px]"
@@ -477,10 +501,11 @@ const GoalBuilderModal = ({ isOpen, onClose, onSave, initialGoal = null }) => {
             <button
               type="button"
               onClick={handleSubmit}
-              className="flex items-center gap-1.5 px-5 sm:px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs font-bold uppercase tracking-wider shadow-md transition-all active:scale-95 min-h-[44px]"
+              disabled={isSaving}
+              className="flex items-center gap-1.5 px-5 sm:px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs font-bold uppercase tracking-wider shadow-md transition-all active:scale-95 min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed"
             >
               <Check className="w-4 h-4" />
-              <span>{initialGoal ? 'Update Goal' : 'Save Goal'}</span>
+              <span>{isSaving ? 'Saving...' : initialGoal ? 'Update Goal' : 'Save Goal'}</span>
             </button>
           )}
         </div>

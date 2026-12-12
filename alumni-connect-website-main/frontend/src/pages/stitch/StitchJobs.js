@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
+import { useConfirm } from '../../contexts/ConfirmContext';
 import { api } from '../../utils/api';
-import { toast } from 'react-hot-toast';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
+import notify from '../../utils/notify';
 import PostJobModal from '../../components/jobs/PostJobModal';
 
 const StitchJobs = () => {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const navigate = useNavigate();
   const [internalJobs, setInternalJobs] = useState([]);
   const [externalJobs, setExternalJobs] = useState([]);
@@ -33,16 +36,22 @@ const StitchJobs = () => {
   };
 
   const handleDeleteJob = async (jobId) => {
-    if (!window.confirm('Are you sure you want to delete this job?')) return;
+    const ok = await confirm({
+      title: 'Delete Job Listing',
+      description: 'Are you sure you want to remove this job listing?',
+      confirmLabel: 'Delete Listing',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/jobs/${jobId}`);
-      toast.success('Job deleted successfully');
+      notify.success('Job deleted successfully.');
       setInternalJobs(internalJobs.filter(j => (j._id || j.id) !== jobId));
       if (selectedJob && (selectedJob._id || selectedJob.id) === jobId) {
         setSelectedJob(null);
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to delete job');
+      notify.fromError(err, 'Failed to delete job.');
     }
   };
 
@@ -74,7 +83,7 @@ const StitchJobs = () => {
       setMatchResult(response.data);
     } catch (error) {
       console.error(error);
-      toast.error('Failed to calculate match score');
+      notify.fromError(error, 'Failed to calculate match score.');
     } finally {
       setMatchLoading(false);
     }
@@ -372,16 +381,18 @@ const StitchJobs = () => {
                 {matchLoading ? 'Analyzing...' : 'AI Match'}
               </button>
               
-              <a 
-                href={selectedJob.applicationLink || '#'}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-5 py-2.5 rounded-xl text-sm font-semibold text-white transition-all flex items-center gap-2 shadow-lg"
-                style={{ background:'linear-gradient(135deg,#2563eb,#7c3aed)', boxShadow:'0 4px 15px rgba(37,99,235,0.35)' }}
-              >
-                <span className="material-symbols-outlined text-sm">open_in_new</span>
-                Apply on external site
-              </a>
+              {getSafeExternalUrl(selectedJob.applicationLink) && (
+                <a
+                  href={getSafeExternalUrl(selectedJob.applicationLink)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-5 py-2.5 rounded-xl text-sm font-semibold text-white transition-all flex items-center gap-2 shadow-lg"
+                  style={{ background:'linear-gradient(135deg,#2563eb,#7c3aed)', boxShadow:'0 4px 15px rgba(37,99,235,0.35)' }}
+                >
+                  <span className="material-symbols-outlined text-sm">open_in_new</span>
+                  Apply on external site
+                </a>
+              )}
             </div>
           </div>
         </div>

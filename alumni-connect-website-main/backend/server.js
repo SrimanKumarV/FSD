@@ -82,7 +82,7 @@ app.use(helmet({
     preload: true
   },
   contentSecurityPolicy: {
-    reportOnly: true,
+    reportOnly: false,
     directives: {
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'", "'unsafe-inline'", "https://accounts.google.com", "https://apis.google.com", "https://cdn.jsdelivr.net"],
@@ -166,8 +166,6 @@ app.use(hpp());
 
 if (process.env.NODE_ENV !== 'test') {
   mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/alumnex-connect', {
-    useNewUrlParser: true,
-    useUnifiedTopology: true,
     family: 4, // Force IPv4
   })
     .then(async () => {

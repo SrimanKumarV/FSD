@@ -3,12 +3,14 @@ import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Mail, CheckCircle, RefreshCw, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import toast from 'react-hot-toast';
+import notify from '../../utils/notify';
 import { api } from '../../utils/api';
 import AnimatedOTP from '../../components/AnimatedOTP';
+import { FormError } from '../../components/ui/FormField';
 
 const VerifyEmail = () => {
   const [otp, setOtp] = useState('');
+  const [otpError, setOtpError] = useState('');
   const [status, setStatus] = useState('idle'); // 'idle', 'loading', 'success', 'error'
   const [isResending, setIsResending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -20,6 +22,12 @@ const VerifyEmail = () => {
   const email = location.state?.email || '';
 
   useEffect(() => {
+    if (!email) {
+      navigate('/login', { replace: true });
+    }
+  }, [email, navigate]);
+
+  useEffect(() => {
     let timer;
     if (resendCooldown > 0) {
       timer = setTimeout(() => setResendCooldown((prev) => prev - 1), 1000);
@@ -28,14 +36,15 @@ const VerifyEmail = () => {
   }, [resendCooldown]);
 
   if (!email) {
-    navigate('/login', { replace: true });
     return null;
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (status === 'loading' || status === 'success') return;
+    setOtpError('');
     if (otp.length < 6) {
-      toast.error('Please enter the full 6-digit code');
+      setOtpError('Please enter the 6-digit verification code.');
       return;
     }
 
@@ -46,28 +55,29 @@ const VerifyEmail = () => {
         setStatus('success');
         setTimeout(() => {
           navigate('/dashboard', { replace: true });
-        }, 1800);
+        }, 1200);
       } else {
         setStatus('error');
+        setOtpError(result?.error || 'Invalid or expired verification code.');
       }
     } catch (error) {
       setStatus('error');
+      setOtpError('Verification failed. Please try again.');
     }
   };
 
   const handleResend = async () => {
-    if (resendCooldown > 0) return;
+    if (resendCooldown > 0 || isResending) return;
     
     setIsResending(true);
     try {
       const response = await api.post('/auth/resend-verification', { email });
       if (response.data.success) {
-        toast.success('A new OTP has been sent to your email.');
+        notify.success('A new verification code has been sent to your email.');
         setResendCooldown(60);
       }
     } catch (error) {
-      const message = error.response?.data?.message || 'Failed to resend OTP.';
-      toast.error(message);
+      notify.fromError(error, 'Failed to resend verification code.');
     } finally {
       setIsResending(false);
     }
@@ -89,9 +99,9 @@ const VerifyEmail = () => {
           <div className="mx-auto w-16 h-16 bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400 rounded-full flex items-center justify-center mb-6 shadow-inner border border-primary-200 dark:border-primary-800">
             <Mail className="w-8 h-8" />
           </div>
-          <h2 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">
             Verify your email
-          </h2>
+          </h1>
           <p className="text-sm text-gray-600 dark:text-gray-400">
             We've sent a 6-digit verification code to <br />
             <strong className="text-gray-900 dark:text-white">{email}</strong>
@@ -107,9 +117,9 @@ const VerifyEmail = () => {
           <form className="space-y-8" onSubmit={handleSubmit}>
             <div>
               <div className="flex justify-between items-center mb-3">
-                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                <span id="verify-email-otp-label" className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
                   Verification Code
-                </label>
+                </span>
                 <AnimatePresence>
                   {status === 'error' && (
                     <motion.span 
@@ -129,9 +139,11 @@ const VerifyEmail = () => {
                 onChange={(val) => {
                   setOtp(val);
                   if (status === 'error') setStatus('idle');
+                  if (otpError) setOtpError('');
                 }}
                 onClear={() => setOtp('')}
               />
+              <FormError error={otpError} className="justify-center mt-2" />
             </div>
 
             <div className="relative">

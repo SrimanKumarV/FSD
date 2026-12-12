@@ -1,353 +1,224 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
-import toast, { Toaster } from 'react-hot-toast';
-import { CheckCircle2, AlertCircle, Info, Loader2, X } from 'lucide-react';
+import React, { useEffect } from 'react';
+import toast, { Toaster, useToasterStore } from 'react-hot-toast';
+import {
+  CheckCircle2,
+  AlertCircle,
+  AlertTriangle,
+  Info,
+  Loader2,
+  X,
+} from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
+import { clearToastMeta, getToastMeta } from '../../utils/notify';
 
-const ANCHOR_MAX_AGE_MS = 8000;
-const INTERACTIVE_SELECTOR =
-  'button, a, input, select, textarea, [role="switch"], [role="tab"], [role="button"], form';
+const MAX_VISIBLE_TOASTS = 3;
 
-const getThemePalette = (theme, isDark) => {
-  const darkActive = isDark || theme === 'stitch';
-  if (!darkActive) {
-    return {
-      isDarkMode: false,
-      style: {
-        background: 'rgba(255, 255, 255, 0.96)',
-        color: '#0f172a',
-        border: '1px solid rgba(203, 213, 225, 0.92)',
-        boxShadow: '0 12px 32px rgba(15, 23, 42, 0.12)',
-        backdropFilter: 'blur(16px)',
-        borderRadius: '14px',
-        padding: '10px 14px',
-        fontSize: '13px',
-        fontWeight: 500
-      },
-      successIconTheme: { primary: '#16a34a', secondary: '#ffffff' },
-      errorIconTheme: { primary: '#dc2626', secondary: '#ffffff' },
-      variantBorder: {
-        success: '1px solid rgba(134, 239, 172, 0.95)',
-        error: '1px solid rgba(252, 165, 165, 0.95)',
-        info: '1px solid rgba(147, 197, 253, 0.95)',
-        loading: '1px solid rgba(203, 213, 225, 0.95)'
-      },
-      variantIconColor: {
-        success: '#16a34a',
-        error: '#dc2626',
-        info: '#2563eb',
-        loading: '#4f46e5'
+export function getThemePalette(theme = 'light') {
+  const isDark = theme === 'dark' || theme === 'stitch';
+  return isDark
+    ? {
+        mode: theme === 'stitch' ? 'stitch' : 'dark',
+        background: theme === 'stitch' ? 'rgba(17, 21, 40, 0.96)' : 'rgba(17, 24, 39, 0.96)',
+        color: '#f8fafc',
+        muted: '#94a3b8',
+        border: 'rgba(255, 255, 255, 0.12)',
+        closeHover: 'hover:bg-white/10 text-slate-400 hover:text-white',
+        shadow: '0 16px 36px -8px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.35)',
+        successAccent: '#34d399',
+        successSoft: 'rgba(16, 185, 129, 0.16)',
+        errorAccent: '#fb7185',
+        errorSoft: 'rgba(244, 63, 94, 0.16)',
+        warningAccent: '#fbbf24',
+        warningSoft: 'rgba(245, 158, 11, 0.16)',
+        infoAccent: '#60a5fa',
+        infoSoft: 'rgba(59, 130, 246, 0.16)',
+        loadingAccent: '#818cf8',
+        loadingSoft: 'rgba(99, 102, 241, 0.16)',
       }
-    };
+    : {
+        mode: 'light',
+        background: 'rgba(255, 255, 255, 0.98)',
+        color: '#0f172a',
+        muted: '#475569',
+        border: 'rgba(15, 23, 42, 0.1)',
+        closeHover: 'hover:bg-slate-100 text-slate-400 hover:text-slate-700',
+        shadow: '0 16px 36px -10px rgba(15, 23, 42, 0.14), 0 4px 12px rgba(15, 23, 42, 0.06)',
+        successAccent: '#059669',
+        successSoft: 'rgba(16, 185, 129, 0.12)',
+        errorAccent: '#e11d48',
+        errorSoft: 'rgba(244, 63, 94, 0.12)',
+        warningAccent: '#d97706',
+        warningSoft: 'rgba(245, 158, 11, 0.14)',
+        infoAccent: '#2563eb',
+        infoSoft: 'rgba(37, 99, 235, 0.12)',
+        loadingAccent: '#4f46e5',
+        loadingSoft: 'rgba(79, 70, 229, 0.12)',
+      };
+}
+
+function resolveVariant(t, meta) {
+  if (meta?.variant) return meta.variant;
+  if (t.type === 'success') return 'success';
+  if (t.type === 'error') return 'error';
+  if (t.type === 'loading') return 'loading';
+  return 'info';
+}
+
+function VariantIcon({ variant, palette }) {
+  const iconProps = { className: 'w-4 h-4 flex-shrink-0', strokeWidth: 2.2 };
+  switch (variant) {
+    case 'success':
+      return (
+        <span
+          className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
+          style={{ background: palette.successSoft, color: palette.successAccent }}
+        >
+          <CheckCircle2 {...iconProps} />
+        </span>
+      );
+    case 'error':
+      return (
+        <span
+          className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
+          style={{ background: palette.errorSoft, color: palette.errorAccent }}
+        >
+          <AlertCircle {...iconProps} />
+        </span>
+      );
+    case 'warning':
+      return (
+        <span
+          className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
+          style={{ background: palette.warningSoft, color: palette.warningAccent }}
+        >
+          <AlertTriangle {...iconProps} />
+        </span>
+      );
+    case 'loading':
+      return (
+        <span
+          className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
+          style={{ background: palette.loadingSoft, color: palette.loadingAccent }}
+        >
+          <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" strokeWidth={2.2} />
+        </span>
+      );
+    case 'info':
+    default:
+      return (
+        <span
+          className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
+          style={{ background: palette.infoSoft, color: palette.infoAccent }}
+        >
+          <Info {...iconProps} />
+        </span>
+      );
   }
-
-  const darkBg = 'rgba(15, 23, 42, 0.95)';
-  const baseBorder = '1px solid rgba(255, 255, 255, 0.14)';
-
-  return {
-    isDarkMode: true,
-    style: {
-      background: darkBg,
-      color: '#f8fafc',
-      border: baseBorder,
-      boxShadow: '0 16px 36px rgba(0, 0, 0, 0.45)',
-      backdropFilter: 'blur(16px)',
-      borderRadius: '14px',
-      padding: '10px 14px',
-      fontSize: '13px',
-      fontWeight: 500
-    },
-    successIconTheme: { primary: '#22c55e', secondary: '#0f172a' },
-    errorIconTheme: { primary: '#ef4444', secondary: '#0f172a' },
-    variantBorder: {
-      success: '1px solid rgba(34, 197, 94, 0.42)',
-      error: '1px solid rgba(239, 68, 68, 0.45)',
-      info: '1px solid rgba(96, 165, 250, 0.4)',
-      loading: baseBorder
-    },
-    variantIconColor: {
-      success: '#4ade80',
-      error: '#f87171',
-      info: '#60a5fa',
-      loading: '#818cf8'
-    }
-  };
-};
-
-const computeAnchoredPosition = (rect) => {
-  if (typeof window === 'undefined' || !rect) {
-    return { top: 20, right: 20, placement: 'bottom' };
-  }
-
-  const vw = window.innerWidth || 1024;
-  const vh = window.innerHeight || 768;
-  const estWidth = Math.min(340, vw - 24);
-  const estHeight = 56;
-  const gap = 8;
-
-  // Prefer placing right below the target field/button; flip above if near bottom edge
-  const spaceBelow = vh - rect.bottom;
-  const placeAbove = spaceBelow < estHeight + gap + 12 && rect.top > estHeight + gap + 12;
-
-  const rawTop = placeAbove ? rect.top - estHeight - gap : rect.bottom + gap;
-  const top = Math.max(12, Math.min(rawTop, vh - estHeight - 12));
-
-  // Center horizontally around anchor and clamp safely inside viewport
-  const centerX = rect.left + rect.width / 2;
-  const rawLeft = centerX - estWidth / 2;
-  const left = Math.max(12, Math.min(rawLeft, vw - estWidth - 12));
-
-  return {
-    top,
-    left,
-    maxWidth: estWidth,
-    placement: placeAbove ? 'top' : 'bottom'
-  };
-};
-
-const renderMessageText = (msg) => {
-  if (typeof msg === 'string' || typeof msg === 'number') return String(msg);
-  if (React.isValidElement(msg)) return msg;
-  return String(msg ?? '');
-};
+}
 
 const ThemedToaster = () => {
-  const { theme, isDark } = useTheme();
-  const palette = getThemePalette(theme, isDark);
+  const { theme } = useTheme();
+  const palette = getThemePalette(theme);
+  const { toasts } = useToasterStore();
 
-  const lastAnchorRef = useRef(null);
-  const timersRef = useRef(new Map());
-  const [anchoredItems, setAnchoredItems] = useState([]);
-
-  const dismissAnchored = useCallback((id) => {
-    const t = timersRef.current.get(id);
-    if (t) {
-      clearTimeout(t);
-      timersRef.current.delete(id);
-    }
-    setAnchoredItems((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  // Track the most recent interactive field/button/form clicked or focused
+  // Enforce a calm maximum stack size of visible toasts so alerts never flood the screen
   useEffect(() => {
-    if (typeof document === 'undefined') return undefined;
+    const visibleToasts = toasts.filter((t) => t.visible);
+    if (visibleToasts.length <= MAX_VISIBLE_TOASTS) return;
 
-    const recordTarget = (el) => {
-      if (!el || typeof el.closest !== 'function') return;
-      // Ignore clicks inside our own anchored notice dismiss buttons
-      if (el.closest('[data-anchored-feedback="true"]')) return;
-      const target = el.closest(INTERACTIVE_SELECTOR) || el;
-      if (!target || typeof target.getBoundingClientRect !== 'function') return;
-      const rect = target.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) return;
-      lastAnchorRef.current = {
-        element: target,
-        rect: {
-          top: rect.top,
-          bottom: rect.bottom,
-          left: rect.left,
-          right: rect.right,
-          width: rect.width,
-          height: rect.height
-        },
-        timestamp: Date.now()
-      };
-    };
+    const excess = visibleToasts
+      .slice(MAX_VISIBLE_TOASTS)
+      .filter((t) => t.type !== 'loading');
 
-    const handlePointerDown = (e) => recordTarget(e.target);
-    const handleFocusIn = (e) => recordTarget(e.target);
-    const handleSubmit = (e) => recordTarget(e.target);
-    const handleKeyDown = (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        recordTarget(document.activeElement);
-      }
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('focusin', handleFocusIn, true);
-    document.addEventListener('submit', handleSubmit, true);
-    document.addEventListener('keydown', handleKeyDown, true);
-
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('focusin', handleFocusIn, true);
-      document.removeEventListener('submit', handleSubmit, true);
-      document.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, []);
-
-  // Route interactive toast calls to a field-anchored confirmation bubble when an active anchor exists
-  useEffect(() => {
-    const origSuccess = toast.success.bind(toast);
-    const origError = toast.error.bind(toast);
-    const origLoading = toast.loading.bind(toast);
-    const origDismiss = toast.dismiss.bind(toast);
-
-    const tryShowAnchored = (type, message, options = {}) => {
-      // Respect explicit global / positioned pushes (e.g. Socket.IO new-notification at top-right)
-      if (options?.position || options?.isGlobal || options?.global) {
-        return null;
-      }
-      const anchor = lastAnchorRef.current;
-      if (!anchor || Date.now() - anchor.timestamp > ANCHOR_MAX_AGE_MS) {
-        return null;
-      }
-
-      let activeRect = anchor.rect;
-      if (anchor.element && anchor.element.isConnected) {
-        const liveRect = anchor.element.getBoundingClientRect();
-        if (liveRect.width > 0 || liveRect.height > 0) {
-          activeRect = liveRect;
-        }
-      }
-
-      const id = options?.id || `anchored_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const pos = computeAnchoredPosition(activeRect);
-      const duration = options?.duration ?? (type === 'error' ? 4500 : 3400);
-
-      setAnchoredItems((prev) => {
-        // Keep at most 2 anchored confirmations near the current interaction area so they don't pile up
-        const filtered = prev.filter((item) => item.id !== id).slice(-1);
-        return [
-          ...filtered,
-          {
-            id,
-            type,
-            message: renderMessageText(message),
-            icon: options?.icon || null,
-            position: pos
-          }
-        ];
-      });
-
-      if (type !== 'loading' && duration !== Infinity) {
-        const prevTimer = timersRef.current.get(id);
-        if (prevTimer) clearTimeout(prevTimer);
-        const timer = setTimeout(() => {
-          dismissAnchored(id);
-        }, duration);
-        timersRef.current.set(id, timer);
-      }
-
-      return id;
-    };
-
-    toast.success = (message, options) => {
-      const anchoredId = tryShowAnchored('success', message, options);
-      if (anchoredId) return anchoredId;
-      return origSuccess(message, options);
-    };
-
-    toast.error = (message, options) => {
-      const anchoredId = tryShowAnchored('error', message, options);
-      if (anchoredId) return anchoredId;
-      return origError(message, options);
-    };
-
-    toast.loading = (message, options) => {
-      const anchoredId = tryShowAnchored('loading', message, options);
-      if (anchoredId) return anchoredId;
-      return origLoading(message, options);
-    };
-
-    toast.dismiss = (toastId) => {
-      if (toastId) {
-        dismissAnchored(toastId);
-      } else {
-        setAnchoredItems([]);
-      }
-      return origDismiss(toastId);
-    };
-
-    const timersMap = timersRef.current;
-    return () => {
-      toast.success = origSuccess;
-      toast.error = origError;
-      toast.loading = origLoading;
-      toast.dismiss = origDismiss;
-      timersMap.forEach((t) => clearTimeout(t));
-      timersMap.clear();
-    };
-  }, [dismissAnchored]);
+    excess.forEach((t) => {
+      clearToastMeta(t.id);
+      toast.dismiss(t.id);
+    });
+  }, [toasts]);
 
   return (
-    <>
-      {/* Field-Anchored Contextual Confirmations */}
-      {anchoredItems.length > 0 && (
-        <div className="pointer-events-none fixed inset-0 z-[10050]" data-anchored-feedback="true">
-          {anchoredItems.map((item) => {
-            const IconComponent =
-              item.type === 'error'
-                ? AlertCircle
-                : item.type === 'loading'
-                ? Loader2
-                : item.type === 'info'
-                ? Info
-                : CheckCircle2;
+    <Toaster
+      position="top-right"
+      gutter={10}
+      containerStyle={{
+        top: 'max(1rem, calc(var(--alumnex-safe-top, 0px) + 0.75rem))',
+        right: '1rem',
+        left: '1rem',
+        zIndex: 1300,
+        pointerEvents: 'none',
+      }}
+    >
+      {(t) => {
+        const meta = getToastMeta(t.id);
+        const variant = resolveVariant(t, meta);
+        const messageText =
+          typeof t.message === 'function' ? t.message(t) : t.message;
+        const isAssertive = variant === 'error' || variant === 'warning';
 
-            return (
-              <div
-                key={item.id}
-                role="status"
-                aria-live="polite"
-                data-theme-mode={palette.isDarkMode ? 'dark' : 'light'}
-                style={{
-                  ...palette.style,
-                  position: 'fixed',
-                  top: `${item.position.top}px`,
-                  left: `${item.position.left}px`,
-                  maxWidth: `${item.position.maxWidth}px`,
-                  border: palette.variantBorder[item.type] || palette.style.border
-                }}
-                className="pointer-events-auto flex items-center gap-2.5 transition-all duration-150"
-              >
-                {item.icon ? (
-                  <span className="flex-shrink-0 text-sm">{item.icon}</span>
-                ) : (
-                  <IconComponent
-                    style={{ color: palette.variantIconColor[item.type] || palette.variantIconColor.success }}
-                    className={`w-4 h-4 flex-shrink-0 ${item.type === 'loading' ? 'animate-spin' : ''}`}
-                  />
-                )}
-                <span className="leading-snug break-words flex-1">{item.message}</span>
+        return (
+          <div
+            data-testid="toast-item"
+            data-toast-variant={variant}
+            data-theme-mode={palette.mode}
+            role={isAssertive ? 'alert' : 'status'}
+            aria-live={isAssertive ? 'assertive' : 'polite'}
+            style={{
+              background: palette.background,
+              color: palette.color,
+              border: `1px solid ${palette.border}`,
+              boxShadow: palette.shadow,
+              backdropFilter: 'blur(16px)',
+              WebkitBackdropFilter: 'blur(16px)',
+              opacity: t.visible ? 1 : 0,
+              transform: t.visible ? 'translate3d(0, 0, 0)' : 'translate3d(12px, -4px, 0)',
+              transition: 'opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+              pointerEvents: 'auto',
+            }}
+            className="alumnex-toast-card w-full sm:w-auto sm:min-w-[300px] max-w-[min(25rem,calc(100vw-2rem))] rounded-2xl px-3.5 py-3 flex items-start gap-3"
+          >
+            <VariantIcon variant={variant} palette={palette} />
+
+            <div className="flex-1 min-w-0 pt-0.5">
+              {meta?.title && (
+                <p className="text-xs font-bold tracking-tight mb-0.5 leading-snug">
+                  {meta.title}
+                </p>
+              )}
+              <div className="text-[13px] font-medium leading-snug break-words">
+                {messageText}
+              </div>
+              {meta?.actionLabel && meta?.onAction && (
                 <button
                   type="button"
-                  onClick={() => dismissAnchored(item.id)}
-                  aria-label="Close notification"
-                  className="p-0.5 rounded-lg opacity-60 hover:opacity-100 transition-opacity flex-shrink-0"
+                  onClick={() => {
+                    meta.onAction();
+                    clearToastMeta(t.id);
+                    toast.dismiss(t.id);
+                  }}
+                  className="mt-1.5 text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  {meta.actionLabel}
                 </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
+              )}
+            </div>
 
-      {/* Global Themed Toaster Fallback (Light/Dark aware) */}
-      <Toaster
-        position="top-right"
-        toastOptions={{
-          duration: 4000,
-          style: palette.style,
-          success: {
-            duration: 3200,
-            style: {
-              ...palette.style,
-              border: palette.variantBorder.success
-            },
-            iconTheme: palette.successIconTheme
-          },
-          error: {
-            duration: 5000,
-            style: {
-              ...palette.style,
-              border: palette.variantBorder.error
-            },
-            iconTheme: palette.errorIconTheme
-          }
-        }}
-      />
-    </>
+            {variant !== 'loading' && (
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                onClick={() => {
+                  clearToastMeta(t.id);
+                  toast.dismiss(t.id);
+                }}
+                className={`p-1 -mr-1 -mt-0.5 rounded-lg transition-colors flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${palette.closeHover}`}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        );
+      }}
+    </Toaster>
   );
 };
 

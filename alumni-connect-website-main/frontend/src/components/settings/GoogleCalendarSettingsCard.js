@@ -20,10 +20,12 @@ import {
   useDisconnectGoogleCalendar 
 } from '../../hooks/useGoogleCalendar';
 import api from '../../utils/api';
-import toast from 'react-hot-toast';
+import notify from '../../utils/notify';
+import { useConfirm } from '../../contexts/ConfirmContext';
 import { formatDistanceToNow, format } from 'date-fns';
 
 export const GoogleCalendarSettingsCard = () => {
+  const confirm = useConfirm();
   const { data: status, isLoading: loadingStatus, refetch: refetchStatus } = useGoogleCalendarStatus();
   const syncMutation = useGoogleCalendarSync();
   const disconnectMutation = useDisconnectGoogleCalendar();
@@ -68,7 +70,7 @@ export const GoogleCalendarSettingsCard = () => {
         window.location.href = authUrl;
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || err.message || 'Failed to start authorization');
+      notify.fromError(err, 'Failed to start Google Calendar authorization.');
       setConnecting(false);
     }
   };
@@ -77,7 +79,7 @@ export const GoogleCalendarSettingsCard = () => {
     let updated;
     if (selectedIds.includes(calId)) {
       if (selectedIds.length === 1) {
-        toast.error('At least one calendar must be selected');
+        notify.warning('At least one calendar must remain selected.');
         return;
       }
       updated = selectedIds.filter(id => id !== calId);
@@ -93,7 +95,13 @@ export const GoogleCalendarSettingsCard = () => {
   };
 
   const handleDisconnect = async () => {
-    if (window.confirm('Are you sure you want to disconnect Google Calendar?')) {
+    const ok = await confirm({
+      title: 'Disconnect Google Calendar',
+      description: 'Are you sure you want to disconnect Google Calendar from your account?',
+      confirmLabel: 'Disconnect',
+      variant: 'danger',
+    });
+    if (ok) {
       await disconnectMutation.mutateAsync();
     }
   };

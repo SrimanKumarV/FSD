@@ -409,22 +409,62 @@ router.put('/profile', protect, [
     }
 
     // Update allowed fields
+    const isSafeLink = (val) => {
+      if (val === undefined || val === null || val === '') return true;
+      if (typeof val !== 'string') return false;
+      const trimmed = val.trim();
+      if (!trimmed) return true;
+      try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    };
+
     const allowedFields = ['name', 'bio', 'skills', 'location', 'country', 'college', 'department', 'socialLinks', 'photo', 'phoneNumber', 'smsNotifications'];
     const updateData = {};
     let phoneChanged = false;
     
-    allowedFields.forEach(field => {
-      if (req.body[field] !== undefined) {
-        if (field === 'phoneNumber' && req.body[field] !== user.phoneNumber) {
-          phoneChanged = true;
+    for (const field of allowedFields) {
+      if (req.body[field] === undefined) continue;
+      if (field === 'phoneNumber') {
+        if (req.body[field] !== user.phoneNumber) phoneChanged = true;
+        updateData.phoneNumber = String(req.body[field] || '').trim().slice(0, 30);
+      } else if (field === 'socialLinks') {
+        if (typeof req.body.socialLinks === 'object' && req.body.socialLinks !== null && !Array.isArray(req.body.socialLinks)) {
+          const allowedSocialKeys = ['linkedin', 'github', 'twitter', 'website', 'portfolio'];
+          const cleanedLinks = { ...(user.socialLinks?.toObject ? user.socialLinks.toObject() : (user.socialLinks || {})) };
+          for (const key of allowedSocialKeys) {
+            if (req.body.socialLinks[key] !== undefined) {
+              const rawLink = String(req.body.socialLinks[key] || '').trim();
+              if (!isSafeLink(rawLink)) {
+                return res.status(400).json({ message: `Invalid URL protocol for ${key}` });
+              }
+              cleanedLinks[key] = rawLink.slice(0, 500);
+            }
+          }
+          updateData.socialLinks = cleanedLinks;
         }
+      } else if (field === 'photo') {
+        if (!isSafeLink(req.body.photo) && !String(req.body.photo).startsWith('/')) {
+          return res.status(400).json({ message: 'Invalid photo URL protocol' });
+        }
+        updateData.photo = String(req.body.photo || '').trim().slice(0, 1000);
+      } else if (field === 'smsNotifications') {
+        updateData.smsNotifications = Boolean(req.body.smsNotifications);
+      } else {
         updateData[field] = req.body[field];
       }
-    });
+    }
     
-    if (phoneChanged) {
-      updateData.phoneVerified = false;
-      updateData.smsNotifications = false; // Turn off sms notifications if number changes and is unverified
+    if (phoneChanged || !user.phoneVerified) {
+      if (phoneChanged) {
+        updateData.phoneVerified = false;
+      }
+      if (updateData.smsNotifications === true) {
+        updateData.smsNotifications = false;
+      }
     }
 
     await User.updateOne({ _id: user._id }, { $set: updateData });
@@ -457,32 +497,44 @@ router.put('/profile/:role', protect, async (req, res) => {
     if (role === 'alumni') {
       const { graduationYear, course, company, position, industry, experience } = req.body;
       
-      if (graduationYear) user.alumniInfo.graduationYear = graduationYear;
-      if (course) user.alumniInfo.course = course;
-      if (company) user.alumniInfo.company = company;
-      if (position) user.alumniInfo.position = position;
-      if (industry) user.alumniInfo.industry = industry;
-      if (experience) user.alumniInfo.experience = experience;
+      if (graduationYear !== undefined) user.alumniInfo.graduationYear = Number(graduationYear) || user.alumniInfo.graduationYear;
+      if (typeof course === 'string') user.alumniInfo.course = course.trim().slice(0, 120);
+      if (typeof company === 'string') user.alumniInfo.company = company.trim().slice(0, 120);
+      if (typeof position === 'string') user.alumniInfo.position = position.trim().slice(0, 120);
+      if (typeof industry === 'string') user.alumniInfo.industry = industry.trim().slice(0, 100);
+      if (typeof experience === 'string') user.alumniInfo.experience = experience.trim().slice(0, 500);
     } else if (role === 'student') {
       const { course, year, expectedGraduation, interests } = req.body;
       
-      if (course) user.studentInfo.course = course;
-      if (year) user.studentInfo.year = year;
-      if (expectedGraduation) user.studentInfo.expectedGraduation = expectedGraduation;
-      if (interests) user.studentInfo.interests = interests;
+      if (typeof course === 'string') user.studentInfo.course = course.trim().slice(0, 120);
+      if (year !== undefined) user.studentInfo.year = Number(year) || user.studentInfo.year;
+      if (expectedGraduation !== undefined) user.studentInfo.expectedGraduation = Number(expectedGraduation) || user.studentInfo.expectedGraduation;
+      if (Array.isArray(interests)) {
+        user.studentInfo.interests = interests.filter(i => typeof i === 'string').map(i => i.trim().slice(0, 60)).filter(Boolean).slice(0, 20);
+      }
     } else if (role === 'college') {
       const { establishedYear, accreditation, officialUrl } = req.body;
       
-      if (establishedYear) user.collegeInfo.establishedYear = establishedYear;
-      if (accreditation) user.collegeInfo.accreditation = accreditation;
+      if (establishedYear !== undefined) user.collegeInfo.establishedYear = Number(establishedYear) || user.collegeInfo.establishedYear;
+      if (typeof accreditation === 'string') user.collegeInfo.accreditation = accreditation.trim().slice(0, 120);
       
-      if (officialUrl && officialUrl !== user.collegeInfo.officialUrl) {
-        user.collegeInfo.officialUrl = officialUrl;
+      if (typeof officialUrl === 'string' && officialUrl.trim() && officialUrl.trim() !== user.collegeInfo.officialUrl) {
+        const cleanOfficialUrl = officialUrl.trim().slice(0, 500);
+        try {
+          const parsedUrl = new URL(cleanOfficialUrl);
+          if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+            return res.status(400).json({ message: 'Official URL must use http or https protocol' });
+          }
+        } catch {
+          return res.status(400).json({ message: 'Invalid official URL format' });
+        }
+        user.collegeInfo.officialUrl = cleanOfficialUrl;
         
         // Fetch metadata securely via safeFetchHtml (SSRF protected)
         try {
-          const response = await safeFetchHtml(officialUrl, { timeoutMs: 5000, maxBytes: 1024 * 1024 });
-          const $ = cheerio.load(response.data);
+          const response = await safeFetchHtml(cleanOfficialUrl, { timeoutMs: 5000, maxBytes: 1024 * 1024 });
+          const html = response.html || response.data || '';
+          const $ = cheerio.load(html);
           
           const title = $('meta[property="og:title"]').attr('content') || $('title').text() || '';
           const description = $('meta[property="og:description"]').attr('content') || $('meta[name="description"]').attr('content') || '';
@@ -492,7 +544,7 @@ router.put('/profile/:role', protect, async (req, res) => {
         } catch (fetchErr) {
           console.warn('Failed to fetch website metadata:', fetchErr);
           // Don't fail the request, just leave metadata empty or use what we have
-          user.collegeInfo.websiteMetadata = { title: officialUrl, description: '', image: '' };
+          user.collegeInfo.websiteMetadata = { title: cleanOfficialUrl, description: '', image: '' };
         }
       }
     }

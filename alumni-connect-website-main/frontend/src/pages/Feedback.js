@@ -7,7 +7,8 @@ import {
   ChevronDown, ChevronUp, AlertCircle
 } from 'lucide-react';
 import { api } from '../utils/api';
-import toast from 'react-hot-toast';
+import notify from '../utils/notify';
+import { FormError } from '../components/ui/FormField';
 
 // ── Data ──────────────────────────────────────────────────────────────────────
 const CATEGORIES = [
@@ -28,11 +29,15 @@ const STATUS_STYLES = {
 
 // ── Star Rating ───────────────────────────────────────────────────────────────
 const StarRating = ({ value, onChange }) => (
-  <div className="flex gap-2">
+  <div className="flex gap-2" role="radiogroup" aria-label="Overall rating">
     {[1, 2, 3, 4, 5].map(n => (
       <button
-        key={n} type="button" onClick={() => onChange(n)}
-        className="transition-transform hover:scale-110 focus:outline-none"
+        key={n}
+        type="button"
+        aria-label={`Rate ${n} out of 5 stars`}
+        aria-pressed={n <= value}
+        onClick={() => onChange(n)}
+        className="transition-transform hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded"
       >
         <Star
           className="w-8 h-8 transition-colors"
@@ -58,7 +63,9 @@ const FeedbackCard = ({ item }) => {
       className="rounded-2xl border border-gray-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 overflow-hidden"
     >
       <button
+        type="button"
         onClick={() => setOpen(o => !o)}
+        aria-expanded={open}
         className="w-full flex items-start justify-between p-5 text-left hover:bg-gray-50 dark:hover:bg-white/5 transition-colors"
       >
         <div className="flex items-start gap-4">
@@ -118,6 +125,7 @@ const Feedback = () => {
   const qc = useQueryClient();
   const [activeTab, setActiveTab] = useState('submit');
   const [form, setForm] = useState({ category: '', rating: 0, subject: '', message: '' });
+  const [formErrors, setFormErrors] = useState({});
   const [submitted, setSubmitted] = useState(false);
 
   const { data: historyData, isLoading: histLoading } = useQuery(
@@ -130,25 +138,35 @@ const Feedback = () => {
     (payload) => api.post('/feedback', payload),
     {
       onSuccess: () => {
-        toast.success('Feedback submitted! Thank you 🙌');
+        notify.success('Feedback submitted. Thank you!');
         qc.invalidateQueries('my-feedback');
         setSubmitted(true);
       },
-      onError: (err) => toast.error(err.response?.data?.message || 'Submission failed'),
+      onError: (err) => notify.fromError(err, 'Failed to submit feedback. Please try again.'),
     }
   );
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!form.category) return toast.error('Please select a category');
-    if (!form.rating) return toast.error('Please give a rating');
-    if (!form.subject.trim()) return toast.error('Please add a subject');
-    if (!form.message.trim()) return toast.error('Please write your feedback');
+    if (submitMutation.isLoading) return;
+
+    const nextErrors = {};
+    if (!form.category) nextErrors.category = 'Please choose a feedback category.';
+    if (!form.rating) nextErrors.rating = 'Please select a star rating.';
+    if (!form.subject.trim()) nextErrors.subject = 'Please add a short subject.';
+    if (!form.message.trim()) nextErrors.message = 'Please describe your feedback.';
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFormErrors(nextErrors);
+      return;
+    }
+    setFormErrors({});
     submitMutation.mutate(form);
   };
 
   const resetForm = () => {
     setForm({ category: '', rating: 0, subject: '', message: '' });
+    setFormErrors({});
     setSubmitted(false);
   };
 
@@ -177,6 +195,7 @@ const Feedback = () => {
       <div className="flex border-b border-slate-700/50 gap-1">
         {[{ key: 'submit', label: 'Submit Feedback' }, { key: 'history', label: 'My Submissions' }].map(tab => (
           <button
+            type="button"
             key={tab.key} onClick={() => setActiveTab(tab.key)}
             className={`px-5 py-3 text-sm font-semibold transition-colors relative ${activeTab === tab.key ? 'text-indigo-600 dark:text-white' : 'text-gray-500 hover:text-gray-700 dark:text-slate-500 dark:hover:text-slate-300'}`}
           >
@@ -202,6 +221,7 @@ const Feedback = () => {
               <h2 className="text-2xl font-black text-gray-900 dark:text-white mb-2">Feedback Received!</h2>
               <p className="text-gray-500 dark:text-slate-400 mb-8 max-w-md">Our team reviews every submission. You can track the status in "My Submissions".</p>
               <button
+                type="button"
                 onClick={resetForm}
                 className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl transition-colors"
               >
@@ -209,10 +229,10 @@ const Feedback = () => {
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-6">
+            <form onSubmit={handleSubmit} noValidate className="space-y-6">
               {/* Category */}
               <div className="rounded-2xl border border-gray-200 dark:border-slate-700/50 p-6 bg-white dark:bg-slate-900 shadow-sm">
-                <h3 className="text-sm font-bold text-gray-500 dark:text-slate-400 uppercase tracking-widest mb-4">Category</h3>
+                <h3 className="text-sm font-bold text-gray-500 dark:text-slate-400 uppercase tracking-widest mb-4">Category <span className="text-red-500">*</span></h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {CATEGORIES.map(cat => {
                     const Icon = cat.icon;
@@ -220,7 +240,11 @@ const Feedback = () => {
                     return (
                       <button
                         key={cat.value} type="button"
-                        onClick={() => setForm(f => ({ ...f, category: cat.value }))}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setForm(f => ({ ...f, category: cat.value }));
+                          if (formErrors.category) setFormErrors(prev => ({ ...prev, category: '' }));
+                        }}
                         className={`flex items-center gap-2 px-4 py-3 rounded-xl border text-sm font-medium transition-all ${
                           selected
                             ? 'border-indigo-500 bg-indigo-500/10 text-indigo-700 dark:text-white'
@@ -233,46 +257,74 @@ const Feedback = () => {
                     );
                   })}
                 </div>
+                <FormError error={formErrors.category} />
               </div>
 
               {/* Rating */}
               <div className="rounded-2xl border border-gray-200 dark:border-slate-700/50 p-6 bg-white dark:bg-slate-900 shadow-sm">
                 <h3 className="text-sm font-bold text-gray-500 dark:text-slate-400 uppercase tracking-widest mb-4">
-                  Overall Experience
+                  Overall Experience <span className="text-red-500">*</span>
                 </h3>
-                <StarRating value={form.rating} onChange={v => setForm(f => ({ ...f, rating: v }))} />
+                <StarRating
+                  value={form.rating}
+                  onChange={v => {
+                    setForm(f => ({ ...f, rating: v }));
+                    if (formErrors.rating) setFormErrors(prev => ({ ...prev, rating: '' }));
+                  }}
+                />
                 {form.rating > 0 && (
                   <p className="text-sm text-gray-500 dark:text-slate-500 mt-2">
                     {['', 'Poor', 'Fair', 'Good', 'Very Good', 'Excellent'][form.rating]}
                   </p>
                 )}
+                <FormError error={formErrors.rating} />
               </div>
 
               {/* Subject + Message */}
               <div className="rounded-2xl border border-gray-200 dark:border-slate-700/50 p-6 space-y-4 bg-white dark:bg-slate-900 shadow-sm">
                 <div>
-                  <label className="text-sm font-bold text-gray-500 dark:text-slate-400 uppercase tracking-widest block mb-2">Subject</label>
+                  <label htmlFor="feedback-subject" className="text-sm font-bold text-gray-500 dark:text-slate-400 uppercase tracking-widest block mb-2">Subject <span className="text-red-500">*</span></label>
                   <input
+                    id="feedback-subject"
                     type="text"
+                    aria-invalid={formErrors.subject ? 'true' : 'false'}
                     value={form.subject}
-                    onChange={e => setForm(f => ({ ...f, subject: e.target.value }))}
+                    onChange={e => {
+                      setForm(f => ({ ...f, subject: e.target.value }));
+                      if (formErrors.subject) setFormErrors(prev => ({ ...prev, subject: '' }));
+                    }}
                     maxLength={150}
                     placeholder="Brief summary of your feedback…"
-                    className="w-full px-4 py-3 rounded-xl bg-gray-50 dark:bg-slate-800/50 border border-gray-200 dark:border-slate-700/50 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors text-sm"
+                    className={`w-full px-4 py-3 rounded-xl bg-gray-50 dark:bg-slate-800/50 border text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none transition-colors text-sm ${
+                      formErrors.subject ? 'border-red-500' : 'border-gray-200 dark:border-slate-700/50 focus:border-indigo-500'
+                    }`}
                   />
-                  <p className="text-xs text-gray-500 dark:text-slate-600 mt-1 text-right">{form.subject.length}/150</p>
+                  <div className="flex items-center justify-between mt-1">
+                    <FormError error={formErrors.subject} className="mt-0" />
+                    <p className="text-xs text-gray-500 dark:text-slate-500 ml-auto">{form.subject.length}/150</p>
+                  </div>
                 </div>
                 <div>
-                  <label className="text-sm font-bold text-gray-500 dark:text-slate-400 uppercase tracking-widest block mb-2">Details</label>
+                  <label htmlFor="feedback-message" className="text-sm font-bold text-gray-500 dark:text-slate-400 uppercase tracking-widest block mb-2">Details <span className="text-red-500">*</span></label>
                   <textarea
+                    id="feedback-message"
+                    aria-invalid={formErrors.message ? 'true' : 'false'}
                     value={form.message}
-                    onChange={e => setForm(f => ({ ...f, message: e.target.value }))}
+                    onChange={e => {
+                      setForm(f => ({ ...f, message: e.target.value }));
+                      if (formErrors.message) setFormErrors(prev => ({ ...prev, message: '' }));
+                    }}
                     rows={5}
                     maxLength={2000}
                     placeholder="Describe your experience in detail. The more context you provide, the better we can address it…"
-                    className="w-full px-4 py-3 rounded-xl bg-gray-50 dark:bg-slate-800/50 border border-gray-200 dark:border-slate-700/50 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition-colors text-sm resize-none"
+                    className={`w-full px-4 py-3 rounded-xl bg-gray-50 dark:bg-slate-800/50 border text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-slate-500 focus:outline-none transition-colors text-sm resize-none ${
+                      formErrors.message ? 'border-red-500' : 'border-gray-200 dark:border-slate-700/50 focus:border-indigo-500'
+                    }`}
                   />
-                  <p className="text-xs text-gray-500 dark:text-slate-600 mt-1 text-right">{form.message.length}/2000</p>
+                  <div className="flex items-center justify-between mt-1">
+                    <FormError error={formErrors.message} className="mt-0" />
+                    <p className="text-xs text-gray-500 dark:text-slate-500 ml-auto">{form.message.length}/2000</p>
+                  </div>
                 </div>
               </div>
 

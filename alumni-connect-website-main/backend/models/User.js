@@ -350,16 +350,11 @@ userSchema.index({ 'alumniInfo.company': 1 });
 userSchema.index({ skills: 1 });
 
 // Hash password before saving
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next();
+userSchema.pre('save', async function () {
+  if (!this.isModified('password')) return;
 
-  try {
-    const salt = await bcrypt.genSalt(12);
-    this.password = await bcrypt.hash(this.password, salt);
-    next();
-  } catch (error) {
-    next(error);
-  }
+  const salt = await bcrypt.genSalt(12);
+  this.password = await bcrypt.hash(this.password, salt);
 });
 
 // Compare password method
@@ -478,9 +473,8 @@ userSchema.index({ 'alumniInfo.industry': 1 });
 userSchema.index({ location: 1 });
 
 // Cascade delete related documents when user is deleted
-userSchema.pre('deleteOne', { document: true, query: false }, async function (next) {
-  try {
-    const userId = this._id;
+userSchema.pre('deleteOne', { document: true, query: false }, async function () {
+  const userId = this._id;
 
     // Delete all forum posts authored by user
     await mongoose.model('ForumPost').deleteMany({ author: userId });
@@ -516,11 +510,6 @@ userSchema.pre('deleteOne', { document: true, query: false }, async function (ne
         blockedUsers: userId
       }
     });
-
-    next();
-  } catch (error) {
-    next(error);
-  }
 });
 
 module.exports = mongoose.model('User', userSchema);

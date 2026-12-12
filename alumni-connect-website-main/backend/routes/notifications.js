@@ -182,7 +182,7 @@ router.delete('/:id', protect, async (req, res) => {
       return res.status(403).json({ message: 'Access denied' });
     }
 
-    await notification.remove();
+    await notification.deleteOne();
     res.json({ message: 'Notification deleted successfully' });
   } catch (error) {
     console.error('Error deleting notification:', error);

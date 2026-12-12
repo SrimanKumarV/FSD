@@ -121,7 +121,7 @@ router.post('/extract-profile', protect, extractionLimiter, async (req, res) => 
                 timeoutMs: 8000,
                 maxBytes: 3 * 1024 * 1024
             });
-            html = response.data;
+            html = response.html || response.data || '';
         } catch (err) {
             console.error('[Institutions API] Scrape Error:', err.message);
             return res.status(400).json({ message: 'Could not access the college website. It may be protected, unreachable, or targeting an internal network.' });

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
+import { getSafeExternalUrl } from '../utils/safeUrl';
 import { useSocket } from '../contexts/SocketContext';
 import { api } from '../utils/api';
 import { useCall } from '../contexts/CallContext';
@@ -757,16 +758,18 @@ const Chat = () => {
                           </button>
                           <button
                             type="button"
+                            disabled={unfollowUserMutation.isLoading}
                             onClick={() => unfollowUserMutation.mutate(otherParticipant._id || otherParticipant.id)}
-                            className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/60 transition-colors"
+                            className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/60 transition-colors disabled:opacity-50"
                           >
                             <UserMinus className="w-4 h-4" /> Unfollow
                           </button>
                           {isBlockedByMe ? (
                             <button
                               type="button"
+                              disabled={unblockUserMutation.isLoading}
                               onClick={() => unblockUserMutation.mutate(otherParticipant._id || otherParticipant.id)}
-                              className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 font-medium transition-colors"
+                              className="w-full flex items-center gap-2.5 px-4 py-2 text-sm text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 font-medium transition-colors disabled:opacity-50"
                             >
                               <ShieldOff className="w-4 h-4" /> Unblock User
                             </button>
@@ -939,19 +942,36 @@ const Chat = () => {
                 />
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Attach file"
+                  title="Attach file"
+                  onClick={() => {
+                    if (fileInputRef.current) {
+                      fileInputRef.current.setAttribute('accept', 'image/*,.pdf,.doc,.docx');
+                      fileInputRef.current.click();
+                    }
+                  }}
                   className="p-2 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 rounded-xl transition-all"
                 >
                   <Paperclip className="w-5 h-5" />
                 </button>
                 <button
                   type="button"
+                  aria-label="Send image"
+                  title="Send image"
+                  onClick={() => {
+                    if (fileInputRef.current) {
+                      fileInputRef.current.setAttribute('accept', 'image/*');
+                      fileInputRef.current.click();
+                    }
+                  }}
                   className="p-2 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 rounded-xl transition-all"
                 >
                   <Image className="w-5 h-5" />
                 </button>
                 <button
                   type="button"
+                  aria-label="Toggle emoji picker"
+                  title="Emoji"
                   onClick={() => setShowEmojiPicker(!showEmojiPicker)}
                   className={`p-2 rounded-xl transition-all ${showEmojiPicker ? 'text-primary-600 bg-primary-50 dark:text-primary-400 dark:bg-primary-900/20' : 'text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20'}`}
                 >
@@ -961,6 +981,7 @@ const Chat = () => {
                 <div className="flex-1 relative">
                   <input
                     type="text"
+                    aria-label="Message input"
                     value={message}
                     onChange={(e) => {
                       setMessage(e.target.value);
@@ -973,7 +994,8 @@ const Chat = () => {
                 
                 <button
                   type="submit"
-                  disabled={!message.trim() && !attachment}
+                  aria-label="Send message"
+                  disabled={(!message.trim() && !attachment) || sendMessageMutation.isLoading}
                   className="p-3 bg-primary-600 text-white rounded-xl hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-md hover:shadow-lg transition-all ml-1"
                 >
                   <Send className="w-5 h-5" />
@@ -1096,7 +1118,7 @@ const MessageBubble = ({ message, isOwn, user, isLastMessage, onReply, onReact, 
         
         {/* Reply Context Banner */}
         {message.replyTo && (
-          <div className={`text-xs p-2 rounded-t-xl opacity-90 mb-[-8px] pb-3 ${isOwn ? 'bg-primary-700 dark:bg-primary-700 text-gray-200' : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'}`}>
+          <div className={`text-xs p-2 rounded-t-xl opacity-90 mb-[-8px] pb-3 ${isOwn ? 'bg-primary-700 text-gray-200' : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'}`}>
             <span className={`font-bold mr-1 ${isOwn ? 'text-primary-200' : 'text-primary-600 dark:text-primary-400'}`}>Replying to</span>
             <span className="truncate inline-block max-w-[150px] align-bottom">
               {message.replyTo.content || 'an attachment'}
@@ -1124,17 +1146,21 @@ const MessageBubble = ({ message, isOwn, user, isLastMessage, onReply, onReact, 
             </div>
           )}
           {message.attachments && message.attachments.length > 0 && message.attachments[0].fileType !== 'image' && (
-            <div className={`mb-1 p-2 rounded flex items-center gap-2 ${isOwn ? 'bg-primary-700 dark:bg-primary-700' : 'bg-gray-100 dark:bg-gray-700/50'}`}>
+            <div className={`mb-1 p-2 rounded flex items-center gap-2 ${isOwn ? 'bg-primary-700' : 'bg-gray-100 dark:bg-gray-700/50'}`}>
               <Paperclip className="w-4 h-4" />
-              <a href={message.attachments[0].fileUrl} download={message.attachments[0].fileName} className="text-sm underline truncate max-w-[200px]">
-                {message.attachments[0].fileName}
-              </a>
+              {getSafeExternalUrl(message.attachments[0].fileUrl) ? (
+                <a href={getSafeExternalUrl(message.attachments[0].fileUrl)} target="_blank" rel="noopener noreferrer" download={message.attachments[0].fileName} className="text-sm underline truncate max-w-[200px]">
+                  {message.attachments[0].fileName}
+                </a>
+              ) : (
+                <span className="text-sm truncate max-w-[200px]">{message.attachments[0].fileName}</span>
+              )}
             </div>
           )}
           
           {message.messageType === 'call-log' ? (
             <div className="flex items-center space-x-3 py-1 pr-12">
-              <div className={`p-2 rounded-full ${isOwn ? 'bg-primary-700 dark:bg-primary-700' : 'bg-gray-200 dark:bg-gray-700'}`}>
+              <div className={`p-2 rounded-full ${isOwn ? 'bg-primary-700' : 'bg-gray-200 dark:bg-gray-700'}`}>
                 {JSON.parse(message.content).type === 'video' ? <Video className="w-5 h-5" /> : <Phone className="w-5 h-5" />}
               </div>
               <div className="flex flex-col">
@@ -1160,7 +1186,7 @@ const MessageBubble = ({ message, isOwn, user, isLastMessage, onReply, onReact, 
           )}
 
           {/* Timestamp - float right bottom */}
-          <div className={`float-right -mt-2 -mr-1 ml-2 text-[10px] flex items-center space-x-0.5 ${isOwn ? 'text-primary-100/80 dark:text-primary-100/80' : 'text-gray-500/80 dark:text-gray-400/80'}`}>
+          <div className={`float-right -mt-2 -mr-1 ml-2 text-[10px] flex items-center space-x-0.5 ${isOwn ? 'text-primary-100/80' : 'text-gray-500/80 dark:text-gray-400/80'}`}>
             <span className="mt-2">{getMessageTime(message.createdAt)}</span>
             {isOwn && !message._id.toString().startsWith('temp_') && (
               <span className="ml-0.5 mt-2">

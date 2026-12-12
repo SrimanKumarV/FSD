@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../../utils/api';
-import toast from 'react-hot-toast';
+import notify from '../../utils/notify';
 
 const PostJobModal = ({ onClose, onSuccess }) => {
   const [formData, setFormData] = useState({
@@ -20,6 +20,7 @@ const PostJobModal = ({ onClose, onSuccess }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     try {
       const payload = {
@@ -33,14 +34,14 @@ const PostJobModal = ({ onClose, onSuccess }) => {
         payload.applicationLink = payload.applicationLink.trim();
       }
       await api.post('/jobs', payload);
-      toast.success('Job posted successfully!');
+      notify.success('Job posted successfully.');
       if (onSuccess) onSuccess();
     } catch (err) {
       console.error(err);
       if (err.response?.data?.errors && err.response.data.errors.length > 0) {
-        toast.error(err.response.data.errors[0].msg);
+        notify.error(err.response.data.errors[0].msg);
       } else {
-        toast.error(err.response?.data?.message || 'Failed to post job');
+        notify.fromError(err, 'Failed to post job.');
       }
     } finally {
       setLoading(false);
@@ -156,8 +157,8 @@ const PostJobModal = ({ onClose, onSuccess }) => {
           </div>
 
           <div className="pt-4 flex justify-end">
-            <button type="button" onClick={onClose} className="px-6 py-2 mr-4 rounded-xl text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 font-semibold">Cancel</button>
-            <button type="submit" disabled={loading} className="px-6 py-2 bg-primary-600 hover:bg-primary-700 text-white font-bold rounded-xl transition-all shadow-lg hover:shadow-primary-500/30">
+            <button type="button" onClick={onClose} disabled={loading} className="px-6 py-2 mr-4 rounded-xl text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 font-semibold disabled:opacity-50">Cancel</button>
+            <button type="submit" disabled={loading} className="px-6 py-2 bg-primary-600 hover:bg-primary-700 text-white font-bold rounded-xl transition-all shadow-lg hover:shadow-primary-500/30 disabled:opacity-60 disabled:cursor-not-allowed">
               {loading ? 'Posting...' : 'Post Job'}
             </button>
           </div>

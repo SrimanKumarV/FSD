@@ -2,13 +2,16 @@ import React, { useState, useEffect } from 'react';
 import { useLocation, Link } from 'react-router-dom';
 import { Briefcase, MapPin, Building, Clock, ExternalLink, Trash2, User as UserIcon } from 'lucide-react';
 import api from '../../utils/api';
-import toast from 'react-hot-toast';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
+import notify from '../../utils/notify';
 import { useAuth } from '../../contexts/AuthContext';
+import { useConfirm } from '../../contexts/ConfirmContext';
 import PostJobModal from '../../components/opportunities/PostJobModal';
 import UserAvatar from '../../components/UserAvatar';
 
 const CareerBoard = () => {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const location = useLocation();
   const [activeTab, setActiveTab] = useState('jobs');
   const [jobs, setJobs] = useState([]);
@@ -30,21 +33,27 @@ const CareerBoard = () => {
       const res = await api.get('/jobs', { params: { limit: 50 } });
       setJobs(res.data.jobs || []);
     } catch (error) {
-      toast.error('Failed to load opportunities');
+      notify.fromError(error, 'Failed to load opportunities.');
     } finally {
       setLoading(false);
     }
   };
 
   const handleDeleteJob = async (jobId) => {
-    if (!window.confirm('Are you sure you want to delete this posted opportunity?')) return;
+    const ok = await confirm({
+      title: 'Delete Opportunity',
+      description: 'Are you sure you want to delete this posted opportunity? This cannot be undone.',
+      confirmLabel: 'Delete Opportunity',
+      variant: 'danger',
+    });
+    if (!ok) return;
     setDeletingId(jobId);
     try {
       await api.delete(`/jobs/${jobId}`);
-      toast.success('Opportunity deleted successfully');
+      notify.success('Opportunity deleted successfully.');
       setJobs(prev => prev.filter(j => String(j._id || j.id) !== String(jobId)));
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to delete opportunity');
+      notify.fromError(error, 'Failed to delete opportunity.');
     } finally {
       setDeletingId(null);
     }
@@ -194,14 +203,26 @@ const CareerBoard = () => {
                         <span>{deletingId === jobId ? 'Deleting...' : 'Delete'}</span>
                       </button>
                     )}
-                    {job.applicationLink ? (
-                      <a href={job.applicationLink} target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto text-center bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 px-6 py-2 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors flex items-center justify-center gap-2">
+                    {getSafeExternalUrl(job.applicationLink) ? (
+                      <a href={getSafeExternalUrl(job.applicationLink)} target="_blank" rel="noopener noreferrer" className="w-full sm:w-auto text-center bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 px-6 py-2 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors flex items-center justify-center gap-2">
                         Apply External <ExternalLink className="w-4 h-4" />
                       </a>
-                    ) : (
-                      <a href={job.contactEmail ? `mailto:${job.contactEmail}?subject=${encodeURIComponent(`Application for ${job.title}`)}` : undefined} className="w-full sm:w-auto text-center bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 px-6 py-2 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
+                    ) : job.contactEmail ? (
+                      <a href={`mailto:${job.contactEmail}?subject=${encodeURIComponent(`Application for ${job.title}`)}`} className="w-full sm:w-auto text-center bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 px-6 py-2 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
                         Apply Now
                       </a>
+                    ) : posterId ? (
+                      <Link to={`/users/${posterId}`} className="w-full sm:w-auto text-center bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 px-6 py-2 rounded-lg font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
+                        Contact Poster
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => notify.info('Direct application link was not provided for this listing.')}
+                        className="w-full sm:w-auto text-center bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 px-6 py-2 rounded-lg font-medium transition-colors"
+                      >
+                        Listing Info Only
+                      </button>
                     )}
                   </div>
                 </div>

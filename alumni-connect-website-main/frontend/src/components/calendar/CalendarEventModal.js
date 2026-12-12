@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import GoogleCalendarBadge from './GoogleCalendarBadge';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
 
 export const CalendarEventModal = ({
   event,
@@ -97,15 +98,17 @@ export const CalendarEventModal = ({
                     </p>
                   </div>
                 </div>
-                <a
-                  href={meetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm whitespace-nowrap flex items-center gap-1.5 transition-all"
-                >
-                  <span>Join Meeting</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                {getSafeExternalUrl(meetUrl) && (
+                  <a
+                    href={getSafeExternalUrl(meetUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm whitespace-nowrap flex items-center gap-1.5 transition-all"
+                  >
+                    <span>Join Meeting</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
               </div>
             )}
 
@@ -157,11 +160,11 @@ export const CalendarEventModal = ({
             )}
 
             {/* External Web Link */}
-            {(event.htmlLink || event.externalLink) && (
+            {(getSafeExternalUrl(event.htmlLink) || getSafeExternalUrl(event.externalLink)) && (
               <div className="pt-2 flex flex-wrap gap-4">
-                {event.htmlLink && (
+                {getSafeExternalUrl(event.htmlLink) && (
                   <a
-                    href={event.htmlLink}
+                    href={getSafeExternalUrl(event.htmlLink)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-600 hover:text-primary-700 dark:text-primary-400"
@@ -170,9 +173,9 @@ export const CalendarEventModal = ({
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 )}
-                {event.externalLink && (
+                {getSafeExternalUrl(event.externalLink) && (
                   <a
-                    href={event.externalLink}
+                    href={getSafeExternalUrl(event.externalLink)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-600 hover:text-amber-700 dark:text-amber-400"

@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useGoogleCalendarStatus, useExportMentorshipSession } from '../hooks/useGoogleCalendar';
 import { api } from '../utils/api';
+import notify from '../utils/notify';
 import toast from 'react-hot-toast';
 import DefaultAvatar from '../components/DefaultAvatar';
 import UserAvatar from '../components/UserAvatar';
@@ -147,8 +148,9 @@ const DefaultMentorship = () => {
   };
 
   const confirmBooking = async () => {
+    if (loading) return;
     if (!selectedDate || !selectedTime) {
-      toast.error('Please select both a date and time slot.');
+      notify.warning('Please select both a date and time slot.');
       return;
     }
     
@@ -183,14 +185,14 @@ const DefaultMentorship = () => {
     if (socket) {
       const handleNewRequest = (data) => {
         if (activeTab === 'my-mentorships') fetchMentorships();
-        else toast.info('You have a new mentorship request!');
+        else notify.info('You have a new mentorship request!');
       };
       const handleStatusUpdate = (data) => {
         if (activeTab === 'my-mentorships') fetchMentorships();
-        else toast.info('Mentorship status updated');
+        else notify.info('Mentorship status updated.');
       };
       const handleSessionBooked = (data) => {
-        toast.info('New 1:1 session booked');
+        notify.info('New 1:1 session booked.');
       };
 
       socket.on('mentorship:new_request', handleNewRequest);
@@ -796,15 +798,19 @@ const DefaultMentorship = () => {
                         {user.role === 'alumni' && mentorship.status === 'pending' && (
                           <>
                             <button
+                              type="button"
+                              disabled={loading}
                               onClick={() => handleStatusUpdate(mentorship._id || mentorship.id, 'accepted')}
-                              className="flex items-center px-4 py-2 bg-green-500 hover:bg-green-600 text-white font-semibold rounded-xl transition-colors duration-300"
+                              className="flex items-center px-4 py-2 bg-green-500 hover:bg-green-600 text-white font-semibold rounded-xl transition-colors duration-300 disabled:opacity-50"
                             >
                               <CheckCircle className="w-4 h-4 mr-2" />
                               Accept
                             </button>
                             <button
+                              type="button"
+                              disabled={loading}
                               onClick={() => handleStatusUpdate(mentorship._id || mentorship.id, 'rejected')}
-                              className="flex items-center px-4 py-2 bg-red-500 hover:bg-red-600 text-white font-semibold rounded-xl transition-colors duration-300"
+                              className="flex items-center px-4 py-2 bg-red-500 hover:bg-red-600 text-white font-semibold rounded-xl transition-colors duration-300 disabled:opacity-50"
                             >
                               <XCircle className="w-4 h-4 mr-2" />
                               Decline
@@ -813,8 +819,10 @@ const DefaultMentorship = () => {
                         )}
                         {user.role === 'alumni' && (mentorship.status === 'accepted' || mentorship.status === 'active') && (
                           <button
+                            type="button"
+                            disabled={loading}
                             onClick={() => handleStatusUpdate(mentorship._id || mentorship.id, 'completed')}
-                            className="flex items-center px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white font-semibold rounded-xl transition-colors duration-300"
+                            className="flex items-center px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white font-semibold rounded-xl transition-colors duration-300 disabled:opacity-50"
                           >
                             <Target className="w-4 h-4 mr-2" />
                             Complete
@@ -1031,17 +1039,21 @@ const DefaultMentorship = () => {
             </div>
 
             <div className="p-6 border-t border-gray-100 dark:border-gray-700 flex gap-4">
-              <button 
+              <button
+                type="button"
+                disabled={loading}
                 onClick={() => setShowBookingModal(false)}
-                className="flex-1 py-3 px-4 font-semibold text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
+                className="flex-1 py-3 px-4 font-semibold text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors disabled:opacity-50"
               >
                 Cancel
               </button>
-              <button 
+              <button
+                type="button"
+                disabled={loading}
                 onClick={confirmBooking}
-                className="flex-1 py-3 px-4 font-semibold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 shadow-md shadow-indigo-500/20 transition-all"
+                className="flex-1 py-3 px-4 font-semibold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 shadow-md shadow-indigo-500/20 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                Confirm Booking
+                {loading ? 'Booking...' : 'Confirm Booking'}
               </button>
             </div>
           </motion.div>

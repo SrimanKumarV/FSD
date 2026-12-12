@@ -24,7 +24,9 @@ import {
   X
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import notify from '../utils/notify';
 import { useAuth } from '../contexts/AuthContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 import { api } from '../utils/api';
 import DefaultAvatar from '../components/DefaultAvatar';
 import UserAvatar from '../components/UserAvatar';
@@ -50,6 +52,7 @@ const postTypes = [
 
 const DefaultForum = () => {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const queryClient = useQueryClient();
   const location = useLocation();
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -61,7 +64,8 @@ const DefaultForum = () => {
     category: '',
     postType: '',
     sort: 'latest',
-    search: ''
+    search: '',
+    page: 1
   });
 
   useEffect(() => {
@@ -224,13 +228,22 @@ const DefaultForum = () => {
     }
   );
 
-  // Close post mutation
+  // Close / reopen post mutation
   const closePostMutation = useMutation(
-    (postId) => api.put(`/forum/${postId}/status`, { status: 'closed' }),
+    (arg) => {
+      const postId = typeof arg === 'object' ? arg.postId : arg;
+      const nextStatus = typeof arg === 'object' && arg.status ? arg.status : 'closed';
+      return api.put(`/forum/${postId}/status`, { status: nextStatus });
+    },
     {
-      onSuccess: () => {
+      onSuccess: (res, arg) => {
+        const nextStatus = typeof arg === 'object' && arg.status ? arg.status : 'closed';
         queryClient.invalidateQueries(['forum-posts']);
-        toast.success('Post closed successfully');
+        queryClient.invalidateQueries(['forum-feed']);
+        notify.success(nextStatus === 'active' ? 'Discussion reopened.' : 'Discussion closed.');
+      },
+      onError: (err) => {
+        notify.fromError(err, 'Failed to update discussion status.');
       }
     }
   );
@@ -300,18 +313,30 @@ const DefaultForum = () => {
     commentMutation.mutate({ postId, content });
   };
 
-  const handleClosePost = (postId) => {
-    closePostMutation.mutate(postId);
+  const handleClosePost = (postId, status = 'closed') => {
+    closePostMutation.mutate({ postId, status });
   };
 
-  const handleDeletePost = (postId) => {
-    if (window.confirm('Are you sure you want to delete this post? This action cannot be undone.')) {
+  const handleDeletePost = async (postId) => {
+    const ok = await confirm({
+      title: 'Delete Discussion Post',
+      description: 'Are you sure you want to delete this post and all of its replies? This action cannot be undone.',
+      confirmLabel: 'Delete Post',
+      variant: 'danger',
+    });
+    if (ok) {
       deletePostMutation.mutate(postId);
     }
   };
 
-  const handleDeleteComment = (postId, commentId) => {
-    if (window.confirm('Are you sure you want to delete this comment?')) {
+  const handleDeleteComment = async (postId, commentId) => {
+    const ok = await confirm({
+      title: 'Delete Comment',
+      description: 'Are you sure you want to permanently remove this comment?',
+      confirmLabel: 'Delete Comment',
+      variant: 'danger',
+    });
+    if (ok) {
       deleteCommentMutation.mutate({ postId, commentId });
     }
   };
@@ -319,18 +344,18 @@ const DefaultForum = () => {
   const handleSavePost = async (postId) => {
     try {
       await api.post(`/forum/${postId}/save`);
-      toast.success('Post saved status updated');
+      notify.success('Post saved status updated.');
     } catch (error) {
-      toast.error('Failed to save post');
+      notify.fromError(error, 'Failed to save post.');
     }
   };
 
   const handleReportPost = async (postId) => {
     try {
       await api.post(`/forum/${postId}/report`);
-      toast.success('Post reported to moderators');
+      notify.success('Post reported to moderators.');
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to report post');
+      notify.fromError(error, 'Failed to report post.');
     }
   };
 
@@ -561,8 +586,10 @@ const DefaultForum = () => {
               <div className="flex justify-center mt-6 pb-6">
                 <nav className="flex items-center space-x-2">
                   <button
+                    type="button"
                     disabled={!postsData.data.pagination.hasPrev}
-                    className="px-3 py-2 text-sm font-medium text-gray-500 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                    onClick={() => setFilters(prev => ({ ...prev, page: Math.max(1, (prev.page || 1) - 1) }))}
+                    className="px-3 py-2 text-sm font-medium text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Previous
                   </button>
@@ -570,8 +597,10 @@ const DefaultForum = () => {
                     Page {postsData.data.pagination.current} of {postsData.data.pagination.pages}
                   </span>
                   <button
+                    type="button"
                     disabled={!postsData.data.pagination.hasNext}
-                    className="px-3 py-2 text-sm font-medium text-gray-500 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                    onClick={() => setFilters(prev => ({ ...prev, page: (prev.page || 1) + 1 }))}
+                    className="px-3 py-2 text-sm font-medium text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Next
                   </button>
@@ -588,6 +617,7 @@ const DefaultForum = () => {
         <CreatePostModal
           onClose={() => setShowCreateModal(false)}
           onSubmit={handleCreatePost}
+          isSubmitting={createPostMutation.isLoading}
           categories={categories}
           postTypes={postTypes}
         />
@@ -599,6 +629,7 @@ const DefaultForum = () => {
           initialData={editingPost}
           onClose={() => setEditingPost(null)}
           onSubmit={handleUpdatePost}
+          isSubmitting={updatePostMutation.isLoading}
           categories={categories}
           postTypes={postTypes}
         />
@@ -816,7 +847,15 @@ const PostCard = ({ post, onLike, onClose, onDelete, onSelect, user, onEdit, isA
                       Close Discussion
                     </button>
                   ) : (
-                    <button className="w-full text-left px-4 py-2 text-sm text-green-600 hover:bg-green-50 dark:hover:bg-green-900/10 flex items-center transition-colors">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClose(post._id, 'active');
+                        setShowActions(false);
+                      }}
+                      className="w-full text-left px-4 py-2 text-sm text-green-600 hover:bg-green-50 dark:hover:bg-green-900/10 flex items-center transition-colors"
+                    >
                       <Unlock className="w-4 h-4 mr-3" />
                       Reopen Discussion
                     </button>
@@ -867,7 +906,7 @@ const PostCard = ({ post, onLike, onClose, onDelete, onSelect, user, onEdit, isA
 };
 
 // Create Post Modal Component
-const CreatePostModal = ({ onClose, onSubmit, categories, postTypes, initialData }) => {
+const CreatePostModal = ({ onClose, onSubmit, categories, postTypes, initialData, isSubmitting = false }) => {
   const [formData, setFormData] = useState({
     title: initialData?.title || '',
     content: initialData?.content || '',
@@ -1053,17 +1092,17 @@ const CreatePostModal = ({ onClose, onSubmit, categories, postTypes, initialData
             <button
               type="button"
               onClick={onClose}
-              disabled={uploadingMedia}
+              disabled={uploadingMedia || isSubmitting}
               className="px-4 py-2 text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={uploadingMedia}
+              disabled={uploadingMedia || isSubmitting}
               className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50"
             >
-              {uploadingMedia ? 'Uploading...' : (initialData ? 'Update Post' : 'Create Post')}
+              {uploadingMedia ? 'Uploading...' : isSubmitting ? (initialData ? 'Updating...' : 'Posting...') : (initialData ? 'Update Post' : 'Create Post')}
             </button>
           </div>
         </form>
@@ -1152,7 +1191,14 @@ const PostDetailModal = ({ post, onClose, onLike, onComment, user, isCommenting,
                             Close Discussion
                           </button>
                         ) : (
-                          <button className="w-full text-left px-4 py-2 text-sm text-green-600 hover:bg-green-50 dark:hover:bg-green-900/10 flex items-center transition-colors">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClosePost(post._id, 'active');
+                              setShowActions(false);
+                            }}
+                            className="w-full text-left px-4 py-2 text-sm text-green-600 hover:bg-green-50 dark:hover:bg-green-900/10 flex items-center transition-colors"
+                          >
                             <Unlock className="w-4 h-4 mr-3" />
                             Reopen Discussion
                           </button>

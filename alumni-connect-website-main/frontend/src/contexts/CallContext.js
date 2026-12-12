@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
-import toast from 'react-hot-toast';
+import notify from '../utils/notify';
 import { useSocket } from './SocketContext';
 import { useAuth } from './AuthContext';
 
@@ -237,7 +237,7 @@ export const CallProvider = ({ children }) => {
 
     const handleError = (data) => {
       console.error('[CallContext] Call error:', data.message);
-      alert(data.message || 'Call failed');
+      notify.error(data.message || 'Call could not be completed.');
       resetCall();
     };
 
@@ -267,7 +267,7 @@ export const CallProvider = ({ children }) => {
         if (isVideo) {
           stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
           isVideo = false;
-          toast && toast.error("Could not access camera. Starting audio call instead.");
+          notify.warning('Camera unavailable. Starting audio call instead.');
         } else {
           throw mediaErr;
         }
@@ -286,7 +286,7 @@ export const CallProvider = ({ children }) => {
       });
     } catch (err) {
       console.error('Failed to get local media:', err);
-      alert('Could not access microphone. Please check permissions.');
+      notify.error('Could not access microphone. Please check browser permissions.');
     }
   };
 
@@ -303,7 +303,7 @@ export const CallProvider = ({ children }) => {
         if (incCall.isVideo) {
           stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
           incCall.isVideo = false;
-          toast && toast.error("Could not access camera. Answering with audio only.");
+          notify.warning('Camera unavailable. Answering with audio only.');
         } else {
           throw mediaErr;
         }
@@ -319,7 +319,7 @@ export const CallProvider = ({ children }) => {
       });
     } catch (err) {
       console.error('Failed to get local media on answer:', err);
-      alert('Could not access microphone to answer the call. It may be in use by another tab or blocked by your browser.');
+      notify.error('Could not access microphone to answer the call. It may be blocked or in use.');
       rejectCall();
     }
   };

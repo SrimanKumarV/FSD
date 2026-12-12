@@ -2,13 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Check, Trash2, Calendar, Settings as SettingsIcon, AlertCircle, ExternalLink } from 'lucide-react';
 import { useGoogleCalendars, useUpdateGoogleCalendarSettings, useDisconnectGoogleCalendar } from '../../hooks/useGoogleCalendar';
-import toast from 'react-hot-toast';
+import { useConfirm } from '../../contexts/ConfirmContext';
+import notify from '../../utils/notify';
 
 export const CalendarSettings = ({
   isOpen,
   onClose,
   status
 }) => {
+  const confirm = useConfirm();
   const { data: calendars = [], isLoading: loadingCalendars, error: calendarsError } = useGoogleCalendars(isOpen && Boolean(status?.connected));
   const updateSettingsMutation = useUpdateGoogleCalendarSettings();
   const disconnectMutation = useDisconnectGoogleCalendar();
@@ -34,7 +36,7 @@ export const CalendarSettings = ({
   const toggleCalendar = (id) => {
     if (selectedIds.includes(id)) {
       if (selectedIds.length === 1) {
-        toast.error('At least one calendar must remain selected');
+        notify.warning('At least one calendar must remain selected.');
         return;
       }
       setSelectedIds(selectedIds.filter(cid => cid !== id));
@@ -52,7 +54,13 @@ export const CalendarSettings = ({
   };
 
   const handleDisconnect = async () => {
-    if (window.confirm('Are you sure you want to disconnect Google Calendar? Your synchronized events will be preserved or removed.')) {
+    const ok = await confirm({
+      title: 'Disconnect Google Calendar',
+      description: 'Are you sure you want to disconnect your Google Calendar? Automatic event synchronization will stop.',
+      confirmLabel: 'Disconnect',
+      variant: 'danger',
+    });
+    if (ok) {
       await disconnectMutation.mutateAsync();
       onClose();
     }

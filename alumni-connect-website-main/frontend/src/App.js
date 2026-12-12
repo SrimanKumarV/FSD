@@ -9,6 +9,7 @@ import { ProfileProvider } from './contexts/ProfileContext';
 import { SocketProvider } from './contexts/SocketContext';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { ThemeProvider } from './contexts/ThemeContext';
+import { ConfirmProvider } from './contexts/ConfirmContext';
 import { CallProvider } from './contexts/CallContext';
 import GlobalCallOverlay from './components/chat/VideoCallOverlay';
 import FloatingAIAssistant from './components/chat/FloatingAIAssistant';
@@ -235,7 +236,8 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <AuthProvider>
+        <ConfirmProvider>
+          <AuthProvider>
           <ProfileProvider>
             <SocketProvider>
               <NotificationProvider>
@@ -491,7 +493,7 @@ function App() {
                 </Suspense>
                 </ErrorBoundary>
                 
-                {/* Themed & Field-Anchored Toast Notifications */}
+                {/* Centralized SaaS Toast Notifications */}
                 <ThemedToaster />
                   </div>
                 </CallProvider>
@@ -501,6 +503,7 @@ function App() {
           </SocketProvider>
           </ProfileProvider>
       </AuthProvider>
+      </ConfirmProvider>
       </ThemeProvider>
     </QueryClientProvider>
   );

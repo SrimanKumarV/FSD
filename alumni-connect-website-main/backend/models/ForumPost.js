@@ -302,7 +302,7 @@ forumPostSchema.methods.deleteComment = function(commentId, userId) {
     throw new Error('Not authorized to delete this comment');
   }
   
-  comment.remove();
+  comment.deleteOne();
   return this.save();
 };
 

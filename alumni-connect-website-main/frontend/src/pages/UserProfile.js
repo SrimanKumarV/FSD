@@ -12,6 +12,7 @@ import {
   Heart, Eye
 } from 'lucide-react';
 import { api } from '../utils/api';
+import { getSafeExternalUrl } from '../utils/safeUrl';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import DefaultAvatar from '../components/DefaultAvatar';
@@ -53,7 +54,8 @@ const PlatformChip = ({ icon: Icon, label, value, sub, color, url }) => {
       {url && <ExternalLink className="w-3 h-3 text-slate-400 dark:text-slate-500 flex-shrink-0" />}
     </div>
   );
-  return url ? <a href={url} target="_blank" rel="noopener noreferrer">{inner}</a> : <div>{inner}</div>;
+  const safeChipUrl = getSafeExternalUrl(url);
+  return safeChipUrl ? <a href={safeChipUrl} target="_blank" rel="noopener noreferrer">{inner}</a> : <div>{inner}</div>;
 };
 
 // ── Score Ring ────────────────────────────────────────────────────────────────
@@ -658,10 +660,10 @@ const UserProfile = () => {
             <div className="rounded-2xl p-6 border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
               <h3 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-4">Links</h3>
               <div className="flex flex-wrap gap-3">
-                {targetUser.socialLinks.github && <a href={targetUser.socialLinks.github} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>GitHub</a>}
-                {targetUser.socialLinks.linkedin && <a href={targetUser.socialLinks.linkedin} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>LinkedIn</a>}
-                {targetUser.socialLinks.website && <a href={targetUser.socialLinks.website} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>Website</a>}
-                {targetUser.socialLinks.portfolio && <a href={targetUser.socialLinks.portfolio} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>Portfolio</a>}
+                {getSafeExternalUrl(targetUser.socialLinks.github) && <a href={getSafeExternalUrl(targetUser.socialLinks.github)} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>GitHub</a>}
+                {getSafeExternalUrl(targetUser.socialLinks.linkedin) && <a href={getSafeExternalUrl(targetUser.socialLinks.linkedin)} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>LinkedIn</a>}
+                {getSafeExternalUrl(targetUser.socialLinks.website) && <a href={getSafeExternalUrl(targetUser.socialLinks.website)} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>Website</a>}
+                {getSafeExternalUrl(targetUser.socialLinks.portfolio) && <a href={getSafeExternalUrl(targetUser.socialLinks.portfolio)} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"><ExternalLink className="w-3 h-3"/>Portfolio</a>}
               </div>
             </div>
           )}
@@ -853,8 +855,8 @@ const UserProfile = () => {
                   <div className="flex justify-between items-start mb-3">
                     <h3 className="text-lg font-bold text-slate-900 dark:text-white line-clamp-1">{project.title}</h3>
                     <div className="flex space-x-2">
-                      {project.githubLink && <a href={project.githubLink} target="_blank" rel="noopener noreferrer" className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"><Code className="w-4 h-4"/></a>}
-                      {project.liveLink && <a href={project.liveLink} target="_blank" rel="noopener noreferrer" className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"><ExternalLink className="w-4 h-4"/></a>}
+                      {getSafeExternalUrl(project.githubLink) && <a href={getSafeExternalUrl(project.githubLink)} target="_blank" rel="noopener noreferrer" className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"><Code className="w-4 h-4"/></a>}
+                      {getSafeExternalUrl(project.liveLink) && <a href={getSafeExternalUrl(project.liveLink)} target="_blank" rel="noopener noreferrer" className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"><ExternalLink className="w-4 h-4"/></a>}
                     </div>
                   </div>
                   <p className="text-slate-600 dark:text-slate-400 text-sm mb-4 line-clamp-3 flex-1">{project.description}</p>

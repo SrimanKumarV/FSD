@@ -290,7 +290,7 @@ contestSchema.virtual('timeUntilStart').get(function() {
 });
 
 // Pre-save middleware to update status based on dates
-contestSchema.pre('save', function(next) {
+contestSchema.pre('save', function() {
   const now = new Date();
   
   if (this.startDate <= now && this.endDate >= now) {
@@ -298,8 +298,6 @@ contestSchema.pre('save', function(next) {
   } else if (this.endDate < now) {
     this.status = 'completed';
   }
-  
-  next();
 });
 
 // Method to register participant

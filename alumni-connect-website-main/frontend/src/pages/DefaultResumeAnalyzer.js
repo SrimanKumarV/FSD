@@ -5,47 +5,64 @@ import {
   Target, Zap, FileSearch, ShieldCheck, ChevronRight, Star, StarHalf
 } from 'lucide-react';
 import api from '../utils/api';
+import notify from '../utils/notify';
+import { FormError } from '../components/ui/FormField';
 
 const ResumeAnalyzer = () => {
   const [file, setFile] = useState(null);
   const [jobDescription, setJobDescription] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [results, setResults] = useState(null);
+  const [fileError, setFileError] = useState('');
+  const [jobDescError, setJobDescError] = useState('');
   const fileInputRef = useRef(null);
+  const jobDescRef = useRef(null);
 
   const handleFileChange = (e) => {
     const selectedFile = e.target.files[0];
-    if (selectedFile && selectedFile.type === 'application/pdf') {
+    if (!selectedFile) return;
+    if (selectedFile.type === 'application/pdf') {
       setFile(selectedFile);
       setResults(null);
+      setFileError('');
     } else {
-      alert('Please upload a PDF file.');
+      setFileError('Please select a valid PDF document.');
+      notify.warning('Only PDF resumes are supported.');
     }
   };
 
   const handleDrop = (e) => {
     e.preventDefault();
     const droppedFile = e.dataTransfer.files[0];
-    if (droppedFile && droppedFile.type === 'application/pdf') {
+    if (!droppedFile) return;
+    if (droppedFile.type === 'application/pdf') {
       setFile(droppedFile);
       setResults(null);
+      setFileError('');
     } else {
-      alert('Please drop a PDF file.');
+      setFileError('Please drop a valid PDF document.');
+      notify.warning('Only PDF resumes are supported.');
     }
   };
 
   const analyzeResume = async () => {
+    if (isAnalyzing) return;
+    setFileError('');
+    setJobDescError('');
+
     if (!file) {
-      alert('Please upload a resume.');
+      setFileError('Please upload your resume (PDF) before starting analysis.');
+      notify.warning('Please upload a resume first.');
       return;
     }
     if (!jobDescription.trim()) {
-      alert('Please provide a job description for accurate analysis.');
+      setJobDescError('Please paste the target job description for accurate ATS matching.');
+      jobDescRef.current?.focus();
       return;
     }
-    
+
     setIsAnalyzing(true);
-    
+
     try {
       const formData = new FormData();
       formData.append('resume', file);
@@ -57,12 +74,12 @@ const ResumeAnalyzer = () => {
         },
         timeout: 60000 // Allow up to 60 seconds for AI processing
       });
-      
+
       setResults(response.data);
+      notify.success('Resume analysis complete.');
     } catch (error) {
       console.error('Error analyzing resume:', error);
-      const errorMessage = error.response?.data?.message || error.message || 'Failed to analyze resume. Please ensure backend is running or try again.';
-      alert(errorMessage);
+      notify.fromError(error, 'Failed to analyze resume. Please try again.');
     } finally {
       setIsAnalyzing(false);
     }
@@ -140,13 +157,19 @@ const ResumeAnalyzer = () => {
                 <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">{file.name}</h3>
                 <p className="text-sm text-slate-500 mb-6">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
                 <div className="flex gap-3">
-                  <button 
-                    onClick={() => setFile(null)}
-                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFile(null);
+                      setFileError('');
+                    }}
+                    disabled={isAnalyzing}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
                   >
                     Change File
                   </button>
-                  <button 
+                  <button
+                    type="button"
                     onClick={analyzeResume}
                     disabled={isAnalyzing}
                     className="px-6 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-lg shadow-indigo-500/30 transition-all flex items-center disabled:opacity-70"
@@ -162,27 +185,40 @@ const ResumeAnalyzer = () => {
                 </div>
                 <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">Drag & Drop your Resume</h3>
                 <p className="text-sm text-slate-500 mb-6">Supports PDF formats up to 5MB</p>
-                <button 
-                  onClick={() => fileInputRef.current.click()}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
                   className="px-6 py-3 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-bold hover:shadow-lg transition-all"
                 >
                   Browse Files
                 </button>
               </>
             )}
+            <FormError error={fileError} className="mt-4 justify-center" />
           </div>
 
-          <div className="bg-white dark:bg-slate-900 rounded-[2rem] p-6 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col gap-4">
-            <h4 className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Target className="w-5 h-5 text-indigo-500" /> Target Job Description
-            </h4>
+          <div className="bg-white dark:bg-slate-900 rounded-[2rem] p-6 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col gap-3">
+            <label htmlFor="target-job-desc" className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Target className="w-5 h-5 text-indigo-500" /> Target Job Description <span className="text-red-500">*</span>
+            </label>
             <p className="text-sm text-slate-500">Paste the job description here to analyze how well your resume matches the role.</p>
             <textarea
-              className="w-full h-40 p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all resize-none"
+              ref={jobDescRef}
+              id="target-job-desc"
+              aria-invalid={jobDescError ? 'true' : 'false'}
+              className={`w-full h-40 p-4 rounded-xl border bg-slate-50 dark:bg-slate-800/50 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 transition-all resize-none ${
+                jobDescError
+                  ? 'border-red-500 focus:ring-red-500'
+                  : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
+              }`}
               placeholder="Paste Job Description here..."
               value={jobDescription}
-              onChange={(e) => setJobDescription(e.target.value)}
+              onChange={(e) => {
+                setJobDescription(e.target.value);
+                if (jobDescError && e.target.value.trim()) setJobDescError('');
+              }}
             />
+            <FormError error={jobDescError} />
           </div>
 
           <div className="bg-white dark:bg-slate-900 rounded-[2rem] p-6 border border-slate-200 dark:border-slate-800 shadow-sm">

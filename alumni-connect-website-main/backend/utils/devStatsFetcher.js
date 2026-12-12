@@ -70,7 +70,7 @@ const cleanUsername = (input) => {
     const parts = str.split('/').filter(Boolean);
     str = parts[parts.length - 1] || '';
   }
-  return str.trim();
+  return str.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64).trim();
 };
 
 const parseCompactCount = (rawText) => {

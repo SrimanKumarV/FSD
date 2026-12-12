@@ -477,7 +477,7 @@ router.delete('/:id', protect, async (req, res) => {
       return res.status(400).json({ message: 'Cannot delete ongoing or completed contest' });
     }
 
-    await contest.remove();
+    await contest.deleteOne();
     res.json({ message: 'Contest deleted successfully' });
   } catch (error) {
     console.error('Error deleting contest:', error);

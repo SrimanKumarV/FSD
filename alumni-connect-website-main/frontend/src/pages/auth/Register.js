@@ -21,6 +21,7 @@ import AsyncSelect from 'react-select/async';
 import CreatableSelect from 'react-select/creatable';
 import { useTheme } from '../../contexts/ThemeContext';
 import api from '../../utils/api';
+import notify from '../../utils/notify';
 
 const COUNTRIES = [
   { code: 'IN', name: 'India', flag: '🇮🇳' },
@@ -266,8 +267,10 @@ const Register = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
+    if (isLoading) return;
+
     if (!validateForm()) {
+      notify.warning('Please review the highlighted fields before continuing.');
       return;
     }
 
@@ -849,6 +852,7 @@ const Register = () => {
                   />
                   <button
                     type="button"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
                     onClick={() => setShowPassword(!showPassword)}
                     className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
                   >
@@ -901,6 +905,7 @@ const Register = () => {
                   />
                   <button
                     type="button"
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                     className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
                   >

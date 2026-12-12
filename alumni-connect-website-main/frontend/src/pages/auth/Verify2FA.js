@@ -3,11 +3,12 @@ import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../../contexts/AuthContext';
 import { ShieldCheck, Mail, Smartphone, ArrowRight, CheckCircle } from 'lucide-react';
-import toast from 'react-hot-toast';
 import AnimatedOTP from '../../components/AnimatedOTP';
+import { FormError } from '../../components/ui/FormField';
 
 const Verify2FA = () => {
   const [otp, setOtp] = useState('');
+  const [otpError, setOtpError] = useState('');
   const [status, setStatus] = useState('idle'); // 'idle', 'loading', 'success', 'error'
   const [isLoading, setIsLoading] = useState(false);
   const [methodSent, setMethodSent] = useState('');
@@ -30,6 +31,8 @@ const Verify2FA = () => {
   }, [email, navigate, initialMethodSent]);
 
   const handleSendOtp = async (method) => {
+    if (isLoading) return;
+    setOtpError('');
     setIsLoading(true);
     try {
       const result = await send2FA(email, method);
@@ -44,9 +47,11 @@ const Verify2FA = () => {
 
   const handleVerify = async (e) => {
     e.preventDefault();
-    
+    if (isLoading) return;
+    setOtpError('');
+
     if (otp.length !== 6) {
-      toast.error('Please enter a valid 6-digit OTP');
+      setOtpError('Please enter the 6-digit verification code.');
       return;
     }
 
@@ -58,12 +63,14 @@ const Verify2FA = () => {
         setStatus('success');
         setTimeout(() => {
           navigate('/dashboard', { replace: true });
-        }, 1800);
+        }, 1200);
       } else {
         setStatus('error');
+        setOtpError(result?.error || 'Invalid or expired verification code.');
       }
     } catch (error) {
       setStatus('error');
+      setOtpError('Verification failed. Please check the code and try again.');
     } finally {
       setIsLoading(false);
     }
@@ -139,14 +146,18 @@ const Verify2FA = () => {
         </div>
 
         <form className="mt-8 space-y-6" onSubmit={handleVerify}>
-          <AnimatedOTP 
-            status={status} 
-            onChange={(val) => {
-              setOtp(val);
-              if (status === 'error') setStatus('idle');
-            }}
-            onClear={() => setOtp('')}
-          />
+          <div>
+            <AnimatedOTP
+              status={status}
+              onChange={(val) => {
+                setOtp(val);
+                if (status === 'error') setStatus('idle');
+                if (otpError) setOtpError('');
+              }}
+              onClear={() => setOtp('')}
+            />
+            <FormError error={otpError} className="justify-center mt-2" />
+          </div>
 
           <div className="relative pt-2">
             <AnimatePresence mode="wait">
@@ -192,8 +203,10 @@ const Verify2FA = () => {
           
           {availableMethods.length > 1 && (
             <button
+              type="button"
+              disabled={isLoading}
               onClick={() => setMethodSent('')}
-              className="font-medium text-gray-500 hover:text-gray-700 dark:text-gray-400"
+              className="font-medium text-gray-500 hover:text-gray-700 dark:text-gray-400 disabled:opacity-50"
             >
               Try another method
             </button>

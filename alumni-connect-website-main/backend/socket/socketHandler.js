@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Message = require('../models/Message');
+const ChatGroup = require('../models/ChatGroup');
 const Notification = require('../models/Notification');
 const { containsProfanity } = require('../utils/moderation');
 const { getBlockRelationship } = require('../utils/blockHelper');
@@ -293,17 +294,31 @@ module.exports = (io) => {
 
         const message = await Message.findById(messageId);
         if (!message) return;
+        const canReact = message.isGlobal ||
+          String(message.sender) === String(userId) ||
+          String(message.receiver) === String(userId);
+        if (!canReact && message.groupId) {
+          const grp = await ChatGroup.findById(message.groupId).select('admin members');
+          if (!grp || (String(grp.admin) !== String(userId) && !grp.members.some(m => String(m) === String(userId)))) {
+            return;
+          }
+        } else if (!canReact) {
+          return;
+        }
 
         await message.addReaction(userId, emoji);
         await message.populate('reactions.user', 'name');
 
-        io.to(message.receiver.toString());
         const reactionUpdate = {
           messageId: message._id,
           reactions: message.reactions
         };
 
-        io.to(receiverId).emit('message:reacted', reactionUpdate);
+        if (message.receiver) {
+          io.to(message.receiver.toString()).emit('message:reacted', reactionUpdate);
+        } else if (message.groupId) {
+          io.to(`group_${message.groupId}`).emit('message:reacted', reactionUpdate);
+        }
         io.to(userId).emit('message:reacted', reactionUpdate);
       } catch (error) {
         console.error('Reaction error:', error);
@@ -328,7 +343,11 @@ module.exports = (io) => {
           messageId: message._id
         };
 
-        io.to(receiverId).emit('message:unsent', unsendUpdate);
+        if (message.receiver) {
+          io.to(message.receiver.toString()).emit('message:unsent', unsendUpdate);
+        } else if (message.groupId) {
+          io.to(`group_${message.groupId}`).emit('message:unsent', unsendUpdate);
+        }
         io.to(userId).emit('message:unsent', unsendUpdate);
       } catch (error) {
         console.error('Unsend error:', error);
@@ -440,20 +459,40 @@ module.exports = (io) => {
     });
 
     // Handle join room (for group chats, events, etc.)
-    socket.on('room:join', (data) => {
-      const { roomId } = data;
-      
-      if (roomId) {
+    socket.on('room:join', async (data) => {
+      try {
+        const roomId = typeof data?.roomId === 'string' ? data.roomId.trim() : '';
+        if (!roomId) return;
+
+        // Authorize room membership: never allow joining another user's private room
+        if (/^[a-f\d]{24}$/i.test(roomId) && roomId !== String(userId)) {
+          socket.emit('room:error', { message: 'Not authorized to join private user room' });
+          return;
+        }
+        if (roomId.startsWith('group_')) {
+          const groupId = roomId.replace('group_', '');
+          const group = await ChatGroup.findById(groupId).select('admin members');
+          const isMember = group && (String(group.admin) === String(userId) || group.members.some(m => String(m) === String(userId)));
+          if (!isMember) {
+            socket.emit('room:error', { message: 'Not authorized to join this group room' });
+            return;
+          }
+        } else if (roomId !== String(userId) && roomId !== 'global') {
+          socket.emit('room:error', { message: 'Invalid or unauthorized room' });
+          return;
+        }
+
         socket.join(roomId);
         socket.emit('room:joined', { roomId, timestamp: new Date() });
-        
-        // Notify others in the room
+
         socket.to(roomId).emit('user:joined:room', {
           userId: userId,
           userName: userName,
           roomId: roomId,
           timestamp: new Date()
         });
+      } catch (err) {
+        console.error('Room join error:', err);
       }
     });
 
@@ -482,6 +521,10 @@ module.exports = (io) => {
 
         if (!roomId || !content) {
           socket.emit('room:message:error', { message: 'Room ID and content are required' });
+          return;
+        }
+        if (!socket.rooms.has(roomId)) {
+          socket.emit('room:message:error', { message: 'Join authorized room before sending messages' });
           return;
         }
 

@@ -1,5 +1,6 @@
 const cache = require('../utils/cache');
 const fetchWithTimeout = require('../utils/fetchWithTimeout');
+const escapeRegex = require('../utils/escapeRegex');
 const Job = require('../models/Job');
 const JobApplication = require('../models/JobApplication');
 const Notification = require('../models/Notification');
@@ -80,20 +81,21 @@ const getInternalJobs = async (filters) => {
 
   // Search query
   if (q) {
+    const safeQ = escapeRegex(String(q));
     query.$or = [
-      { title: { $regex: q, $options: 'i' } },
-      { description: { $regex: q, $options: 'i' } },
-      { company: { $regex: q, $options: 'i' } },
-      { skills: { $in: [new RegExp(q, 'i')] } }
+      { title: { $regex: safeQ, $options: 'i' } },
+      { description: { $regex: safeQ, $options: 'i' } },
+      { company: { $regex: safeQ, $options: 'i' } },
+      { skills: { $in: [new RegExp(safeQ, 'i')] } }
     ];
   }
 
   // Filters
   if (category) query.category = category;
-  if (location) query.location = { $regex: location, $options: 'i' };
+  if (location) query.location = { $regex: escapeRegex(String(location)), $options: 'i' };
   if (jobType) query.jobType = jobType;
   if (isRemote !== undefined) query.isRemote = isRemote === 'true';
-  if (company) query.company = { $regex: company, $options: 'i' };
+  if (company) query.company = { $regex: escapeRegex(String(company)), $options: 'i' };
   if (skills) {
     const skillArray = skills.split(',').map(skill => skill.trim());
     query.skills = { $in: skillArray };

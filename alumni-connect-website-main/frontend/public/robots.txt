@@ -1,0 +1,20 @@
+User-agent: *
+Allow: /
+Allow: /landing
+Allow: /help
+Allow: /faq
+Allow: /contact
+Allow: /privacy
+Allow: /terms
+Allow: /cookies
+
+Disallow: /dashboard
+Disallow: /profile
+Disallow: /settings
+Disallow: /chat
+Disallow: /admin
+Disallow: /admin-dashboard
+Disallow: /notifications
+Disallow: /users/
+
+Sitemap: https://alumnex-connect.onrender.com/sitemap.xml

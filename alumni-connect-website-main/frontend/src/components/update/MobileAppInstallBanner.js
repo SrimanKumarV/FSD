@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Download, X, Sparkles, Smartphone } from 'lucide-react';
 import { isAndroidApp } from '../../services/updateService';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
 
 const DISMISS_KEY = 'alumnex_apk_banner_dismissed_until';
 const DISMISS_DURATION_MS = 3 * 24 * 60 * 60 * 1000; // 3 days dismissal memory
@@ -111,7 +112,7 @@ const MobileAppInstallBanner = () => {
 
             <div className="flex items-center gap-2 mt-2.5">
               <a
-                href={downloadUrl}
+                href={getSafeExternalUrl(downloadUrl) || OFFICIAL_RELEASES_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs font-bold shadow-sm transition-all active:scale-95"

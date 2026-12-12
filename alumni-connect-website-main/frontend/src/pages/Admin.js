@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
+import { useConfirm } from '../contexts/ConfirmContext';
+import notify from '../utils/notify';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, BarChart, Bar, Legend } from 'recharts';
 import { 
@@ -54,6 +56,7 @@ const Admin = () => {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [selectedUser, setSelectedUser] = useState(null);
   const [showUserModal, setShowUserModal] = useState(false);
+  const [suspendPrompt, setSuspendPrompt] = useState(null); // { userId, reason }
   const [filters, setFilters] = useState({
     role: '',
     status: '',
@@ -156,12 +159,22 @@ const Admin = () => {
   };
 
   const handleSuspendUser = (userId, isSuspended) => {
-    let reason = '';
     if (isSuspended) {
-      reason = window.prompt("Please provide a reason for suspending this user:");
-      if (reason === null) return; // User cancelled
+      setSuspendPrompt({ userId, reason: '' });
+      return;
     }
-    suspendUserMutation.mutate({ userId, isSuspended, reason });
+    suspendUserMutation.mutate({ userId, isSuspended, reason: '' });
+  };
+
+  const confirmSuspendWithReason = (e) => {
+    e.preventDefault();
+    if (!suspendPrompt) return;
+    suspendUserMutation.mutate({
+      userId: suspendPrompt.userId,
+      isSuspended: true,
+      reason: suspendPrompt.reason.trim(),
+    });
+    setSuspendPrompt(null);
   };
 
   const handleUpdateUserRole = (userId, role) => {
@@ -303,6 +316,43 @@ const Admin = () => {
           onSuspendUser={handleSuspendUser}
           onUpdateRole={handleUpdateUserRole}
         />
+      )}
+
+      {/* Suspend Reason Modal */}
+      {suspendPrompt && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 dark:border-gray-700">
+            <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-2">Suspend User Account</h3>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+              Provide an optional moderation reason for suspending this user.
+            </p>
+            <form onSubmit={confirmSuspendWithReason} className="space-y-4">
+              <textarea
+                rows="3"
+                aria-label="Suspension reason"
+                value={suspendPrompt.reason}
+                onChange={(e) => setSuspendPrompt((p) => ({ ...p, reason: e.target.value }))}
+                placeholder="Reason for suspension..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white text-sm resize-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSuspendPrompt(null)}
+                  className="px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold"
+                >
+                  Suspend User
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -686,6 +736,7 @@ const UsersTab = ({ data, loading, filters, setFilters, onApproveUser, onSuspend
 const ContentModerationTab = () => {
   const queryClient = useQueryClient();
   const [activeModTab, setActiveModTab] = useState('jobs');
+  const [modReasonPrompt, setModReasonPrompt] = useState(null); // { type, id, action, reason }
   
   // Fetch flagged content
   const { data: moderationData, isLoading } = useQuery(
@@ -717,15 +768,17 @@ const ContentModerationTab = () => {
           };
         });
 
-        toast.success('Action applied successfully');
         return { prevData };
+      },
+      onSuccess: () => {
+        notify.success('Moderation action applied.');
       },
       onError: (error, variables, context) => {
         // Rollback on failure
         if (context?.prevData) {
           queryClient.setQueryData(['admin-moderation'], context.prevData);
         }
-        toast.error(error.response?.data?.message || 'Failed to apply action');
+        notify.fromError(error, 'Failed to apply moderation action.');
       },
       onSettled: () => {
         queryClient.invalidateQueries(['admin-moderation']);
@@ -734,12 +787,23 @@ const ContentModerationTab = () => {
   );
 
   const handleModerate = (type, id, action) => {
-    let reason = '';
     if (action === 'reject' || action === 'warn') {
-      reason = window.prompt(`Please provide a reason for this ${action}:`);
-      if (reason === null) return; // User cancelled
+      setModReasonPrompt({ type, id, action, reason: '' });
+      return;
     }
-    moderateMutation.mutate({ type, id, action, reason });
+    moderateMutation.mutate({ type, id, action, reason: '' });
+  };
+
+  const confirmModerationWithReason = (e) => {
+    e.preventDefault();
+    if (!modReasonPrompt) return;
+    moderateMutation.mutate({
+      type: modReasonPrompt.type,
+      id: modReasonPrompt.id,
+      action: modReasonPrompt.action,
+      reason: modReasonPrompt.reason.trim(),
+    });
+    setModReasonPrompt(null);
   };
 
   const modTabs = [
@@ -859,6 +923,45 @@ const ContentModerationTab = () => {
           )}
         </div>
       </motion.div>
+
+      {/* Moderation Reason Modal */}
+      {modReasonPrompt && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 dark:border-gray-700">
+            <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-2 capitalize">
+              Confirm {modReasonPrompt.action}
+            </h3>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+              Provide a clear reason for this moderation decision.
+            </p>
+            <form onSubmit={confirmModerationWithReason} className="space-y-4">
+              <textarea
+                rows="3"
+                aria-label="Moderation reason"
+                value={modReasonPrompt.reason}
+                onChange={(e) => setModReasonPrompt((p) => ({ ...p, reason: e.target.value }))}
+                placeholder={`Reason for ${modReasonPrompt.action}...`}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white text-sm resize-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModReasonPrompt(null)}
+                  className="px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold capitalize"
+                >
+                  {modReasonPrompt.action}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -866,6 +969,7 @@ const ContentModerationTab = () => {
 // System Settings Tab Component
 const SystemSettingsTab = () => {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [type, setType] = useState('announcement');
@@ -906,16 +1010,22 @@ const SystemSettingsTab = () => {
 
   const handleTriggerAll = async () => {
     const eligible = engagementData?.stats?.digestSubscribers || 0;
-    if (!window.confirm(`Trigger weekly engagement digest to all ${eligible} eligible users now? This will also register fresh activity with Brevo SMTP.`)) {
+    const ok = await confirm({
+      title: 'Send Weekly Engagement Digest',
+      description: `Send the weekly engagement digest now to all ${eligible} eligible subscribers via Brevo SMTP?`,
+      confirmLabel: 'Send Digest Now',
+      variant: 'warning',
+    });
+    if (!ok) {
       return;
     }
     setIsTriggering(true);
     try {
       const res = await api.post('/admin/trigger-weekly-engagement', { forceAll: true });
-      toast.success(res.data.message || 'Weekly engagement job completed!');
+      notify.success(res.data.message || 'Weekly engagement digest dispatched.');
       refetchEngagement();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to trigger weekly digest');
+      notify.fromError(err, 'Failed to trigger weekly digest.');
     } finally {
       setIsTriggering(false);
     }
@@ -1692,6 +1802,7 @@ const FeedbackAdminTab = ({ data, loading, page, setPage, status, setStatus, ref
 
 // ─── Help Desk Admin Tab ──────────────────────────────────────────────────────
 const HelpDeskAdminTab = ({ data, loading, page, setPage, status, setStatus, refetch, queryClient }) => {
+  const confirm = useConfirm();
   const [expanded, setExpanded] = useState(null);
   const [replies, setReplies] = useState({});
   const [updating, setUpdating] = useState(null);
@@ -1720,12 +1831,20 @@ const HelpDeskAdminTab = ({ data, loading, page, setPage, status, setStatus, ref
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Delete this ticket permanently?')) return;
+    const ok = await confirm({
+      title: 'Delete Support Ticket',
+      description: 'Delete this support ticket permanently? This action cannot be undone.',
+      confirmLabel: 'Delete Ticket',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/helpdesk/${id}`);
       queryClient.invalidateQueries(['admin-helpdesk']);
-      toast.success('Ticket deleted');
-    } catch { toast.error('Failed to delete'); }
+      notify.success('Ticket deleted.');
+    } catch (err) {
+      notify.fromError(err, 'Failed to delete ticket.');
+    }
   };
 
   const tickets = data?.data?.tickets || [];

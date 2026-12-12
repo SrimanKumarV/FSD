@@ -23,7 +23,9 @@ import {
   Ban
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import notify from '../utils/notify';
 import { api } from '../utils/api';
+import { getSafeExternalUrl } from '../utils/safeUrl';
 import UserAvatar from '../components/UserAvatar';
 import BlockUserModal from '../components/BlockUserModal';
 import { useNavigate } from 'react-router-dom';
@@ -58,6 +60,7 @@ const Profile = () => {
 
   const [newSkill, setNewSkill] = useState('');
   const [loading, setLoading] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [activeTab, setActiveTab] = useState('about');
   const [network, setNetwork] = useState({ followers: [], following: [] });
   const [networkLoading, setNetworkLoading] = useState(true);
@@ -75,7 +78,7 @@ const Profile = () => {
     uploadData.append('file', file);
 
     try {
-      setLoading(true);
+      setUploadingPhoto(true);
       const res = await api.post('/upload', uploadData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
@@ -83,10 +86,12 @@ const Profile = () => {
         ...prev,
         photo: res.data.url
       }));
+      notify.success('Profile photo uploaded. Save changes to apply.');
     } catch (error) {
-      console.error("Upload failed", error);
+      console.error('Upload failed', error);
+      notify.fromError(error, 'Failed to upload photo. Please try a smaller image.');
     } finally {
-      setLoading(false);
+      setUploadingPhoto(false);
     }
   };
 
@@ -251,15 +256,18 @@ const Profile = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading || uploadingPhoto) return;
     setLoading(true);
     try {
-      await updateUser(formData);
+      const mainRes = await updateUser(formData);
+      if (mainRes?.success === false) return;
       if (user.role === 'college') {
-        await updateUser({
+        const collegeRes = await updateUser({
           establishedYear: formData.establishedYear,
           accreditation: formData.accreditation,
           officialUrl: formData.officialUrl
         }, 'college');
+        if (collegeRes?.success === false) return;
       }
       setIsEditing(false);
     } catch (error) {
@@ -746,22 +754,15 @@ const Profile = () => {
               <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-6 border border-gray-100 dark:border-gray-700">
                 <h3 className="text-sm font-bold text-gray-500 uppercase tracking-widest mb-4">Links</h3>
                 <div className="flex flex-wrap gap-4">
-                  {user.socialLinks.github && <a href={user.socialLinks.github} target="_blank" rel="noopener noreferrer" className="text-gray-600 dark:text-gray-400 hover:text-primary dark:hover:text-primary transition-colors flex items-center gap-2"><Github className="w-5 h-5"/> GitHub</a>}
-                  {user.socialLinks.linkedin && <a href={user.socialLinks.linkedin} target="_blank" rel="noopener noreferrer" className="text-gray-600 dark:text-gray-400 hover:text-primary dark:hover:text-primary transition-colors flex items-center gap-2"><Linkedin className="w-5 h-5"/> LinkedIn</a>}
-                  {user.socialLinks.twitter && <a href={user.socialLinks.twitter} target="_blank" rel="noopener noreferrer" className="text-gray-600 dark:text-gray-400 hover:text-primary dark:hover:text-primary transition-colors flex items-center gap-2"><Twitter className="w-5 h-5"/> Twitter</a>}
-                  {user.socialLinks.website && <a href={user.socialLinks.website} target="_blank" rel="noopener noreferrer" className="text-gray-600 dark:text-gray-400 hover:text-primary dark:hover:text-primary transition-colors flex items-center gap-2"><Globe className="w-5 h-5"/> Website</a>}
-                  {user.socialLinks.portfolio && <a href={user.socialLinks.portfolio} target="_blank" rel="noopener noreferrer" className="text-gray-600 dark:text-gray-400 hover:text-primary dark:hover:text-primary transition-colors flex items-center gap-2"><FileText className="w-5 h-5"/> Portfolio</a>}
+                  {getSafeExternalUrl(user.socialLinks.github) && <a href={getSafeExternalUrl(user.socialLinks.github)} target="_blank" rel="noopener noreferrer" className="text-gray-600 dark:text-gray-400 hover:text-primary dark:hover:text-primary transition-colors flex items-center gap-2"><Github className="w-5 h-5"/> GitHub</a>}
+                  {getSafeExternalUrl(user.socialLinks.linkedin) && <a href={getSafeExternalUrl(user.socialLinks.linkedin)} target="_blank" rel="noopener noreferrer" className="text-gray-600 dark:text-gray-400 hover:text-primary dark:hover:text-primary transition-colors flex items-center gap-2"><Linkedin className="w-5 h-5"/> LinkedIn</a>}
+                  {getSafeExternalUrl(user.socialLinks.twitter) && <a href={getSafeExternalUrl(user.socialLinks.twitter)} target="_blank" rel="noopener noreferrer" className="text-gray-600 dark:text-gray-400 hover:text-primary dark:hover:text-primary transition-colors flex items-center gap-2"><Twitter className="w-5 h-5"/> Twitter</a>}
+                  {getSafeExternalUrl(user.socialLinks.website) && <a href={getSafeExternalUrl(user.socialLinks.website)} target="_blank" rel="noopener noreferrer" className="text-gray-600 dark:text-gray-400 hover:text-primary dark:hover:text-primary transition-colors flex items-center gap-2"><Globe className="w-5 h-5"/> Website</a>}
+                  {getSafeExternalUrl(user.socialLinks.portfolio) && <a href={getSafeExternalUrl(user.socialLinks.portfolio)} target="_blank" rel="noopener noreferrer" className="text-gray-600 dark:text-gray-400 hover:text-primary dark:hover:text-primary transition-colors flex items-center gap-2"><FileText className="w-5 h-5"/> Portfolio</a>}
                 </div>
               </div>
             )}
 
-            {user.socialLinks?.github && (
-              <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-6 border border-gray-100 dark:border-gray-700 mt-6">
-                <h3 className="text-sm font-bold text-gray-500 uppercase tracking-widest mb-4">GitHub Overview</h3>
-              </div>
-            )}
-
-            {(!user.skills?.length && !(user.role === 'alumni' && (user.alumniInfo?.company || user.alumniInfo?.position)) && !(user.socialLinks && Object.values(user.socialLinks).some(Boolean))) && (
               <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-8 border border-gray-100 dark:border-gray-700 text-center">
                 <p className="text-gray-500 dark:text-gray-400 mb-4">You haven't added any details to your about section yet.</p>
                 <button
@@ -962,8 +963,8 @@ const Profile = () => {
                     <div className="flex justify-between items-start mb-3">
                       <h4 className="text-lg font-bold text-gray-900 dark:text-white line-clamp-1">{project.title}</h4>
                       <div className="flex space-x-2">
-                        {project.githubLink && <a href={project.githubLink} target="_blank" rel="noopener noreferrer" className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white transition-colors"><Code className="w-4 h-4"/></a>}
-                        {project.liveLink && <a href={project.liveLink} target="_blank" rel="noopener noreferrer" className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white transition-colors"><ExternalLink className="w-4 h-4"/></a>}
+                        {getSafeExternalUrl(project.githubLink) && <a href={getSafeExternalUrl(project.githubLink)} target="_blank" rel="noopener noreferrer" className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white transition-colors"><Code className="w-4 h-4"/></a>}
+                        {getSafeExternalUrl(project.liveLink) && <a href={getSafeExternalUrl(project.liveLink)} target="_blank" rel="noopener noreferrer" className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white transition-colors"><ExternalLink className="w-4 h-4"/></a>}
                       </div>
                     </div>
                     <p className="text-gray-600 dark:text-gray-300 text-sm mb-4 line-clamp-3 flex-1">{project.description}</p>

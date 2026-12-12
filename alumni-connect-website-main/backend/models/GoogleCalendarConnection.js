@@ -95,7 +95,7 @@ googleCalendarConnectionSchema.index({ 'watchChannels.channelId': 1 });
 /**
  * Encrypt tokens before saving
  */
-googleCalendarConnectionSchema.pre('save', function (next) {
+googleCalendarConnectionSchema.pre('save', function () {
   if (this.isModified('accessToken') && this.accessToken) {
     if (!this.accessToken.includes(':')) {
       this.accessToken = encrypt(this.accessToken);
@@ -106,7 +106,6 @@ googleCalendarConnectionSchema.pre('save', function (next) {
       this.refreshToken = encrypt(this.refreshToken);
     }
   }
-  next();
 });
 
 /**

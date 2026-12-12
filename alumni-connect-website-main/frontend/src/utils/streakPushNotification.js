@@ -3,6 +3,7 @@
  * Manages Service Worker registration and triggers native push notifications
  * when an active streak is within 3 hours of day-boundary reset.
  */
+import notify from './notify';
 
 export const registerServiceWorker = async () => {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
@@ -139,7 +140,7 @@ export const checkAndTriggerStreakPushNotification = async (activity, timezone =
 export const sendTestStreakNotification = async () => {
   const permission = await requestPushPermission();
   if (permission !== 'granted') {
-    alert('Please grant notification permission in your browser to enable streak alerts.');
+    notify.warning('Please grant notification permission in your browser to enable streak alerts.');
     return false;
   }
 

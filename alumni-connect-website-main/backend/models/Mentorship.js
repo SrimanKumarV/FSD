@@ -201,7 +201,7 @@ mentorshipSchema.virtual('isCompleted').get(function() {
 });
 
 // Pre-save middleware to update status history
-mentorshipSchema.pre('save', function(next) {
+mentorshipSchema.pre('save', function() {
   if (this.isModified('status')) {
     this.statusHistory.push({
       status: this.status,
@@ -209,7 +209,6 @@ mentorshipSchema.pre('save', function(next) {
       timestamp: new Date()
     });
   }
-  next();
 });
 
 // Method to update status

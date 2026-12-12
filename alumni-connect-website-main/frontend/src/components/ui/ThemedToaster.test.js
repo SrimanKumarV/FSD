@@ -3,6 +3,7 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import toast from 'react-hot-toast';
 import ThemedToaster from './ThemedToaster';
+import notify from '../../utils/notify';
 
 const mockUseTheme = jest.fn();
 
@@ -10,73 +11,80 @@ jest.mock('../../contexts/ThemeContext', () => ({
   useTheme: () => mockUseTheme(),
 }));
 
-describe('ThemedToaster Light/Dark & Field-Anchored Confirmations', () => {
+describe('ThemedToaster & Centralized Notify Architecture', () => {
+  beforeAll(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: jest.fn().mockImplementation((query) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: jest.fn(),
+        removeListener: jest.fn(),
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+        dispatchEvent: jest.fn(),
+      })),
+    });
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
-    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
-    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    act(() => {
+      toast.remove();
+    });
   });
 
-  test('anchors confirmation bubble near clicked field in light mode with light theme palette', () => {
-    mockUseTheme.mockReturnValue({ theme: 'designcode-light', isDark: false });
+  test('renders top-right toast notifications in light mode with dismiss button', () => {
+    mockUseTheme.mockReturnValue({ theme: 'light', isDark: false });
 
-    render(
-      <div>
-        <button type="button">Save Profile</button>
-        <ThemedToaster />
-      </div>
-    );
+    render(<ThemedToaster />);
 
-    const button = screen.getByRole('button', { name: 'Save Profile' });
-    button.getBoundingClientRect = () => ({
-      top: 320,
-      bottom: 360,
-      left: 240,
-      right: 360,
-      width: 120,
-      height: 40,
-    });
-
-    fireEvent.pointerDown(button);
     act(() => {
-      toast.success('Profile saved successfully');
+      notify.success('Profile updated successfully.');
     });
 
     const notice = screen.getByRole('status');
-    expect(notice).toHaveTextContent('Profile saved successfully');
+    expect(notice).toHaveTextContent('Profile updated successfully.');
     expect(notice).toHaveAttribute('data-theme-mode', 'light');
-    expect(notice.style.color).toBe('rgb(15, 23, 42)');
-    expect(parseFloat(notice.style.top)).toBeGreaterThanOrEqual(360);
+    expect(notice).toHaveAttribute('data-toast-variant', 'success');
+
+    const dismissBtn = screen.getByRole('button', { name: 'Dismiss notification' });
+    expect(dismissBtn).toBeInTheDocument();
   });
 
-  test('renders anchored confirmation bubble with dark theme palette when isDark is true', () => {
-    mockUseTheme.mockReturnValue({ theme: 'designcode-dark', isDark: true });
+  test('renders assertive alert notifications for error and warning variants in dark mode', () => {
+    mockUseTheme.mockReturnValue({ theme: 'dark', isDark: true });
 
-    render(
-      <div>
-        <input aria-label="Phone input" />
-        <ThemedToaster />
-      </div>
-    );
+    render(<ThemedToaster />);
 
-    const input = screen.getByLabelText('Phone input');
-    input.getBoundingClientRect = () => ({
-      top: 400,
-      bottom: 440,
-      left: 180,
-      right: 380,
-      width: 200,
-      height: 40,
-    });
-
-    fireEvent.focusIn(input);
     act(() => {
-      toast.error('Please enter a valid phone number');
+      notify.error('Unable to save changes.');
+      notify.warning('Your session will expire soon.');
     });
 
-    const notice = screen.getByRole('status');
-    expect(notice).toHaveTextContent('Please enter a valid phone number');
-    expect(notice).toHaveAttribute('data-theme-mode', 'dark');
-    expect(notice.style.color).toBe('rgb(248, 250, 252)');
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toHaveAttribute('data-theme-mode', 'dark');
+    expect(alerts.some((el) => el.textContent.includes('Unable to save changes.'))).toBe(true);
+    expect(alerts.some((el) => el.textContent.includes('Your session will expire soon.'))).toBe(true);
+  });
+
+  test('deduplicates rapid identical notifications and skips errors already handled by api interceptor', () => {
+    mockUseTheme.mockReturnValue({ theme: 'light', isDark: false });
+
+    render(<ThemedToaster />);
+
+    act(() => {
+      notify.info('Draft saved locally.');
+      notify.info('Draft saved locally.');
+      notify.fromError({ _userNotified: true, response: { data: { message: 'Internal failure' } } }, 'Fallback');
+    });
+
+    const statuses = screen.getAllByRole('status');
+    expect(statuses).toHaveLength(1);
+    expect(screen.queryByText('Internal failure')).toBeNull();
+    expect(screen.queryByText('Fallback')).toBeNull();
   });
 });

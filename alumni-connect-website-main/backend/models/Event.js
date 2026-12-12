@@ -257,7 +257,7 @@ eventSchema.virtual('timeUntilStart').get(function() {
 });
 
 // Pre-save middleware to update status based on dates
-eventSchema.pre('save', function(next) {
+eventSchema.pre('save', function() {
   const now = new Date();
   
   if (this.startDate <= now && this.endDate >= now) {
@@ -265,8 +265,6 @@ eventSchema.pre('save', function(next) {
   } else if (this.endDate < now) {
     this.status = 'completed';
   }
-  
-  next();
 });
 
 // Method to increment views

@@ -3,6 +3,7 @@ import { useQuery } from 'react-query';
 import { Search, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Calendar as CalendarIcon, MapPin, Plus, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { api } from '../utils/api';
+import { getSafeExternalUrl } from '../utils/safeUrl';
 import PlatformIcon from '../components/PlatformIcon';
 import { useAuth } from '../contexts/AuthContext';
 import { useGoogleCalendarStatus, useExportAlumnexEvent } from '../hooks/useGoogleCalendar';
@@ -276,8 +277,8 @@ const DefaultEvents = () => {
                               <CalendarIcon className="w-3.5 h-3.5 mr-1.5 text-indigo-500" />
                               <span>{c.isEvent && isCalendarConnected ? 'Add to Google Calendar' : 'Add to Calendar'}</span>
                             </button>
-                            {c.externalLink && (
-                              <a href={c.externalLink} target="_blank" rel="noreferrer" className="text-slate-400 dark:text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+                            {getSafeExternalUrl(c.externalLink) && (
+                              <a href={getSafeExternalUrl(c.externalLink)} target="_blank" rel="noopener noreferrer" className="text-slate-400 dark:text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
                                 <ExternalLink className="w-4 h-4" />
                               </a>
                             )}
@@ -332,11 +333,11 @@ const DefaultEvents = () => {
                     </div>
                     <div className="space-y-1.5 overflow-y-auto flex-1 custom-scrollbar min-h-0 pr-1">
                       {dayItems.slice(0, 4).map(c => (
-                        <a 
-                          key={c._id || Math.random()} 
-                          href={c.externalLink || '#'} 
-                          target={c.externalLink ? "_blank" : "_self"} 
-                          rel="noreferrer"
+                        <a
+                          key={c._id || Math.random()}
+                          href={getSafeExternalUrl(c.externalLink) || '#'}
+                          target={getSafeExternalUrl(c.externalLink) ? '_blank' : '_self'}
+                          rel="noopener noreferrer"
                           className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700/50 shadow-sm transition-colors"
                         >
                           {c.isEvent ? (

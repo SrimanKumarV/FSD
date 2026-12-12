@@ -1,13 +1,32 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const Business = require('../models/Business');
 const auth = require('../middleware/auth');
+
+const cleanText = (val, maxLen = 500) => {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+};
+
+const isSafeUrl = (val) => {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('/')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
 
 // Get all businesses
 router.get('/', async (req, res) => {
   try {
     const businesses = await Business.find()
-      .populate('founder', 'name email profilePicture')
+      .populate('founder', 'name profilePicture role')
       .sort({ createdAt: -1 });
     res.json({ businesses });
   } catch (error) {
@@ -21,17 +40,30 @@ router.post('/', auth.protect, async (req, res) => {
   try {
     const { name, industry, location, stage, description, logo, website, hiring, tags } = req.body;
 
+    const cleanName = cleanText(name, 150);
+    const cleanIndustry = cleanText(industry, 100);
+    const cleanDescription = cleanText(description, 4000);
+    if (!cleanName || !cleanIndustry || !cleanDescription) {
+      return res.status(400).json({ message: 'Name, industry, and description are required' });
+    }
+    if ((website !== undefined && !isSafeUrl(website)) || (logo !== undefined && !isSafeUrl(logo))) {
+      return res.status(400).json({ message: 'Website and logo must be valid http/https URLs' });
+    }
+    const safeTags = Array.isArray(tags)
+      ? tags.filter(t => typeof t === 'string').map(t => t.trim().slice(0, 40)).filter(Boolean).slice(0, 20)
+      : [];
+
     const business = new Business({
-      name,
+      name: cleanName,
       founder: req.user.id,
-      industry,
-      location,
-      stage,
-      description,
-      logo,
-      website,
-      hiring,
-      tags
+      industry: cleanIndustry,
+      location: cleanText(location, 120),
+      stage: cleanText(stage, 60),
+      description: cleanDescription,
+      logo: typeof logo === 'string' ? logo.trim().slice(0, 1000) : '',
+      website: typeof website === 'string' ? website.trim().slice(0, 1000) : '',
+      hiring: Boolean(hiring),
+      tags: safeTags
     });
 
     await business.save();
@@ -45,8 +77,12 @@ router.post('/', auth.protect, async (req, res) => {
 // View a business
 router.get('/:id', async (req, res) => {
   try {
-    const business = await Business.findById(String(req.params.id))
-      .populate('founder', 'name email profilePicture');
+    const id = String(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid business ID' });
+    }
+    const business = await Business.findById(id)
+      .populate('founder', 'name profilePicture role');
     
     if (!business) {
       return res.status(404).json({ message: 'Business not found' });
@@ -66,7 +102,11 @@ router.get('/:id', async (req, res) => {
 // Update a business
 router.put('/:id', auth.protect, async (req, res) => {
   try {
-    const business = await Business.findById(String(req.params.id));
+    const id = String(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid business ID' });
+    }
+    const business = await Business.findById(id);
     if (!business) {
       return res.status(404).json({ message: 'Business not found' });
     }
@@ -77,16 +117,21 @@ router.put('/:id', auth.protect, async (req, res) => {
     }
 
     const { name, industry, location, stage, description, logo, website, hiring, tags } = req.body;
-    
-    business.name = name || business.name;
-    business.industry = industry || business.industry;
-    business.location = location || business.location;
-    business.stage = stage || business.stage;
-    business.description = description || business.description;
-    business.logo = logo !== undefined ? logo : business.logo;
-    business.website = website !== undefined ? website : business.website;
-    business.hiring = hiring !== undefined ? hiring : business.hiring;
-    business.tags = tags || business.tags;
+    if ((website !== undefined && !isSafeUrl(website)) || (logo !== undefined && !isSafeUrl(logo))) {
+      return res.status(400).json({ message: 'Website and logo must be valid http/https URLs' });
+    }
+
+    if (typeof name === 'string' && name.trim()) business.name = name.trim().slice(0, 150);
+    if (typeof industry === 'string' && industry.trim()) business.industry = industry.trim().slice(0, 100);
+    if (typeof location === 'string') business.location = location.trim().slice(0, 120);
+    if (typeof stage === 'string') business.stage = stage.trim().slice(0, 60);
+    if (typeof description === 'string' && description.trim()) business.description = description.trim().slice(0, 4000);
+    if (logo !== undefined) business.logo = String(logo).trim().slice(0, 1000);
+    if (website !== undefined) business.website = String(website).trim().slice(0, 1000);
+    if (hiring !== undefined) business.hiring = Boolean(hiring);
+    if (Array.isArray(tags)) {
+      business.tags = tags.filter(t => typeof t === 'string').map(t => t.trim().slice(0, 40)).filter(Boolean).slice(0, 20);
+    }
 
     await business.save();
     res.json({ message: 'Business updated successfully', business });
@@ -99,7 +144,11 @@ router.put('/:id', auth.protect, async (req, res) => {
 // Delete a business
 router.delete('/:id', auth.protect, async (req, res) => {
   try {
-    const business = await Business.findById(String(req.params.id));
+    const id = String(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid business ID' });
+    }
+    const business = await Business.findById(id);
     if (!business) {
       return res.status(404).json({ message: 'Business not found' });
     }

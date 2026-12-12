@@ -126,7 +126,7 @@ router.delete('/:id', protect, admin, async (req, res) => {
     const task = await Task.findById(String(req.params.id));
     if (!task) return res.status(404).json({ message: 'Task not found' });
     
-    await task.remove();
+    await task.deleteOne();
     
     // Also remove this task from all users' completedTasks
     await User.updateMany(

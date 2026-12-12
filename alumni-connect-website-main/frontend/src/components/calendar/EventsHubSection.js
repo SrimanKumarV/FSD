@@ -13,10 +13,12 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { api } from '../../utils/api';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
 import PlatformIcon from '../PlatformIcon';
 import { useAuth } from '../../contexts/AuthContext';
+import { useConfirm } from '../../contexts/ConfirmContext';
 import { useExportAlumnexEvent } from '../../hooks/useGoogleCalendar';
-import toast from 'react-hot-toast';
+import notify from '../../utils/notify';
 
 const getPlatformColor = (platform) => {
   const p = platform?.toLowerCase() || '';
@@ -175,18 +177,21 @@ export const CodingContestsPanel = ({ contests = [], search = '', isLoading = fa
                   <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-gray-200/70 dark:border-gray-700/60">
                     <button
                       type="button"
-                      onClick={() => window.open(getGoogleCalendarUrl(c), '_blank', 'noreferrer')}
+                      onClick={() => {
+                        const safeCalUrl = getSafeExternalUrl(getGoogleCalendarUrl(c));
+                        if (safeCalUrl) window.open(safeCalUrl, '_blank', 'noopener,noreferrer');
+                      }}
                       className="inline-flex items-center text-xs font-semibold text-amber-700 dark:text-amber-400 hover:text-amber-800 dark:hover:text-amber-300 transition-colors"
                     >
                       <CalendarIcon className="w-3.5 h-3.5 mr-1.5" />
                       <span>Add to Calendar</span>
                     </button>
 
-                    {c.externalLink && (
+                    {getSafeExternalUrl(c.externalLink) && (
                       <a
-                        href={c.externalLink}
+                        href={getSafeExternalUrl(c.externalLink)}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-semibold text-gray-600 dark:text-gray-300 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
                       >
                         <span>Open</span>
@@ -212,6 +217,7 @@ export const CommunityEventsPanel = ({
   onRefreshEvents
 }) => {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const exportAlumnexEventMutation = useExportAlumnexEvent();
   const [busyEventId, setBusyEventId] = useState(null);
   const currentUserId = user?._id || user?.id;
@@ -241,28 +247,34 @@ export const CommunityEventsPanel = ({
     try {
       if (isRegistered) {
         await api.delete(`/events/${eventItem._id}/register`);
-        toast.success('Registration cancelled');
+        notify.info('Event registration cancelled.');
       } else {
         await api.post(`/events/${eventItem._id}/register`);
-        toast.success('Registered for event!');
+        notify.success('Registered for event.');
       }
       if (onRefreshEvents) await onRefreshEvents();
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to update registration');
+      notify.fromError(error, 'Failed to update registration.');
     } finally {
       setBusyEventId(null);
     }
   };
 
   const handleDeleteEvent = async (eventId) => {
-    if (!window.confirm('Are you sure you want to delete this community event?')) return;
+    const ok = await confirm({
+      title: 'Delete Community Event',
+      description: 'Are you sure you want to delete this community event? This action cannot be undone.',
+      confirmLabel: 'Delete Event',
+      variant: 'danger',
+    });
+    if (!ok) return;
     setBusyEventId(eventId);
     try {
       await api.delete(`/events/${eventId}`);
-      toast.success('Event deleted successfully');
+      notify.success('Event deleted successfully.');
       if (onRefreshEvents) await onRefreshEvents();
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to delete event');
+      notify.fromError(error, 'Failed to delete event.');
     } finally {
       setBusyEventId(null);
     }
@@ -446,10 +458,15 @@ export const CreateCommunityEventModal = ({ isOpen, onClose, onCreated }) => {
 
   const handleCreateEvent = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    if (formData.startDate && formData.endDate && new Date(formData.endDate) <= new Date(formData.startDate)) {
+      notify.warning('Event end time must be after start time.');
+      return;
+    }
     setIsSubmitting(true);
     try {
       await api.post('/events', formData);
-      toast.success('Event created successfully!');
+      notify.success('Event created successfully.');
       setFormData({
         title: '',
         description: '',
@@ -467,7 +484,11 @@ export const CreateCommunityEventModal = ({ isOpen, onClose, onCreated }) => {
       onClose();
     } catch (error) {
       const firstErr = error.response?.data?.errors?.[0]?.msg;
-      toast.error(firstErr || error.response?.data?.message || 'Failed to create event');
+      if (firstErr) {
+        notify.error(firstErr);
+      } else {
+        notify.fromError(error, 'Failed to create event.');
+      }
     } finally {
       setIsSubmitting(false);
     }

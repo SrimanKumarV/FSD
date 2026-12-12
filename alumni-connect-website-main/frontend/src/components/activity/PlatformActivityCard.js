@@ -1,6 +1,7 @@
 import React from 'react';
 import { ExternalLink, RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck, Flame } from 'lucide-react';
 import PlatformIcon from '../PlatformIcon';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
 
 const PlatformActivityCard = ({ platform = {}, onRefresh, isRefreshing = false }) => {
   const isConnected = platform?.connected && (platform?.status === 'connected' || platform?.status === undefined);
@@ -76,10 +77,10 @@ const PlatformActivityCard = ({ platform = {}, onRefresh, isRefreshing = false }
             </div>
           )}
 
-          {platform.profileUrl && (
+          {getSafeExternalUrl(platform.profileUrl) && (
             <div>
               <a
-                href={platform.profileUrl}
+                href={getSafeExternalUrl(platform.profileUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-bold hover:underline"

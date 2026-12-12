@@ -10,6 +10,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import CalendarHeatmap from 'react-calendar-heatmap';
 import 'react-calendar-heatmap/dist/styles.css';
 import { api } from '../utils/api';
+import { getSafeExternalUrl } from '../utils/safeUrl';
 import { useAuth } from '../contexts/AuthContext';
 import UserAvatar from '../components/UserAvatar';
 import {
@@ -274,8 +275,8 @@ const PlatformHeader = ({ label, username, icon: Icon, color, url, isLinked }) =
         {username && <p className="text-xs text-gray-500 dark:text-slate-400">@{username}</p>}
       </div>
     </div>
-    {url && (
-      <a href={url} target="_blank" rel="noopener noreferrer"
+    {getSafeExternalUrl(url) && (
+      <a href={getSafeExternalUrl(url)} target="_blank" rel="noopener noreferrer"
         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10 text-gray-500 dark:text-slate-400 hover:text-gray-900 dark:text-white text-xs font-semibold transition-colors">
         <ExternalLink className="w-3.5 h-3.5" /> Visit Profile
       </a>
@@ -596,7 +597,7 @@ const DevPulse = () => {
                           {hasStat && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
                           {hasError && <AlertCircle className="w-4 h-4 text-red-400" />}
                           {!uname && <span className="text-xs text-gray-500 dark:text-slate-600 italic">not linked</span>}
-                          {url && <a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink className="w-3.5 h-3.5 text-gray-500 dark:text-slate-500 hover:text-gray-900 dark:text-white" /></a>}
+                          {getSafeExternalUrl(url) && <a href={getSafeExternalUrl(url)} target="_blank" rel="noopener noreferrer"><ExternalLink className="w-3.5 h-3.5 text-gray-500 dark:text-slate-500 hover:text-gray-900 dark:text-white" /></a>}
                         </div>
                       </div>
                     );
@@ -739,7 +740,7 @@ const DevPulse = () => {
                     <h3 className="font-bold text-gray-900 dark:text-white mb-4 self-start">📌 Pinned Repositories</h3>
                     <div className="flex flex-col gap-4">
                       {g.pinnedRepos.map(repo => (
-                        <a key={repo.name} href={repo.url} target="_blank" rel="noopener noreferrer" className="block p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700/50 hover:border-primary dark:hover:border-primary transition-colors">
+                        <a key={repo.name} href={getSafeExternalUrl(repo.url) || '#'} target={getSafeExternalUrl(repo.url) ? '_blank' : '_self'} rel="noopener noreferrer" className="block p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700/50 hover:border-primary dark:hover:border-primary transition-colors">
                           <div className="flex items-center justify-between mb-2">
                             <h4 className="font-bold text-primary truncate mr-2">{repo.name}</h4>
                             <span className="flex items-center text-xs text-slate-500 font-semibold"><Star className="w-3 h-3 mr-1" />{repo.stargazerCount}</span>
@@ -1077,7 +1078,7 @@ const DevPulse = () => {
                 <h3 className="font-bold text-gray-900 dark:text-white mb-4">📜 Verified Certificates</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {hr.certificates.map(cert => (
-                    <a key={cert.id} href={cert.url} target="_blank" rel="noopener noreferrer" className="flex flex-col p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-700/50 hover:border-primary transition-colors">
+                    <a key={cert.id} href={getSafeExternalUrl(cert.url) || '#'} target={getSafeExternalUrl(cert.url) ? '_blank' : '_self'} rel="noopener noreferrer" className="flex flex-col p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-700/50 hover:border-primary transition-colors">
                       <div className="flex items-center gap-3 mb-2">
                         <div className="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center shrink-0">
                           <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />

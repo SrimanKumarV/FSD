@@ -7,7 +7,10 @@ import {
   Edit, Trash2, Rocket, Sparkles, Flame, RefreshCw
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 import { api } from '../utils/api';
+import { getSafeExternalUrl } from '../utils/safeUrl';
+import notify from '../utils/notify';
 import toast from 'react-hot-toast';
 
 const STAGES = ["All", "Idea", "Seed", "Early Stage", "Growth", "Established"];
@@ -39,6 +42,7 @@ const BusinessDirectory = () => {
   const [onlyHiring, setOnlyHiring] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const { user } = useAuth();
+  const confirm = useConfirm();
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState({
     name: '', industry: 'SaaS', location: '', stage: 'Seed', description: '', website: '', logo: '', tags: '', hiring: false, employees: '1-10'
@@ -53,6 +57,7 @@ const BusinessDirectory = () => {
 
   const [businesses, setBusinesses] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     fetchBusinesses();
@@ -78,7 +83,9 @@ const BusinessDirectory = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     try {
+      setIsSubmitting(true);
       const dataToSubmit = {
         ...formData,
         tags: typeof formData.tags === 'string' ? formData.tags.split(',').map(tag => tag.trim()).filter(Boolean) : formData.tags
@@ -86,18 +93,20 @@ const BusinessDirectory = () => {
 
       if (editingId) {
         await api.put(`/business/${editingId}`, dataToSubmit);
-        toast.success('Startup updated successfully!');
+        notify.success('Startup updated successfully.');
       } else {
         await api.post('/business', dataToSubmit);
-        toast.success('Startup submitted successfully!');
+        notify.success('Startup submitted successfully.');
       }
-      
+
       setShowAddModal(false);
       resetForm();
       fetchBusinesses();
     } catch (err) {
       console.error('Error saving business:', err);
-      toast.error(err.response?.data?.message || 'Failed to save startup');
+      notify.fromError(err, 'Failed to save startup.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -119,14 +128,20 @@ const BusinessDirectory = () => {
   };
 
   const handleDelete = async (bizId) => {
-    if (!window.confirm('Are you sure you want to delete this startup?')) return;
+    const ok = await confirm({
+      title: 'Delete Startup Listing',
+      description: 'Are you sure you want to remove this startup from the directory? This action cannot be undone.',
+      confirmLabel: 'Delete Startup',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/business/${bizId}`);
-      toast.success('Startup deleted successfully!');
+      notify.success('Startup deleted successfully.');
       fetchBusinesses();
     } catch (err) {
       console.error('Error deleting business:', err);
-      toast.error('Failed to delete startup');
+      notify.fromError(err, 'Failed to delete startup.');
     }
   };
 
@@ -481,9 +496,9 @@ const BusinessDirectory = () => {
 
                   {/* Actions Bar */}
                   <div className="flex items-center justify-between gap-3 pt-2">
-                    {biz.website ? (
+                    {getSafeExternalUrl(biz.website, { ensureProtocol: true }) ? (
                       <a
-                        href={biz.website.startsWith('http') ? biz.website : `https://${biz.website}`}
+                        href={getSafeExternalUrl(biz.website, { ensureProtocol: true })}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 transition-colors"
@@ -685,16 +700,18 @@ const BusinessDirectory = () => {
               <div className="border-t border-slate-100 dark:border-slate-800 pt-5 flex gap-3">
                 <button 
                   type="button" 
+                  disabled={isSubmitting}
                   onClick={() => { setShowAddModal(false); resetForm(); }} 
-                  className="flex-1 py-3 px-4 font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors text-sm cursor-pointer"
+                  className="flex-1 py-3 px-4 font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors text-sm cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button 
                   type="submit" 
-                  className="flex-1 py-3 px-4 font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 rounded-xl shadow-lg shadow-indigo-500/25 transition-all text-sm cursor-pointer"
+                  disabled={isSubmitting}
+                  className="flex-1 py-3 px-4 font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 rounded-xl shadow-lg shadow-indigo-500/25 transition-all text-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  {editingId ? 'Update Listing' : 'Publish Listing'}
+                  {isSubmitting ? 'Saving...' : editingId ? 'Update Listing' : 'Publish Listing'}
                 </button>
               </div>
             </form>

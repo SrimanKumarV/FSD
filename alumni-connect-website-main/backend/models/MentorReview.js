@@ -87,10 +87,9 @@ mentorReviewSchema.post('save', function() {
   this.constructor.calculateAverageRating(this.mentorId);
 });
 
-// Call calculateAverageRating before removing
-mentorReviewSchema.pre('remove', function(next) {
+// Call calculateAverageRating after removing
+mentorReviewSchema.post('deleteOne', { document: true, query: false }, function() {
   this.constructor.calculateAverageRating(this.mentorId);
-  next();
 });
 
 module.exports = mongoose.model('MentorReview', mentorReviewSchema);

@@ -3,6 +3,7 @@ const Mentorship = require('../models/Mentorship');
 const Notification = require('../models/Notification');
 const MentorshipSession = require('../models/MentorshipSession');
 const MentorReward = require('../models/MentorReward');
+const escapeRegex = require('../utils/escapeRegex');
 
 /**
  * Get available mentors with matching scores based on the current user.
@@ -12,16 +13,16 @@ const getMentors = async (currentUser, filters) => {
   let query = { role: targetRole };
 
   if (skills) {
-    const skillArray = skills.split(',').map(skill => skill.trim());
+    const skillArray = String(skills).split(',').map(skill => skill.trim());
     query.skills = { $in: skillArray };
   }
 
   if (industry && targetRole === 'alumni') {
-    query['alumniInfo.industry'] = { $regex: industry, $options: 'i' };
+    query['alumniInfo.industry'] = { $regex: escapeRegex(String(industry)), $options: 'i' };
   }
 
   if (location) {
-    query.location = { $regex: location, $options: 'i' };
+    query.location = { $regex: escapeRegex(String(location)), $options: 'i' };
   }
 
   if (availability === 'available' && targetRole === 'alumni') {
@@ -284,6 +285,13 @@ const updateMentorshipStatus = async (user, mentorshipId, data, io) => {
 
   if (mentorship.mentor.toString() !== user.id && mentorship.student.toString() !== user.id) {
     const error = new Error('Access denied');
+    error.status = 403;
+    throw error;
+  }
+
+  // Only the mentor may accept, activate, reject, or mark a mentorship completed
+  if (mentorship.mentor.toString() !== user.id && ['accepted', 'active', 'rejected', 'completed'].includes(status)) {
+    const error = new Error('Only the mentor can change mentorship status to accepted, active, rejected, or completed');
     error.status = 403;
     throw error;
   }

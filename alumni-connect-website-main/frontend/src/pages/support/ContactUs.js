@@ -3,33 +3,53 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Mail, Phone, MapPin, Send, CheckCircle } from 'lucide-react';
 import api from '../../utils/api';
-import toast from 'react-hot-toast';
+import notify from '../../utils/notify';
+import { FormError } from '../../components/ui/FormField';
 
 const ContactUs = () => {
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', subject: '', message: '' });
+  const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
 
-  const handleChange = (e) => setForm(f => ({ ...f, [e.target.name]: e.target.value }));
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setForm(f => ({ ...f, [name]: value }));
+    if (fieldErrors[name]) {
+      setFieldErrors(prev => ({ ...prev, [name]: '' }));
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.firstName || !form.email || !form.message) {
-      toast.error('Please fill in all required fields.');
+    if (loading) return;
+
+    const nextErrors = {};
+    if (!form.firstName.trim()) nextErrors.firstName = 'First name is required.';
+    if (!form.email.trim()) {
+      nextErrors.email = 'Email address is required.';
+    } else if (!/\S+@\S+\.\S+/.test(form.email.trim())) {
+      nextErrors.email = 'Please enter a valid email address.';
+    }
+    if (!form.message.trim()) nextErrors.message = 'Please enter your message.';
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
       return;
     }
+
     setLoading(true);
     try {
       await api.post('/helpdesk', {
         name: `${form.firstName} ${form.lastName}`.trim(),
-        email: form.email,
-        subject: form.subject || 'Contact Form Enquiry',
-        message: form.message,
+        email: form.email.trim(),
+        subject: form.subject.trim() || 'Contact Form Enquiry',
+        message: form.message.trim(),
       });
       setSent(true);
-      toast.success('Message sent! We\'ll get back to you shortly.');
+      notify.success("Message sent. We'll get back to you shortly.");
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to send. Please try again.');
+      notify.fromError(err, 'Failed to send message. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -111,12 +131,13 @@ const ContactUs = () => {
                 >Send another message</button>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="space-y-6">
+              <form onSubmit={handleSubmit} noValidate className="space-y-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div>
-                    <label htmlFor="firstName" className="block text-sm font-medium text-gray-700 dark:text-gray-300">First name *</label>
-                    <input type="text" id="firstName" name="firstName" required value={form.firstName} onChange={handleChange}
-                      className="mt-2 glass-input block w-full px-4 py-3 rounded-xl focus:outline-none transition-all" placeholder="First name" />
+                    <label htmlFor="firstName" className="block text-sm font-medium text-gray-700 dark:text-gray-300">First name <span className="text-red-500">*</span></label>
+                    <input type="text" id="firstName" name="firstName" required aria-invalid={fieldErrors.firstName ? 'true' : 'false'} value={form.firstName} onChange={handleChange}
+                      className={`mt-2 glass-input block w-full px-4 py-3 rounded-xl focus:outline-none transition-all ${fieldErrors.firstName ? 'border-red-500 ring-1 ring-red-500' : ''}`} placeholder="First name" />
+                    <FormError error={fieldErrors.firstName} />
                   </div>
                   <div>
                     <label htmlFor="lastName" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Last name</label>
@@ -126,9 +147,10 @@ const ContactUs = () => {
                 </div>
 
                 <div>
-                  <label htmlFor="email" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Email *</label>
-                  <input type="email" id="email" name="email" required value={form.email} onChange={handleChange}
-                    className="mt-2 glass-input block w-full px-4 py-3 rounded-xl focus:outline-none transition-all" placeholder="you@example.com" />
+                  <label htmlFor="email" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Email <span className="text-red-500">*</span></label>
+                  <input type="email" id="email" name="email" required aria-invalid={fieldErrors.email ? 'true' : 'false'} value={form.email} onChange={handleChange}
+                    className={`mt-2 glass-input block w-full px-4 py-3 rounded-xl focus:outline-none transition-all ${fieldErrors.email ? 'border-red-500 ring-1 ring-red-500' : ''}`} placeholder="you@example.com" />
+                  <FormError error={fieldErrors.email} />
                 </div>
 
                 <div>
@@ -138,10 +160,11 @@ const ContactUs = () => {
                 </div>
 
                 <div>
-                  <label htmlFor="message" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Message *</label>
-                  <textarea id="message" name="message" rows="4" required value={form.message} onChange={handleChange}
-                    className="mt-2 glass-input block w-full px-4 py-3 rounded-xl focus:outline-none transition-all resize-none"
+                  <label htmlFor="message" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Message <span className="text-red-500">*</span></label>
+                  <textarea id="message" name="message" rows="4" required aria-invalid={fieldErrors.message ? 'true' : 'false'} value={form.message} onChange={handleChange}
+                    className={`mt-2 glass-input block w-full px-4 py-3 rounded-xl focus:outline-none transition-all resize-none ${fieldErrors.message ? 'border-red-500 ring-1 ring-red-500' : ''}`}
                     placeholder="Leave us a message..." />
+                  <FormError error={fieldErrors.message} />
                 </div>
 
                 <button

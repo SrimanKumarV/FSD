@@ -496,8 +496,9 @@ api.interceptors.response.use(
           window.dispatchEvent(new Event('auth:logout'));
         } else {
           console.warn('Network error during token refresh:', refreshError.message);
+          error._userNotified = true;
           if (!originalRequest._toastShown) {
-            toast.error('Network error. Servers are currently unreachable.');
+            toast.error('Network error. Servers are currently unreachable.', { id: 'api-network-error' });
             originalRequest._toastShown = true;
           }
         }
@@ -513,14 +514,16 @@ api.interceptors.response.use(
     // ── Network / Server unavailable (After failovers have been exhausted) ──
     if (isServerUnavailable(error)) {
       console.warn('All backend servers currently unavailable:', error.message);
+      error._userNotified = true;
       if (!originalRequest._toastShown) {
-        toast.error('Network error. Servers are currently unreachable.');
+        toast.error('Network error. Servers are currently unreachable.', { id: 'api-network-error' });
         originalRequest._toastShown = true;
       }
     } else if (error.response?.status >= 500) {
       console.error('Server error:', error.response.status, error.response.data?.message);
+      error._userNotified = true;
       if (!originalRequest._toastShown) {
-        toast.error(getUserSafeErrorMessage(error, 'Something went wrong. Please try again later.'));
+        toast.error(getUserSafeErrorMessage(error, 'Something went wrong. Please try again later.'), { id: 'api-server-error' });
         originalRequest._toastShown = true;
       }
     }

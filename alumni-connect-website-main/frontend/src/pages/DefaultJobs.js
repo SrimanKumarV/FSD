@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 import { useSocket } from '../contexts/SocketContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Briefcase, MapPin, Building, Building2, Calendar, Clock, DollarSign, Filter, Search, ChevronDown, CheckCircle2, ChevronRight, Share2, BookOpen, Plus, Eye, Users, TrendingUp, BriefcaseIcon, UserPlus, Bookmark, ExternalLink, Edit3, Trash2 } from 'lucide-react';
 import { api } from '../utils/api';
+import { getSafeExternalUrl } from '../utils/safeUrl';
+import notify from '../utils/notify';
 import toast from 'react-hot-toast';
 import Button from '../components/ui/Button';
 import Modal from '../components/ui/Modal';
@@ -117,6 +120,7 @@ const MyPostedJobs = ({ onSelectJob, onDeleteJob }) => {
 
 const ApplyJobModal = ({ job, onClose, onSuccess }) => {
   const [loading, setLoading] = useState(false);
+  const [parsingResume, setParsingResume] = useState(false);
   const [formData, setFormData] = useState({
     coverLetter: '',
     resumeLink: ''
@@ -124,14 +128,15 @@ const ApplyJobModal = ({ job, onClose, onSuccess }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading || parsingResume) return;
     setLoading(true);
     try {
       await api.post(`/jobs/${job._id || job.id}/apply`, formData);
-      toast.success('Successfully applied for this job!');
+      notify.success('Application submitted successfully.');
       onSuccess(job._id || job.id);
     } catch (error) {
       console.error('Error applying:', error);
-      toast.error(error.response?.data?.message || 'Failed to apply for job');
+      notify.fromError(error, 'Failed to submit application.');
     } finally {
       setLoading(false);
     }
@@ -140,7 +145,7 @@ const ApplyJobModal = ({ job, onClose, onSuccess }) => {
   const handleParseResume = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    setLoading(true);
+    setParsingResume(true);
     const form = new FormData();
     form.append('resume', file);
     try {
@@ -152,12 +157,12 @@ const ApplyJobModal = ({ job, onClose, onSuccess }) => {
         ...prev,
         coverLetter: `Hi, I am ${data.name || 'a professional'}.\n\nSkills: ${data.skills ? data.skills.join(', ') : 'N/A'}\n\nExperience: ${data.experience || 'N/A'}\n\nEducation: ${data.education || 'N/A'}\n\nBased on my background, I believe I am a strong fit for this position at ${job.company}.`
       }));
-      toast.success('Resume parsed and cover letter auto-filled!');
+      notify.success('Resume parsed and cover letter drafted.');
     } catch (err) {
       console.error(err);
-      toast.error('Failed to parse resume');
+      notify.fromError(err, 'Failed to parse resume.');
     } finally {
-      setLoading(false);
+      setParsingResume(false);
     }
   };
 
@@ -167,22 +172,24 @@ const ApplyJobModal = ({ job, onClose, onSuccess }) => {
         
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">Autofill Cover Letter from Resume</label>
-            <input type="file" accept="application/pdf" onChange={handleParseResume} className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-primary-50 file:text-primary-700 hover:file:bg-primary-100 dark:file:bg-gray-800 dark:file:text-gray-300" />
+            <label htmlFor="apply-resume-parse" className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">
+              Autofill Cover Letter from Resume {parsingResume && <span className="text-xs text-primary-600 font-normal ml-1">(Parsing...)</span>}
+            </label>
+            <input id="apply-resume-parse" type="file" accept="application/pdf" disabled={parsingResume || loading} onChange={handleParseResume} className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-primary-50 file:text-primary-700 hover:file:bg-primary-100 dark:file:bg-gray-800 dark:file:text-gray-300 disabled:opacity-50" />
             <p className="text-xs text-gray-500 mt-1">Upload a PDF resume to generate a draft cover letter using AI.</p>
           </div>
           <div>
-            <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">Resume Link (Optional)</label>
-            <input type="url" placeholder="https://link-to-resume.com" className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-primary-500 text-black dark:text-white" value={formData.resumeLink} onChange={e => setFormData(prev => ({...prev, resumeLink: e.target.value}))} />
+            <label htmlFor="apply-resume-link" className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">Resume Link (Optional)</label>
+            <input id="apply-resume-link" type="url" placeholder="https://link-to-resume.com" className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-primary-500 text-black dark:text-white" value={formData.resumeLink} onChange={e => setFormData(prev => ({...prev, resumeLink: e.target.value}))} />
             <p className="text-xs text-gray-500 mt-1">Provide a link to your Google Drive or Portfolio resume.</p>
           </div>
           <div>
-            <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">Cover Letter / Note</label>
-            <textarea rows="5" placeholder="Why are you a good fit for this role?" className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-primary-500 text-black dark:text-white custom-scrollbar" value={formData.coverLetter} onChange={e => setFormData(prev => ({...prev, coverLetter: e.target.value}))}></textarea>
+            <label htmlFor="apply-cover-letter" className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">Cover Letter / Note</label>
+            <textarea id="apply-cover-letter" rows="5" placeholder="Why are you a good fit for this role?" className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-primary-500 text-black dark:text-white custom-scrollbar" value={formData.coverLetter} onChange={e => setFormData(prev => ({...prev, coverLetter: e.target.value}))}></textarea>
           </div>
           <div className="pt-4 flex justify-end">
-            <button type="button" onClick={onClose} className="px-6 py-2 mr-4 rounded-xl text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 font-semibold">Cancel</button>
-            <Button variant="primary" type="submit" disabled={loading} className="px-6 py-2">
+            <button type="button" onClick={onClose} disabled={loading || parsingResume} className="px-6 py-2 mr-4 rounded-xl text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 font-semibold disabled:opacity-50">Cancel</button>
+            <Button variant="primary" type="submit" disabled={loading || parsingResume} isLoading={loading} className="px-6 py-2">
               {loading ? 'Submitting...' : 'Submit Application'}
             </Button>
           </div>
@@ -193,6 +200,7 @@ const ApplyJobModal = ({ job, onClose, onSuccess }) => {
 
 const DefaultJobs = () => {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const navigate = useNavigate();
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -358,16 +366,22 @@ const DefaultJobs = () => {
   };
 
   const handleDeleteJob = async (jobId) => {
-    if (!window.confirm('Are you sure you want to delete this job?')) return;
+    const ok = await confirm({
+      title: 'Delete Job Listing',
+      description: 'Are you sure you want to delete this job posting? Applicants will no longer be able to view it.',
+      confirmLabel: 'Delete Job',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/jobs/${jobId}`);
-      toast.success('Job deleted successfully');
+      notify.success('Job deleted successfully.');
       setJobs(jobs.filter(j => (j._id || j.id) !== jobId));
       if (selectedJob && (selectedJob._id || selectedJob.id) === jobId) {
         setSelectedJob(null);
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to delete job');
+      notify.fromError(err, 'Failed to delete job.');
     }
   };
 
@@ -749,6 +763,8 @@ const DefaultJobs = () => {
                       {user && selectedJob.postedBy && String(selectedJob.postedBy._id || selectedJob.postedBy) === String(user._id || user.id) && (
                         <>
                           <button
+                            type="button"
+                            aria-label="Edit Job"
                             onClick={() => setJobToEdit(selectedJob)}
                             className="p-3 rounded-xl transition-all text-gray-500 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20"
                             title="Edit Job"
@@ -756,6 +772,8 @@ const DefaultJobs = () => {
                             <Edit3 className="w-6 h-6" />
                           </button>
                           <button
+                            type="button"
+                            aria-label="Delete Job"
                             onClick={() => handleDeleteJob(selectedJob._id || selectedJob.id)}
                             className="p-3 rounded-xl transition-all text-gray-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
                             title="Delete Job"
@@ -830,16 +848,16 @@ const DefaultJobs = () => {
                         {matchLoading ? 'Analyzing...' : '✨ Calculate AI Match'}
                       </button>
                     )}
-                    {selectedJob.isExternal ? (
+                    {selectedJob.isExternal && getSafeExternalUrl(selectedJob.applicationLink) ? (
                       <a
-                        href={selectedJob.applicationLink}
+                        href={getSafeExternalUrl(selectedJob.applicationLink)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex-1 py-3 bg-primary-600 hover:bg-primary-700 text-white font-bold rounded-xl text-center transition-all shadow-lg hover:shadow-primary-500/30"
                       >
                         Apply on External Site
                       </a>
-                    ) : (
+                    ) : !selectedJob.isExternal ? (
                       <>
                         {requestedReferrals.includes(selectedJob._id || selectedJob.id) ? (
                           <button disabled className="flex-1 py-3 bg-gray-300 dark:bg-gray-700 text-gray-500 cursor-not-allowed font-bold rounded-xl flex items-center justify-center gap-2">
@@ -867,7 +885,7 @@ const DefaultJobs = () => {
                           </button>
                         )}
                       </>
-                    )}
+                    ) : null}
                   </div>
                 </motion.div>
               ) : (
@@ -966,11 +984,11 @@ const DefaultJobs = () => {
                     </div>
                     
                     <div className="flex flex-col gap-3">
-                      {selectedJob.isExternal ? (
-                        <a href={selectedJob.applicationLink} target="_blank" rel="noopener noreferrer" className="w-full py-3 bg-primary-600 hover:bg-primary-700 text-white font-bold rounded-xl text-center">Apply on External Site</a>
-                      ) : (
+                      {selectedJob.isExternal && getSafeExternalUrl(selectedJob.applicationLink) ? (
+                        <a href={getSafeExternalUrl(selectedJob.applicationLink)} target="_blank" rel="noopener noreferrer" className="w-full py-3 bg-primary-600 hover:bg-primary-700 text-white font-bold rounded-xl text-center">Apply on External Site</a>
+                      ) : !selectedJob.isExternal ? (
                         <Button variant="primary" onClick={() => { handleApply(selectedJob); }} className="w-full py-3 text-center shadow-lg">Apply Now</Button>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 </motion.div>

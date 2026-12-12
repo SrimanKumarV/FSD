@@ -1,8 +1,23 @@
 const escapeRegex = require('../utils/escapeRegex');
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const Project = require('../models/Project');
 const { protect } = require('../middleware/auth');
+
+const isSafeProjectUrl = (val) => {
+  if (val === undefined || val === null || val === '') return true;
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('/')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
 
 // @desc    Get all projects
 // @route   GET /api/projects
@@ -88,7 +103,11 @@ router.get('/followers', protect, async (req, res) => {
 // @access  Public
 router.get('/user/:userId', async (req, res) => {
   try {
-    const projects = await Project.find({ user: String(req.params.userId) })
+    const userId = String(req.params.userId);
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
+    const projects = await Project.find({ user: userId })
       .populate('user', 'name role photo')
       .populate('teamMembers', 'name photo')
       .sort({ createdAt: -1 });
@@ -105,8 +124,12 @@ router.get('/user/:userId', async (req, res) => {
 // @access  Public
 router.get('/:id', async (req, res) => {
   try {
+    const projectId = String(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(projectId)) {
+      return res.status(404).json({ message: 'Project not found' });
+    }
     const project = await Project.findByIdAndUpdate(
-      req.params.id,
+      projectId,
       { $inc: { views: 1 } },
       { new: true }
     )
@@ -134,18 +157,32 @@ router.get('/:id', async (req, res) => {
 router.post('/', protect, async (req, res) => {
   try {
     const { title, description, tags, githubLink, liveLink, thumbnail, teamMembers } = req.body;
+    const cleanTitle = typeof title === 'string' ? title.trim().slice(0, 150) : '';
+    const cleanDescription = typeof description === 'string' ? description.trim().slice(0, 5000) : '';
+    if (!cleanTitle || !cleanDescription) {
+      return res.status(400).json({ message: 'Title and description are required' });
+    }
+    if (!isSafeProjectUrl(githubLink) || !isSafeProjectUrl(liveLink) || !isSafeProjectUrl(thumbnail)) {
+      return res.status(400).json({ message: 'Project URLs must use http or https protocol' });
+    }
     
-    // Ensure tags is always a non-empty array
-    const safeTags = Array.isArray(tags) && tags.length > 0 ? tags : ['General'];
+    // Ensure tags is always a non-empty array of bounded strings
+    const cleanTags = Array.isArray(tags)
+      ? tags.filter(t => typeof t === 'string').map(t => t.trim().slice(0, 40)).filter(Boolean).slice(0, 20)
+      : [];
+    const safeTags = cleanTags.length > 0 ? cleanTags : ['General'];
+    const safeTeamMembers = Array.isArray(teamMembers)
+      ? teamMembers.map(id => String(id)).filter(id => mongoose.Types.ObjectId.isValid(id)).slice(0, 20)
+      : [];
     
     const project = await Project.create({
-      title,
-      description,
+      title: cleanTitle,
+      description: cleanDescription,
       tags: safeTags,
-      teamMembers: teamMembers || [],
-      githubLink,
-      liveLink,
-      thumbnail,
+      teamMembers: safeTeamMembers,
+      githubLink: typeof githubLink === 'string' ? githubLink.trim().slice(0, 1000) : '',
+      liveLink: typeof liveLink === 'string' ? liveLink.trim().slice(0, 1000) : '',
+      thumbnail: typeof thumbnail === 'string' ? thumbnail.trim().slice(0, 1000) : '',
       user: req.user.id
     });
     
@@ -162,25 +199,39 @@ router.post('/', protect, async (req, res) => {
 // @access  Private
 router.put('/:id', protect, async (req, res) => {
   try {
-    let project = await Project.findById(String(req.params.id));
+    const safeId = String(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(safeId)) {
+      return res.status(400).json({ message: 'Invalid project ID' });
+    }
+    let project = await Project.findById(safeId);
     
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
     }
     
     // Make sure user is project owner
-    if (project.user.toString() !== req.user.id) {
-      return res.status(401).json({ message: 'Not authorized to update this project' });
+    if (project.user.toString() !== req.user.id && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Not authorized to update this project' });
     }
     
-    const allowedFields = ['title', 'description', 'tags', 'teamMembers', 'githubLink', 'liveLink', 'thumbnail'];
-    const updateData = {};
-    for (const key of allowedFields) {
-      if (req.body[key] !== undefined) {
-        updateData[key] = req.body[key];
-      }
+    const { title, description, tags, teamMembers, githubLink, liveLink, thumbnail } = req.body;
+    if (!isSafeProjectUrl(githubLink) || !isSafeProjectUrl(liveLink) || !isSafeProjectUrl(thumbnail)) {
+      return res.status(400).json({ message: 'Project URLs must use http or https protocol' });
     }
-    const safeId = String(req.params.id);
+    const updateData = {};
+    if (typeof title === 'string' && title.trim()) updateData.title = title.trim().slice(0, 150);
+    if (typeof description === 'string' && description.trim()) updateData.description = description.trim().slice(0, 5000);
+    if (Array.isArray(tags)) {
+      const cleanTags = tags.filter(t => typeof t === 'string').map(t => t.trim().slice(0, 40)).filter(Boolean).slice(0, 20);
+      if (cleanTags.length > 0) updateData.tags = cleanTags;
+    }
+    if (Array.isArray(teamMembers)) {
+      updateData.teamMembers = teamMembers.map(id => String(id)).filter(id => mongoose.Types.ObjectId.isValid(id)).slice(0, 20);
+    }
+    if (typeof githubLink === 'string') updateData.githubLink = githubLink.trim().slice(0, 1000);
+    if (typeof liveLink === 'string') updateData.liveLink = liveLink.trim().slice(0, 1000);
+    if (typeof thumbnail === 'string') updateData.thumbnail = thumbnail.trim().slice(0, 1000);
+
     project = await Project.findByIdAndUpdate(safeId, updateData, {
       new: true,
       runValidators: true
@@ -198,15 +249,19 @@ router.put('/:id', protect, async (req, res) => {
 // @access  Private
 router.delete('/:id', protect, async (req, res) => {
   try {
-    const project = await Project.findById(String(req.params.id));
+    const safeId = String(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(safeId)) {
+      return res.status(400).json({ message: 'Invalid project ID' });
+    }
+    const project = await Project.findById(safeId);
     
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });
     }
     
     // Make sure user is project owner
-    if (project.user.toString() !== req.user.id) {
-      return res.status(401).json({ message: 'Not authorized to delete this project' });
+    if (project.user.toString() !== req.user.id && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Not authorized to delete this project' });
     }
     
     await project.deleteOne();
@@ -223,7 +278,11 @@ router.delete('/:id', protect, async (req, res) => {
 // @access  Private
 router.put('/:id/like', protect, async (req, res) => {
   try {
-    const project = await Project.findById(String(req.params.id));
+    const safeId = String(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(safeId)) {
+      return res.status(400).json({ message: 'Invalid project ID' });
+    }
+    const project = await Project.findById(safeId);
     
     if (!project) {
       return res.status(404).json({ message: 'Project not found' });

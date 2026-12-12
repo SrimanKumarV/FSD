@@ -7,11 +7,14 @@ import {
   Upload
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useConfirm } from '../../contexts/ConfirmContext';
 import { api } from '../../utils/api';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
 import toast from 'react-hot-toast';
 
 const ProjectCollaboration = () => {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const queryClient = useQueryClient();
   const [formModalState, setFormModalState] = useState({ isOpen: false, mode: 'add', project: null });
   const [selectedProject, setSelectedProject] = useState(null);
@@ -125,8 +128,14 @@ const ProjectCollaboration = () => {
     setSelectedProject(null); // Close details modal when opening edit modal
   };
 
-  const handleDelete = (id) => {
-    if (window.confirm('Are you sure you want to delete this project?')) {
+  const handleDelete = async (id) => {
+    const ok = await confirm({
+      title: 'Delete Project',
+      description: 'Are you sure you want to delete this project? All collaborator associations will be removed.',
+      confirmLabel: 'Delete Project',
+      variant: 'danger',
+    });
+    if (ok) {
       deleteProjectMutation.mutate(id);
     }
   };
@@ -262,13 +271,13 @@ const ProjectCard = ({ project, onLike, onClick, currentUser }) => {
             {project.title}
           </h3>
           <div className="flex space-x-2 flex-shrink-0 ml-2">
-            {project.githubLink && (
-              <a href={project.githubLink} onClick={(e) => e.stopPropagation()} target="_blank" rel="noopener noreferrer" className="p-1.5 bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded-lg hover:text-primary-600 transition-colors">
+            {getSafeExternalUrl(project.githubLink) && (
+              <a href={getSafeExternalUrl(project.githubLink)} onClick={(e) => e.stopPropagation()} target="_blank" rel="noopener noreferrer" className="p-1.5 bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded-lg hover:text-primary-600 transition-colors">
                 <Github className="w-4 h-4" />
               </a>
             )}
-            {project.liveLink && (
-              <a href={project.liveLink} onClick={(e) => e.stopPropagation()} target="_blank" rel="noopener noreferrer" className="p-1.5 bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded-lg hover:text-primary-600 transition-colors">
+            {getSafeExternalUrl(project.liveLink) && (
+              <a href={getSafeExternalUrl(project.liveLink)} onClick={(e) => e.stopPropagation()} target="_blank" rel="noopener noreferrer" className="p-1.5 bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded-lg hover:text-primary-600 transition-colors">
                 <ExternalLink className="w-4 h-4" />
               </a>
             )}
@@ -381,14 +390,14 @@ const ProjectDetailsModal = ({ project, currentUser, onClose, onLike, onEdit, on
 
               {/* Action Buttons */}
               <div className="flex flex-wrap items-center gap-3">
-                {project.githubLink && (
-                  <a href={project.githubLink} target="_blank" rel="noopener noreferrer" className="flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gray-900 text-white hover:bg-gray-800 dark:bg-gray-700 dark:hover:bg-gray-600 transition-colors">
+                {getSafeExternalUrl(project.githubLink) && (
+                  <a href={getSafeExternalUrl(project.githubLink)} target="_blank" rel="noopener noreferrer" className="flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gray-900 text-white hover:bg-gray-800 dark:bg-gray-700 dark:hover:bg-gray-600 transition-colors">
                     <Github className="w-4 h-4 mr-2" />
                     Source
                   </a>
                 )}
-                {project.liveLink && (
-                  <a href={project.liveLink} target="_blank" rel="noopener noreferrer" className="flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-primary-600 text-white hover:bg-primary-700 transition-colors shadow-md shadow-primary-500/20">
+                {getSafeExternalUrl(project.liveLink) && (
+                  <a href={getSafeExternalUrl(project.liveLink)} target="_blank" rel="noopener noreferrer" className="flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-primary-600 text-white hover:bg-primary-700 transition-colors shadow-md shadow-primary-500/20">
                     <ExternalLink className="w-4 h-4 mr-2" />
                     Live Demo
                   </a>

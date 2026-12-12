@@ -33,8 +33,6 @@ async function main() {
   try {
     console.log('Connecting to database...');
     await mongoose.connect(mongoUri, {
-      useNewUrlParser: true,
-      useUnifiedTopology: true,
       family: 4
     });
     console.log('Connected to MongoDB successfully.\n');

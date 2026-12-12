@@ -8,6 +8,18 @@ const ChatGroup = require('../models/ChatGroup');
 const Notification = require('../models/Notification');
 const sendEmail = require('../utils/sendEmail');
 const { getBlockRelationship } = require('../utils/blockHelper');
+const ChatGroupModel = ChatGroup;
+
+const canAccessMessage = async (userId, message) => {
+  if (!message) return false;
+  if (message.isGlobal) return true;
+  if (message.groupId) {
+    const group = await ChatGroupModel.findById(message.groupId).select('admin members');
+    if (!group) return false;
+    return String(group.admin) === String(userId) || group.members.some(m => String(m) === String(userId));
+  }
+  return String(message.sender) === String(userId) || String(message.receiver) === String(userId);
+};
 
 router.get('/global', protect, async (req, res) => {
   try {
@@ -207,6 +219,10 @@ router.post('/', [protect, verified], [
       const groupId = receiver.replace('group_', '');
       const group = await ChatGroup.findById(groupId);
       if (!group) return res.status(404).json({ message: 'Group not found' });
+      const isMember = String(group.admin) === String(req.user.id) || group.members.some(m => String(m) === String(req.user.id));
+      if (!isMember) {
+        return res.status(403).json({ message: 'Not authorized to post to this group' });
+      }
       
       const message = new Message({
         sender: req.user.id,
@@ -396,6 +412,9 @@ router.put('/:id/read', protect, async (req, res) => {
     if (!message) {
       return res.status(404).json({ message: 'Message not found' });
     }
+    if (!(await canAccessMessage(req.user.id, message))) {
+      return res.status(403).json({ message: 'Not authorized to react to this message' });
+    }
 
     if (message.receiver.toString() !== req.user.id) {
       return res.status(403).json({ message: 'Access denied' });
@@ -453,6 +472,9 @@ router.put('/:id', protect, [
     if (!message) {
       return res.status(404).json({ message: 'Message not found' });
     }
+    if (!(await canAccessMessage(req.user.id, message))) {
+      return res.status(403).json({ message: 'Not authorized to react to this message' });
+    }
 
     if (message.sender.toString() !== req.user.id) {
       return res.status(403).json({ message: 'Access denied' });
@@ -484,6 +506,9 @@ router.delete('/:id', protect, async (req, res) => {
     if (!message) {
       return res.status(404).json({ message: 'Message not found' });
     }
+    if (!(await canAccessMessage(req.user.id, message))) {
+      return res.status(403).json({ message: 'Not authorized to react to this message' });
+    }
 
     if (message.sender.toString() !== req.user.id) {
       return res.status(403).json({ message: 'Access denied' });
@@ -512,6 +537,9 @@ router.post('/:id/reactions', protect, [
     const message = await Message.findById(String(req.params.id));
     if (!message) {
       return res.status(404).json({ message: 'Message not found' });
+    }
+    if (!(await canAccessMessage(req.user.id, message))) {
+      return res.status(403).json({ message: 'Not authorized to react to this message' });
     }
 
     const { reaction } = req.body;
@@ -552,6 +580,9 @@ router.post('/:id/forward', protect, [
     const originalMessage = await Message.findById(String(req.params.id));
     if (!originalMessage) {
       return res.status(404).json({ message: 'Message not found' });
+    }
+    if (!(await canAccessMessage(req.user.id, originalMessage))) {
+      return res.status(403).json({ message: 'Not authorized to forward this message' });
     }
 
     const { receivers } = req.body;
@@ -650,10 +681,21 @@ router.get('/unread-count', protect, async (req, res) => {
 // @access  Private
 router.delete('/conversation/:userId', protect, async (req, res) => {
   try {
-    const { userId } = req.params;
-    const conversationId = userId.startsWith('group_') ? userId : Message.generateConversationId(req.user.id, userId);
+    const userId = String(req.params.userId);
+    if (userId.startsWith('group_')) {
+      const groupId = userId.replace('group_', '');
+      const group = await ChatGroup.findById(groupId).select('admin');
+      if (!group) {
+        return res.status(404).json({ message: 'Group not found' });
+      }
+      if (String(group.admin) !== String(req.user.id) && req.user.role !== 'admin') {
+        return res.status(403).json({ message: 'Only the group admin can delete this conversation' });
+      }
+      await Message.deleteConversation(userId, req.user.id);
+      return res.json({ message: 'Conversation deleted successfully' });
+    }
 
-    await Message.deleteConversation(conversationId, req.user.id);
+    await Message.deleteConversation(req.user.id, userId);
     res.json({ message: 'Conversation deleted successfully' });
   } catch (error) {
     console.error('Error deleting conversation:', error);

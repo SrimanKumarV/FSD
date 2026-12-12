@@ -224,11 +224,10 @@ jobSchema.virtual('isActive').get(function() {
 });
 
 // Pre-save middleware to update status based on deadline
-jobSchema.pre('save', function(next) {
+jobSchema.pre('save', function() {
   if (this.applicationDeadline && new Date() > this.applicationDeadline) {
     this.status = 'expired';
   }
-  next();
 });
 
 // Method to increment views

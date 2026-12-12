@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router-dom';
 import CareerBoard from './CareerBoard';
+import { ConfirmProvider } from '../../contexts/ConfirmContext';
 import api from '../../utils/api';
 
 jest.mock('../../utils/api', () => ({
@@ -59,13 +60,14 @@ describe('CareerBoard Poster Attribution and Owner Deletion', () => {
     jest.clearAllMocks();
     api.get.mockResolvedValue({ data: { jobs: sampleJobs } });
     api.delete.mockResolvedValue({ data: { message: 'Job deleted successfully' } });
-    window.confirm = jest.fn(() => true);
   });
 
-  test('displays poster on jobs, internships, and referrals, and allows owner to delete their post', async () => {
+  test('displays poster on jobs, internships, and referrals, and deletes via ConfirmDialog', async () => {
     render(
       <MemoryRouter>
-        <CareerBoard />
+        <ConfirmProvider>
+          <CareerBoard />
+        </ConfirmProvider>
       </MemoryRouter>
     );
 
@@ -83,7 +85,7 @@ describe('CareerBoard Poster Attribution and Owner Deletion', () => {
     expect(screen.getByText('Rohan Das')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete Frontend Intern' })).toBeNull();
 
-    // Referrals tab (posted by owner -> has Delete button and removes item on click)
+    // Referrals tab (posted by owner -> opens accessible ConfirmDialog before deleting)
     fireEvent.click(screen.getByRole('button', { name: 'referrals' }));
     expect(screen.getByText('SDE I Referral')).toBeInTheDocument();
     expect(screen.getByText('Priya Nair')).toBeInTheDocument();
@@ -91,9 +93,13 @@ describe('CareerBoard Poster Attribution and Owner Deletion', () => {
     const deleteBtn = screen.getByRole('button', { name: 'Delete SDE I Referral' });
     fireEvent.click(deleteBtn);
 
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Delete Opportunity');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Opportunity' }));
+
     await waitFor(() => {
       expect(api.delete).toHaveBeenCalledWith('/jobs/ref-1');
-      expect(screen.queryByText('SDE I Referral')).not.toBeInTheDocument();
+      expect(screen.queryByText('SDE I Referral')).toBeNull();
     });
   });
 });

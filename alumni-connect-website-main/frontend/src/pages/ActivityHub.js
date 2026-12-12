@@ -50,6 +50,8 @@ import StreakProtectionCard from '../components/activity/StreakProtectionCard';
 import GoalBuilderModal from '../components/activity/GoalBuilderModal';
 import ActivitySettings from '../components/activity/ActivitySettings';
 import PlatformIcon from '../components/PlatformIcon';
+import { useConfirm } from '../contexts/ConfirmContext';
+import notify from '../utils/notify';
 
 const categoryIcons = {
   coding: Code,
@@ -61,6 +63,7 @@ const categoryIcons = {
 
 const ActivityHub = () => {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') || 'overview';
 
@@ -241,14 +244,20 @@ const ActivityHub = () => {
   };
 
   const handleDeleteGoal = async (goalId) => {
-    if (!window.confirm('Delete this goal? Activity history for this goal will also be removed.')) return;
+    const ok = await confirm({
+      title: 'Delete Goal',
+      description: 'Delete this goal? Activity history for this goal will also be removed.',
+      confirmLabel: 'Delete Goal',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.delete(`/activity/goals/${goalId}`);
-      toast.success('Goal deleted');
+      notify.success('Goal deleted.');
       fetchGoals();
       fetchDashboard();
     } catch (err) {
-      toast.error('Failed to delete goal');
+      notify.fromError(err, 'Failed to delete goal.');
     }
   };
 

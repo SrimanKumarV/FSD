@@ -3,7 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from 'react-query';
 import { motion } from 'framer-motion';
 import { api } from '../utils/api';
+import { getSafeExternalUrl } from '../utils/safeUrl';
 import { useAuth } from '../contexts/AuthContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 import { 
   useGoogleCalendarStatus, 
   useGoogleCalendarEvents, 
@@ -33,6 +35,7 @@ import { getCachedSnapshot, getCachedSnapshotEntry, setCachedSnapshot } from '..
 
 const Calendar = () => {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const { socket } = useSocket();
@@ -222,7 +225,13 @@ const Calendar = () => {
   };
 
   const handleDeleteEvent = async (eventId) => {
-    if (window.confirm('Are you sure you want to delete this event?')) {
+    const ok = await confirm({
+      title: 'Delete Calendar Event',
+      description: 'Are you sure you want to delete this event from your synced calendar?',
+      confirmLabel: 'Delete Event',
+      variant: 'danger',
+    });
+    if (ok) {
       await deleteEventMutation.mutateAsync(eventId);
       setIsDetailsModalOpen(false);
     }
@@ -356,9 +365,9 @@ const Calendar = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
-            {oauthNotice.actionUrl && (
+            {getSafeExternalUrl(oauthNotice.actionUrl) && (
               <a
-                href={oauthNotice.actionUrl}
+                href={getSafeExternalUrl(oauthNotice.actionUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all"

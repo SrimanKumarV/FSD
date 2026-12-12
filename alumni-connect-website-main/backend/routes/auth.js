@@ -342,23 +342,58 @@ router.post('/verify-2fa', otpVerifyLimiter, [
 });
 
 // Mobile proxy routes
+const escapeHtml = (str = '') => String(str)
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
+const resolveBackendBaseUrl = (req) => {
+  const configured = (process.env.BACKEND_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(configured)) {
+    return configured;
+  }
+  const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : (req.protocol || 'https');
+  const rawHost = String(req.get('host') || '').trim();
+  const safeHost = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : 'alumnex-backend-9y5t.onrender.com';
+  return `${proto}://${safeHost}`;
+};
+
 router.get('/mobile/github', (req, res) => {
   const activeClientId = process.env.GITHUB_MOBILE_CLIENT_ID || process.env.GITHUB_CLIENT_ID;
   if (!activeClientId) {
     return res.status(500).json({ message: 'GitHub OAuth not configured' });
   }
-  const backendUrl = req.protocol + '://' + req.get('host');
+  const backendUrl = resolveBackendBaseUrl(req);
   const redirectUri = `${backendUrl}/api/auth/mobile/github/callback`;
-  res.redirect(`https://github.com/login/oauth/authorize?client_id=${activeClientId}&redirect_uri=${redirectUri}&scope=user:email`);
+  const stateNonce = crypto.randomBytes(16).toString('hex');
+  const stateToken = jwt.sign(
+    { nonce: stateNonce, type: 'mobile_github_oauth' },
+    process.env.JWT_SECRET,
+    { expiresIn: '15m' }
+  );
+  res.redirect(`https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(activeClientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=user:email&state=${encodeURIComponent(stateToken)}`);
 });
 
 router.get('/mobile/github/callback', (req, res) => {
-  const { code } = req.query;
+  const { code, state } = req.query;
+  if (state) {
+    try {
+      const decoded = jwt.verify(String(state), process.env.JWT_SECRET, { algorithms: ['HS256'] });
+      if (decoded.type !== 'mobile_github_oauth') {
+        return res.status(403).send('Invalid OAuth state');
+      }
+    } catch {
+      return res.status(403).send('Expired or invalid OAuth state');
+    }
+  }
   const rawCode = typeof code === 'string' ? code.trim() : '';
   if (!rawCode || !/^[a-zA-Z0-9_\-]+$/.test(rawCode)) {
     return res.status(400).send('Invalid or missing authentication code');
   }
   const safeCode = encodeURIComponent(rawCode);
+  const githubDeepLink = `com.alumnex.connect://oauth/github?code=${safeCode}`;
   res.send(`
     <html>
       <head>
@@ -372,9 +407,9 @@ router.get('/mobile/github/callback', (req, res) => {
       <body>
         <h3>Authentication Successful!</h3>
         <p>Returning to app...</p>
-        <a href="com.alumnex.connect://oauth/github?code=${safeCode}">Click here if not redirected automatically</a>
+        <a href="${escapeHtml(githubDeepLink)}">Click here if not redirected automatically</a>
         <script>
-          window.location.href = 'com.alumnex.connect://oauth/github?code=${safeCode}';
+          window.location.href = ${JSON.stringify(githubDeepLink)};
         </script>
       </body>
     </html>
@@ -409,9 +444,7 @@ const getGoogleRedirectUri = (req) => {
   if (process.env.GOOGLE_REDIRECT_URI) {
     return process.env.GOOGLE_REDIRECT_URI.trim();
   }
-  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-  const host = req.get('host');
-  return `${proto}://${host}/api/auth/mobile/google/callback`;
+  return `${resolveBackendBaseUrl(req)}/api/auth/mobile/google/callback`;
 };
 
 router.get('/mobile/google', (req, res) => {
@@ -457,12 +490,15 @@ router.get('/mobile/google', (req, res) => {
 });
 
 router.get('/mobile/google/callback', async (req, res) => {
-  const renderMobileHandoff = (deepLinkUrl, title, message, isError = false) => `
+  const renderMobileHandoff = (deepLinkUrl, title, message, isError = false) => {
+    const safeTitle = escapeHtml(title);
+    const safeMessage = escapeHtml(message);
+    return `
     <!DOCTYPE html>
     <html lang="en">
       <head>
         <meta charset="UTF-8">
-        <title>${title}</title>
+        <title>${safeTitle}</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
           body {
@@ -521,9 +557,9 @@ router.get('/mobile/google/callback', async (req, res) => {
       <body>
         <div class="card">
           <div class="icon">${isError ? '!' : '✓'}</div>
-          <h2>${title}</h2>
-          <p>${message}</p>
-          <a class="btn" id="return-btn" href="${deepLinkUrl}">Return to Alumnex Connect</a>
+          <h2>${safeTitle}</h2>
+          <p>${safeMessage}</p>
+          <a class="btn" id="return-btn" href="${escapeHtml(deepLinkUrl)}">Return to Alumnex Connect</a>
         </div>
         <script>
           setTimeout(function() {
@@ -533,6 +569,7 @@ router.get('/mobile/google/callback', async (req, res) => {
       </body>
     </html>
   `;
+  };
 
   // 1. Check for OAuth error / cancellation in query parameters
   if (req.query.error) {

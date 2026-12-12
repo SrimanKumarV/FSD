@@ -55,7 +55,7 @@ beforeAll(async () => {
     department: 'CSE'
   });
   adminToken = jwt.sign({ id: adminUser._id }, process.env.JWT_SECRET, { expiresIn: '1h' });
-});
+}, 30000);
 
 afterAll(async () => {
   await mongoose.disconnect();

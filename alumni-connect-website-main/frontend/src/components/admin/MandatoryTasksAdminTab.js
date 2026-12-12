@@ -3,10 +3,12 @@ import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Edit, Trash2, CheckCircle, Ban, AlertCircle } from 'lucide-react';
 import api from '../../utils/api';
-import toast from 'react-hot-toast';
+import notify from '../../utils/notify';
+import { useConfirm } from '../../contexts/ConfirmContext';
 
 export default function MandatoryTasksAdminTab() {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const [showModal, setShowModal] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   
@@ -30,10 +32,10 @@ export default function MandatoryTasksAdminTab() {
     {
       onSuccess: () => {
         queryClient.invalidateQueries(['admin-tasks']);
-        toast.success('Task created successfully');
+        notify.success('Task created successfully.');
         setShowModal(false);
       },
-      onError: (err) => toast.error('Failed to create task')
+      onError: (err) => notify.fromError(err, 'Failed to create task.')
     }
   );
 
@@ -42,10 +44,10 @@ export default function MandatoryTasksAdminTab() {
     {
       onSuccess: () => {
         queryClient.invalidateQueries(['admin-tasks']);
-        toast.success('Task updated successfully');
+        notify.success('Task updated successfully.');
         setShowModal(false);
       },
-      onError: (err) => toast.error('Failed to update task')
+      onError: (err) => notify.fromError(err, 'Failed to update task.')
     }
   );
 
@@ -54,9 +56,9 @@ export default function MandatoryTasksAdminTab() {
     {
       onSuccess: () => {
         queryClient.invalidateQueries(['admin-tasks']);
-        toast.success('Task deleted successfully');
+        notify.success('Task deleted successfully.');
       },
-      onError: (err) => toast.error('Failed to delete task')
+      onError: (err) => notify.fromError(err, 'Failed to delete task.')
     }
   );
 
@@ -64,7 +66,7 @@ export default function MandatoryTasksAdminTab() {
     ({ id, isActive }) => api.put(`/tasks/${id}`, { isActive }),
     {
       onSuccess: () => queryClient.invalidateQueries(['admin-tasks']),
-      onError: (err) => toast.error('Failed to update status')
+      onError: (err) => notify.fromError(err, 'Failed to update status.')
     }
   );
 
@@ -164,20 +166,31 @@ export default function MandatoryTasksAdminTab() {
                         {task.isActive ? <Ban className="w-5 h-5" /> : <CheckCircle className="w-5 h-5" />}
                       </button>
                       <button
+                        type="button"
                         onClick={() => openEditModal(task)}
                         className="p-2 text-gray-500 hover:text-primary-600 hover:bg-gray-100 rounded-lg transition-colors"
                         title="Edit"
+                        aria-label={`Edit ${task.title}`}
                       >
                         <Edit className="w-5 h-5" />
                       </button>
                       <button
-                        onClick={() => {
-                          if (window.confirm('Are you sure you want to delete this task?')) {
+                        type="button"
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: 'Delete Mandatory Task',
+                            description: `Delete "${task.title}"? This action cannot be undone.`,
+                            confirmLabel: 'Delete Task',
+                            variant: 'danger',
+                          });
+                          if (ok) {
                             deleteMutation.mutate(task._id);
                           }
                         }}
-                        className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        disabled={deleteMutation.isLoading}
+                        className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
                         title="Delete"
+                        aria-label={`Delete ${task.title}`}
                       >
                         <Trash2 className="w-5 h-5" />
                       </button>

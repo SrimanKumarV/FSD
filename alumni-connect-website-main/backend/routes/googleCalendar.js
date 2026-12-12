@@ -53,10 +53,42 @@ const getMaskedConfig = (id) => {
   return { prefix, suffix };
 };
 
+// Escape text for safe HTML interpolation
+const escapeHtmlStr = (str = '') => String(str)
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
+const isAllowedFrontendOrigin = (urlStr) => {
+  try {
+    const parsed = new URL(urlStr);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false;
+    const originUrl = `${parsed.protocol}//${parsed.host}`.replace(/\/+$/, '');
+    const envOrigins = [
+      ...(process.env.FRONTEND_URL || '').split(','),
+      ...(process.env.ALLOWED_ORIGINS || '').split(','),
+      'https://alumnex-connect.onrender.com'
+    ].map(u => u.trim().replace(/\/+$/, '')).filter(Boolean);
+    if (envOrigins.includes(originUrl)) return true;
+    const hostname = parsed.hostname.toLowerCase();
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      return process.env.NODE_ENV !== 'production';
+    }
+    return hostname === 'alumnex-connect.onrender.com' || hostname.endsWith('.onrender.com') || hostname.endsWith('.vercel.app');
+  } catch {
+    return false;
+  }
+};
+
 // Helper to resolve clean primary frontend URL (supporting comma-separated FRONTEND_URL)
 const getPrimaryFrontendUrl = (req, candidate) => {
-  if (candidate && typeof candidate === 'string' && candidate.startsWith('http')) {
-    return candidate.replace(/\/+$/, '');
+  if (candidate && typeof candidate === 'string') {
+    const cleaned = candidate.trim().replace(/\/+$/, '');
+    if (isAllowedFrontendOrigin(cleaned)) {
+      return cleaned;
+    }
   }
 
   // Check Origin or Referer if valid
@@ -65,7 +97,7 @@ const getPrimaryFrontendUrl = (req, candidate) => {
     try {
       const parsed = new URL(origin);
       const originUrl = `${parsed.protocol}//${parsed.host}`.replace(/\/+$/, '');
-      if (originUrl.includes('localhost') || originUrl.includes('127.0.0.1') || originUrl.includes('onrender.com') || originUrl.includes('vercel.app')) {
+      if (isAllowedFrontendOrigin(originUrl)) {
         return originUrl;
       }
     } catch (e) { }
@@ -184,12 +216,15 @@ router.get('/callback', async (req, res) => {
   console.log(`hasAuthorizationCode: ${Boolean(code)}`);
   console.log(`oauthError: ${oauthError || 'none'}`);
 
-  const renderMobileResult = (deepLinkUrl, title, message, isError = false) => `
+  const renderMobileResult = (deepLinkUrl, title, message, isError = false) => {
+    const safeTitle = escapeHtmlStr(title);
+    const safeMessage = escapeHtmlStr(message);
+    return `
     <!DOCTYPE html>
     <html lang="en">
       <head>
         <meta charset="UTF-8">
-        <title>${title}</title>
+        <title>${safeTitle}</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
           body {
@@ -244,9 +279,9 @@ router.get('/callback', async (req, res) => {
       <body>
         <div class="card">
           <div class="icon">${isError ? '!' : '✓'}</div>
-          <h2>${title}</h2>
-          <p>${message}</p>
-          <a class="btn" href="${deepLinkUrl}">Return to Alumnex Connect</a>
+          <h2>${safeTitle}</h2>
+          <p>${safeMessage}</p>
+          <a class="btn" href="${escapeHtmlStr(deepLinkUrl)}">Return to Alumnex Connect</a>
         </div>
         <script>
           setTimeout(function() {
@@ -256,6 +291,7 @@ router.get('/callback', async (req, res) => {
       </body>
     </html>
   `;
+  };
 
   // 1. Check for user denial or Google error
   if (oauthError) {

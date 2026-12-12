@@ -235,7 +235,7 @@ const DefaultEvents = () => {
           {/* Left Panel: Upcoming */}
           <div className="w-full xl:w-[350px] shrink-0 flex flex-col h-full max-h-[80vh]">
             <div className="shrink-0 mb-4">
-              <h2 className="text-2xl font-black text-slate-800 dark:text-white drop-shadow-md">Upcoming Events & Contests</h2>
+              <h1 className="text-2xl font-black text-slate-800 dark:text-white drop-shadow-md">Upcoming Events & Contests</h1>
               <p className="text-slate-500 dark:text-slate-400 text-sm">Don't miss scheduled events</p>
             </div>
             

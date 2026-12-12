@@ -150,10 +150,10 @@ const Notifications = () => {
         className="glass-card rounded-2xl overflow-hidden"
       >
         <div className="p-6 border-b border-gray-200/50 dark:border-gray-700/50 flex items-center justify-between">
-          <h2 className="text-xl font-bold text-gray-900 dark:text-white flex items-center">
+          <h1 className="text-xl font-bold text-gray-900 dark:text-white flex items-center">
             <Bell className="w-6 h-6 mr-3 text-primary-600 dark:text-primary-400" />
             All Notifications
-          </h2>
+          </h1>
           {unreadCount > 0 && (
             <button
               onClick={() => markAllAsRead()}

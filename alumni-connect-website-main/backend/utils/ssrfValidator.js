@@ -193,6 +193,8 @@ function safeFetchHtml(rawUrl, options = {}) {
       const parsed = validation.parsedUrl;
       const isHttps = parsed.protocol === 'https:';
       const transport = isHttps ? https : http;
+      const pinnedAddress = validation.validatedAddresses[0];
+      const pinnedFamily = net.isIPv6(pinnedAddress) ? 6 : 4;
 
       const requestOptions = {
         protocol: parsed.protocol,
@@ -200,6 +202,8 @@ function safeFetchHtml(rawUrl, options = {}) {
         port: parsed.port || (isHttps ? 443 : 80),
         path: parsed.pathname + parsed.search,
         method: 'GET',
+        // Pin DNS resolution to the pre-validated public IP to prevent DNS rebinding (TOCTOU)
+        lookup: (_host, _opts, cb) => cb(null, pinnedAddress, pinnedFamily),
         headers: {
           'User-Agent': userAgent,
           'Accept': 'text/html,application/xhtml+xml,text/plain;q=0.9',

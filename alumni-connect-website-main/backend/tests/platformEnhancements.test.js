@@ -7,8 +7,8 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 
 jest.setTimeout(30000);
 
-process.env.JWT_SECRET = 'test-platform-enhancements-secret-key-at-least-32-chars';
-process.env.ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef';
+process.env.JWT_SECRET = 'test-platform-enhancements-mock-signing-key-32-chars';
+process.env.ENCRYPTION_KEY = 'test-enc-key-value-32-chars-min!';
 process.env.NODE_ENV = 'test';
 
 const User = require('../models/User');

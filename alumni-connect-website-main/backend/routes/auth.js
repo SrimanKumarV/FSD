@@ -595,6 +595,10 @@ router.get('/mobile/google/callback', async (req, res) => {
       if (decoded.type !== 'mobile_google_oauth') {
         throw new Error('Invalid state type');
       }
+      if (req.cookies?.oauth_state && req.cookies.oauth_state !== state) {
+        throw new Error('OAuth cookie state mismatch');
+      }
+      res.clearCookie('oauth_state');
     } catch (stateErr) {
       console.warn('[Mobile Google OAuth] State verification failed:', stateErr.message);
       const deepLinkUrl = `com.alumnex.connect://oauth/google?error=${encodeURIComponent('Expired or invalid OAuth state')}`;

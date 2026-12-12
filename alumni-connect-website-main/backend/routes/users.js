@@ -562,16 +562,26 @@ router.put('/profile/:role', protect, async (req, res) => {
 // @access  Private
 router.post('/photo', protect, async (req, res) => {
   try {
-    // TODO: Implement file upload with Cloudinary
-    // For now, just update the photo URL
     const { photoUrl } = req.body;
+    const rawPhotoUrl = typeof photoUrl === 'string' ? photoUrl.trim() : '';
     
-    if (!photoUrl) {
+    if (!rawPhotoUrl) {
       return res.status(400).json({ message: 'Photo URL is required' });
+    }
+    const isRelative = rawPhotoUrl.startsWith('/') && !rawPhotoUrl.startsWith('//');
+    if (!isRelative) {
+      try {
+        const parsed = new URL(rawPhotoUrl);
+        if (!['http:', 'https:'].includes(parsed.protocol)) {
+          return res.status(400).json({ message: 'Photo URL must use http or https protocol' });
+        }
+      } catch {
+        return res.status(400).json({ message: 'Invalid photo URL format' });
+      }
     }
 
     const user = await User.findById(req.user.id);
-    user.photo = photoUrl;
+    user.photo = rawPhotoUrl.slice(0, 1000);
     await user.save();
 
     res.json({ user: typeof user.getPrivateProfile === 'function' ? user.getPrivateProfile() : user.toObject() });
@@ -760,10 +770,10 @@ router.delete('/:id/connect', protect, async (req, res) => {
 router.get('/:id/connections', protect, async (req, res) => {
   try {
     const user = await User.findById(String(req.params.id))
-      .populate('connections', 'name email photo role location studentInfo alumniInfo')
-      .populate('followers', 'name email photo role location studentInfo alumniInfo')
-      .populate('following', 'name email photo role location studentInfo alumniInfo')
-      .populate('followRequests', 'name email photo role location studentInfo alumniInfo');
+      .populate('connections', 'name photo role location studentInfo alumniInfo')
+      .populate('followers', 'name photo role location studentInfo alumniInfo')
+      .populate('following', 'name photo role location studentInfo alumniInfo')
+      .populate('followRequests', 'name photo role location studentInfo alumniInfo');
     
     if (!user) {
       return res.status(404).json({ message: 'User not found' });

@@ -33,7 +33,7 @@ jobs:
         run: npm test
         env:
           NODE_ENV: test
-          JWT_SECRET: ci_test_jwt_secret_token_12345
+          JWT_SECRET: local-ci-runner-test-env-signing-value
           PORT: 5000
 
   frontend-build:

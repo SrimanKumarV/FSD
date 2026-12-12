@@ -85,7 +85,7 @@ const Verify2FA = () => {
           className="max-w-md w-full space-y-8 glass-card bg-white/80 dark:bg-gray-900/80 py-8 px-6 sm:px-10 shadow-2xl rounded-3xl text-center"
         >
           <ShieldCheck className="mx-auto h-16 w-16 text-primary-500" />
-          <h2 className="mt-6 text-3xl font-bold text-gray-900 dark:text-white">Select Verification Method</h2>
+          <h1 className="mt-6 text-3xl font-bold text-gray-900 dark:text-white">Select Verification Method</h1>
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
             For enhanced security, we need to verify it's really you. Please select where to send the OTP.
           </p>
@@ -139,7 +139,7 @@ const Verify2FA = () => {
       >
         <div className="text-center">
           <ShieldCheck className="mx-auto h-12 w-12 text-primary-500" />
-          <h2 className="mt-6 text-3xl font-bold text-gray-900 dark:text-white">Two-Factor Auth</h2>
+          <h1 className="mt-6 text-3xl font-bold text-gray-900 dark:text-white">Two-Factor Auth</h1>
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
             We've sent a 6-digit code via {methodSent === 'sms' ? 'SMS' : 'Email'}.
           </p>

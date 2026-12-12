@@ -12,6 +12,10 @@ const Project = require('../models/Project');
 const Feedback = require('../models/Feedback');
 const Message = require('../models/Message');
 const ChatGroup = require('../models/ChatGroup');
+const Notification = require('../models/Notification');
+const NotificationDevice = require('../models/NotificationDevice');
+const ForumPost = require('../models/ForumPost');
+const { TechAssistanceQuestion } = require('../models/TechHub');
 const { cleanUsername } = require('../utils/devStatsFetcher');
 const escapeRegex = require('../utils/escapeRegex');
 
@@ -241,6 +245,120 @@ describe('Security Audit & Hardening Regression Suite', () => {
       expect(cleanUsername('https://github.com/octocat?tab=repositories')).toBe('octocat');
       expect(cleanUsername('@octo_cat-1/../../admin')).toBe('admin');
       expect(escapeRegex('a+b(c)[d].*')).toBe('a\\+b\\(c\\)\\[d\\]\\.\\*');
+    });
+  });
+
+  describe('Route Ordering, Ownership & Input Validation (Extended)', () => {
+    beforeEach(() => {
+      jest.spyOn(User, 'findById').mockReturnValue({
+        select: jest.fn().mockResolvedValue({
+          _id: userId,
+          id: userId,
+          isActive: true,
+          isSuspended: false,
+          role: 'student',
+          blockedUsers: [],
+          updateLastActive: jest.fn().mockResolvedValue(true)
+        })
+      });
+    });
+
+    it('rejects arbitrary unowned FCM device token in POST /api/notifications/test-fcm', async () => {
+      jest.spyOn(NotificationDevice, 'findOne').mockResolvedValue(null);
+
+      const res = await request(app)
+        .post('/api/notifications/test-fcm')
+        .set('Authorization', `Bearer ${validToken}`)
+        .set('X-Mobile-App', 'capacitor')
+        .send({ token: 'victim-device-push-token-1234567890' });
+
+      expect(res.status).toBe(403);
+    });
+
+    it('routes DELETE /api/notifications/delete-read before /:id', async () => {
+      const delSpy = jest.spyOn(Notification, 'deleteMany').mockResolvedValue({ deletedCount: 2 });
+
+      const res = await request(app)
+        .delete('/api/notifications/delete-read')
+        .set('Authorization', `Bearer ${validToken}`)
+        .set('X-Mobile-App', 'capacitor');
+
+      expect(res.status).toBe(200);
+      expect(res.body.deletedCount).toBe(2);
+      expect(delSpy).toHaveBeenCalled();
+    });
+
+    it('rejects Tech Hub replies targeting non-existent questions', async () => {
+      jest.spyOn(TechAssistanceQuestion, 'findById').mockResolvedValue(null);
+
+      const res = await request(app)
+        .post(`/api/tech-hub/questions/${new mongoose.Types.ObjectId()}/replies`)
+        .set('Authorization', `Bearer ${validToken}`)
+        .set('X-Mobile-App', 'capacitor')
+        .send({ content: 'Helpful answer' });
+
+      expect(res.status).toBe(404);
+    });
+
+    it('rejects javascript: scheme in POST /api/users/photo', async () => {
+      const res = await request(app)
+        .post('/api/users/photo')
+        .set('Authorization', `Bearer ${validToken}`)
+        .set('X-Mobile-App', 'capacitor')
+        .send({ photoUrl: 'javascript:alert(1)' });
+
+      expect(res.status).toBe(400);
+    });
+
+    it('does NOT expose connection emails in GET /api/users/:id/connections', async () => {
+      const chain = {
+        populate: jest.fn()
+      };
+      chain.populate.mockImplementationOnce(() => chain)
+        .mockImplementationOnce(() => chain)
+        .mockImplementationOnce(() => chain)
+        .mockImplementationOnce(() => Promise.resolve({
+          _id: userId,
+          connections: [{ _id: otherUserId, name: 'Conn' }],
+          followers: [],
+          following: [],
+          followRequests: []
+        }));
+
+      jest.spyOn(User, 'find').mockReturnValue({
+        select: jest.fn().mockResolvedValue([])
+      });
+      jest.spyOn(User, 'findById').mockRestore();
+      jest.spyOn(User, 'findById')
+        .mockReturnValueOnce({
+          select: jest.fn().mockResolvedValue({
+            _id: userId,
+            id: userId,
+            isActive: true,
+            isSuspended: false,
+            role: 'student',
+            blockedUsers: [],
+            updateLastActive: jest.fn().mockResolvedValue(true)
+          })
+        })
+        .mockReturnValueOnce(chain);
+
+      const res = await request(app)
+        .get(`/api/users/${userId}/connections`)
+        .set('Authorization', `Bearer ${validToken}`);
+
+      expect(res.status).toBe(200);
+      for (const call of chain.populate.mock.calls) {
+        expect(call[1]).not.toContain('email');
+      }
+    });
+
+    it('routes GET /api/forum/featured before /:id', async () => {
+      jest.spyOn(ForumPost, 'findFeatured').mockResolvedValue([{ _id: new mongoose.Types.ObjectId(), title: 'Featured' }]);
+
+      const res = await request(app).get('/api/forum/featured');
+      expect(res.status).toBe(200);
+      expect(Array.isArray(res.body.featuredPosts)).toBe(true);
     });
   });
 });

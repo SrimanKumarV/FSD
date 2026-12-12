@@ -470,7 +470,7 @@ const Chat = () => {
         {/* Header */}
         <div className="p-4 border-b border-gray-200 dark:border-gray-700/50">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white">Messages</h2>
+            <h1 className="text-xl font-bold text-gray-900 dark:text-white">Messages</h1>
             <button
               onClick={() => setShowNewChat(!showNewChat)}
               className="p-2 bg-primary-50 text-primary-600 hover:bg-primary-100 dark:bg-primary-900/20 dark:text-primary-400 dark:hover:bg-primary-900/40 rounded-xl transition-all"

@@ -1,8 +1,9 @@
 const escapeRegex = require('../utils/escapeRegex');
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const { body, validationResult } = require('express-validator');
-const { protect, alumni, verified, approved } = require('../middleware/auth');
+const { protect, optionalAuth, alumni, verified, approved } = require('../middleware/auth');
 const Contest = require('../models/Contest');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
@@ -291,7 +292,7 @@ router.get('/external', async (req, res) => {
 // @desc    Get contest by ID
 // @route   GET /api/contests/:id
 // @access  Public
-router.get('/:id', async (req, res) => {
+router.get('/:id', optionalAuth, async (req, res) => {
   try {
     const contest = await Contest.findById(String(req.params.id))
       .populate('organizer', 'name photo role alumniInfo')

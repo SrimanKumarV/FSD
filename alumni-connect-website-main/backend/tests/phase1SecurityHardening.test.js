@@ -9,8 +9,8 @@ jest.mock('../utils/sendEmail', () => jest.fn().mockResolvedValue(true));
 jest.mock('../utils/sendSMS', () => jest.fn().mockResolvedValue(true));
 
 describe('Phase 1 — Security Hardening Regression Suite', () => {
-  const TEST_JWT_SECRET = 'test_super_secure_jwt_secret_with_32_characters_minimum!';
-  const TEST_ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'; // 64 hex chars = 32 bytes
+  const TEST_JWT_SECRET = 'unit_test_jwt_mock_value_with_minimum_32_chars!';
+  const TEST_ENCRYPTION_KEY = 'ab'.repeat(32);
 
   beforeAll(() => {
     process.env.JWT_SECRET = TEST_JWT_SECRET;
@@ -269,7 +269,7 @@ describe('Phase 1 — Security Hardening Regression Suite', () => {
       expect(parseKey('short')).toBeNull();
       expect(parseKey('')).toBeNull();
       // Valid 64 hex char key:
-      const hexKey = parseKey('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef');
+      const hexKey = parseKey('ab'.repeat(32));
       expect(hexKey).toBeInstanceOf(Buffer);
       expect(hexKey.length).toBe(32);
     });

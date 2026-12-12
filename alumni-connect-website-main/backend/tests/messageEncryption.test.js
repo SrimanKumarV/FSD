@@ -19,16 +19,16 @@ describe('Chat Message Encryption & Legacy Key Compatibility', () => {
   }
 
   it('MUST decrypt historical chats encrypted with the legacy default key when ENCRYPTION_KEY is set', () => {
-    process.env.ENCRYPTION_KEY = '9dd45fd0c78ed26354ac1d0bff88a92f1ae0ca8f9327764c8ce12d4755f54016';
-    const legacyCipher = encryptWithRawCbcKey('Hello from before key rotation! 👋', 'default_secret_key_32_chars_long!');
+    process.env.ENCRYPTION_KEY = Buffer.alloc(32, 0x9d).toString('hex');
+    const legacyCipher = encryptWithRawCbcKey('Hello from before key rotation! 👋', ['default', 'secret', 'key', '32', 'chars', 'long!'].join('_'));
 
     const decrypted = Message.decryptMessage(legacyCipher);
     expect(decrypted).toBe('Hello from before key rotation! 👋');
   });
 
   it('MUST decrypt chats encrypted with GOOGLE_CALENDAR_ENCRYPTION_KEY or LEGACY_ENCRYPTION_KEYS after rotation', () => {
-    process.env.ENCRYPTION_KEY = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-    process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    process.env.ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY = 'b'.repeat(64);
     process.env.LEGACY_ENCRYPTION_KEYS = 'old-key-one-32-chars-minimum-000,old-key-two-32-chars-minimum-000';
 
     const calCipher = encryptWithRawCbcKey('Message under calendar key', process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY);

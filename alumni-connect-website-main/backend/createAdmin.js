@@ -10,8 +10,15 @@ const createAdmin = async () => {
     await mongoose.connect(process.env.MONGODB_URI);
     console.log('Connected to MongoDB');
 
+    const adminEmail = process.env.INITIAL_ADMIN_EMAIL || 'admin@alumnex.com';
+    const adminPassword = process.env.INITIAL_ADMIN_PASSWORD;
+    if (!adminPassword || adminPassword.length < 12) {
+      console.error('Set INITIAL_ADMIN_PASSWORD (min 12 chars) in environment before running createAdmin.');
+      process.exit(1);
+    }
+
     // Check if admin exists
-    const adminExists = await User.findOne({ email: 'admin@alumnex.com' });
+    const adminExists = await User.findOne({ email: adminEmail });
     if (adminExists) {
       console.log('Admin user already exists');
       process.exit();
@@ -19,15 +26,15 @@ const createAdmin = async () => {
 
     const admin = new User({
       name: 'System Admin',
-      email: 'admin@alumnex.com',
-      password: 'admin123',
+      email: adminEmail,
+      password: adminPassword,
       role: 'admin',
       isVerified: true,
       isActive: true,
     });
 
     await admin.save();
-    console.log('Admin user created successfully! Email: admin@alumnex.com, Password: admin123');
+    console.log(`Admin user created successfully for ${adminEmail}.`);
     process.exit();
   } catch (error) {
     console.error('Error:', error);

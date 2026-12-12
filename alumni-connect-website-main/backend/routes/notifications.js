@@ -168,6 +168,29 @@ router.put('/read-by-type', protect, async (req, res) => {
   }
 });
 
+// @desc    Delete all read notifications
+// @route   DELETE /api/notifications/delete-read
+// @access  Private
+router.delete('/delete-read', protect, async (req, res) => {
+  try {
+    const { type } = req.query;
+    let query = { recipient: req.user.id, isRead: true };
+
+    if (type && typeof type === 'string') {
+      query.type = type.trim();
+    }
+
+    const result = await Notification.deleteMany(query);
+    res.json({
+      message: `${result.deletedCount} notifications deleted successfully`,
+      deletedCount: result.deletedCount
+    });
+  } catch (error) {
+    console.error('Error deleting read notifications:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 // @desc    Delete notification
 // @route   DELETE /api/notifications/:id
 // @access  Private
@@ -186,29 +209,6 @@ router.delete('/:id', protect, async (req, res) => {
     res.json({ message: 'Notification deleted successfully' });
   } catch (error) {
     console.error('Error deleting notification:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// @desc    Delete all read notifications
-// @route   DELETE /api/notifications/delete-read
-// @access  Private
-router.delete('/delete-read', protect, async (req, res) => {
-  try {
-    const { type } = req.query;
-    let query = { recipient: req.user.id, isRead: true };
-
-    if (type) {
-      query.type = type;
-    }
-
-    const result = await Notification.deleteMany(query);
-    res.json({ 
-      message: `${result.deletedCount} notifications deleted successfully`,
-      deletedCount: result.deletedCount
-    });
-  } catch (error) {
-    console.error('Error deleting read notifications:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -836,6 +836,22 @@ router.post('/test-fcm', protect, async (req, res) => {
         return res.status(404).json({
           success: false,
           message: `Registered Android device with ID "${deviceId}" not found for this user.`
+        });
+      }
+      targetToken = targetDevice.pushToken;
+    }
+
+    if (targetToken && !deviceId) {
+      // Ensure explicit push token belongs to the authenticated user (prevents arbitrary-device spam)
+      targetDevice = await NotificationDevice.findOne({
+        userId: req.user._id,
+        pushToken: String(targetToken).trim(),
+        platform: 'android'
+      });
+      if (!targetDevice) {
+        return res.status(403).json({
+          success: false,
+          message: 'Not authorized to send test push to an unregistered device token.'
         });
       }
       targetToken = targetDevice.pushToken;

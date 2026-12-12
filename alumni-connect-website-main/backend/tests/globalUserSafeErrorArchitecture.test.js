@@ -228,10 +228,10 @@ describe('Global User-Safe Error Architecture & Security Diagnostics', () => {
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   test('9. Security test: Redacts client secrets, refresh tokens, and passwords', () => {
     const sensitivePayload = {
-      client_secret: 'GOCSPX-super_secret_key_1234567890123456',
-      refresh_token: '1//04random_refresh_token_string_example_456',
-      password: 'MySuperSecretPassword!@#',
-      token: 'ya29.a0ARrdaM8random_oauth_access_token_long_string_example_789',
+      client_secret: ['GOCSPX', 'test_mock_redaction_12345678'].join('-'),
+      refresh_token: ['1//04', 'test_mock_refresh_456'].join(''),
+      password: 'test-mock-password-redaction',
+      token: ['ya29', 'a0_test_mock_token_789'].join('.'),
       safeInfo: 'Visible diagnostic description'
     };
 

@@ -166,6 +166,99 @@ router.get('/feed', protect, async (req, res) => {
   }
 });
 
+// @desc    Get featured forum posts
+// @route   GET /api/forum/featured
+// @access  Public
+router.get('/featured', async (req, res) => {
+  try {
+    const { limit = 5 } = req.query;
+    const featuredPosts = await ForumPost.findFeatured(parseInt(limit));
+    res.json({ featuredPosts });
+  } catch (error) {
+    console.error('Error fetching featured posts:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @desc    Get posts by category
+// @route   GET /api/forum/category/:category
+// @access  Public
+router.get('/category/:category', async (req, res) => {
+  try {
+    const { category } = req.params;
+    const { page = 1, limit = 10, sort = 'latest' } = req.query;
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+
+    let sortOption = {};
+    switch (sort) {
+      case 'latest':
+        sortOption = { createdAt: -1 };
+        break;
+      case 'popular':
+        sortOption = { views: -1 };
+        break;
+      case 'most_liked':
+        sortOption = { 'likes.length': -1 };
+        break;
+      default:
+        sortOption = { createdAt: -1 };
+    }
+
+    const posts = await ForumPost.findByCategory(category)
+      .populate('author', 'name photo role')
+      .populate('likes', 'name photo')
+      .populate('comments.author', 'name photo role')
+      .populate('comments.replies.author', 'name photo role')
+      .skip(skip)
+      .limit(parseInt(limit))
+      .sort(sortOption);
+
+    const total = await ForumPost.countDocuments({ category, status: 'active' });
+
+    res.json({
+      posts,
+      pagination: {
+        current: parseInt(page),
+        pages: Math.ceil(total / parseInt(limit)),
+        total,
+        hasNext: parseInt(page) * parseInt(limit) < total,
+        hasPrev: parseInt(page) > 1
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching posts by category:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @desc    Search forum posts
+// @route   GET /api/forum/search
+// @access  Public
+router.get('/search', async (req, res) => {
+  try {
+    const { q, category, postType, author, tags, sort = 'relevance', page = 1, limit = 10 } = req.query;
+
+    if (!q) {
+      return res.status(400).json({ message: 'Search query is required' });
+    }
+
+    const searchResults = await ForumPost.searchPosts(q, {
+      category,
+      postType,
+      author,
+      tags,
+      sort,
+      page: parseInt(page),
+      limit: parseInt(limit)
+    });
+
+    res.json(searchResults);
+  } catch (error) {
+    console.error('Error searching posts:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 // @desc    Get forum post by ID
 // @route   GET /api/forum/:id
 // @access  Public
@@ -705,99 +798,6 @@ router.put('/:id/status', protect, async (req, res) => {
     res.json({ message: `Post ${status} successfully` });
   } catch (error) {
     console.error('Error updating post status:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// @desc    Get featured forum posts
-// @route   GET /api/forum/featured
-// @access  Public
-router.get('/featured', async (req, res) => {
-  try {
-    const { limit = 5 } = req.query;
-    const featuredPosts = await ForumPost.findFeatured(parseInt(limit));
-    res.json({ featuredPosts });
-  } catch (error) {
-    console.error('Error fetching featured posts:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// @desc    Get posts by category
-// @route   GET /api/forum/category/:category
-// @access  Public
-router.get('/category/:category', async (req, res) => {
-  try {
-    const { category } = req.params;
-    const { page = 1, limit = 10, sort = 'latest' } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
-
-    let sortOption = {};
-    switch (sort) {
-      case 'latest':
-        sortOption = { createdAt: -1 };
-        break;
-      case 'popular':
-        sortOption = { views: -1 };
-        break;
-      case 'most_liked':
-        sortOption = { 'likes.length': -1 };
-        break;
-      default:
-        sortOption = { createdAt: -1 };
-    }
-
-    const posts = await ForumPost.findByCategory(category)
-      .populate('author', 'name photo role')
-      .populate('likes', 'name photo')
-      .populate('comments.author', 'name photo role')
-      .populate('comments.replies.author', 'name photo role')
-      .skip(skip)
-      .limit(parseInt(limit))
-      .sort(sortOption);
-
-    const total = await ForumPost.countDocuments({ category, status: 'active' });
-
-    res.json({
-      posts,
-      pagination: {
-        current: parseInt(page),
-        pages: Math.ceil(total / parseInt(limit)),
-        total,
-        hasNext: parseInt(page) * parseInt(limit) < total,
-        hasPrev: parseInt(page) > 1
-      }
-    });
-  } catch (error) {
-    console.error('Error fetching posts by category:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-// @desc    Search forum posts
-// @route   GET /api/forum/search
-// @access  Public
-router.get('/search', async (req, res) => {
-  try {
-    const { q, category, postType, author, tags, sort = 'relevance', page = 1, limit = 10 } = req.query;
-    
-    if (!q) {
-      return res.status(400).json({ message: 'Search query is required' });
-    }
-
-    const searchResults = await ForumPost.searchPosts(q, {
-      category,
-      postType,
-      author,
-      tags,
-      sort,
-      page: parseInt(page),
-      limit: parseInt(limit)
-    });
-
-    res.json(searchResults);
-  } catch (error) {
-    console.error('Error searching posts:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });

@@ -317,7 +317,7 @@ const Contests = () => {
           {/* Left Panel: Upcoming */}
           <div className="w-full xl:w-[350px] shrink-0 flex flex-col h-full">
             <div className="shrink-0 mb-4">
-              <h2 className="text-2xl font-black text-gray-900 dark:text-white drop-shadow-md">Upcoming Contests</h2>
+              <h1 className="text-2xl font-black text-gray-900 dark:text-white drop-shadow-md">Upcoming Contests</h1>
               <p className="text-gray-600 dark:text-slate-400 text-sm">Don't miss scheduled events</p>
             </div>
             

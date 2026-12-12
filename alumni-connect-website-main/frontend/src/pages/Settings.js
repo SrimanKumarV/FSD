@@ -341,9 +341,9 @@ const Settings = () => {
         className="glass-card rounded-2xl overflow-hidden"
       >
         <div className="p-6 border-b border-gray-200/50 dark:border-gray-700/50">
-          <h2 className="text-xl font-bold text-gray-900 dark:text-white flex items-center">
+          <h1 className="text-xl font-bold text-gray-900 dark:text-white flex items-center">
             Settings & Preferences
-          </h2>
+          </h1>
         </div>
 
         <div className="p-6 space-y-8">

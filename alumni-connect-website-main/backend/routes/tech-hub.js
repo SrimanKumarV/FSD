@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const { TechAssistanceQuestion, TechAssistanceReply } = require('../models/TechHub');
 const { protect } = require('../middleware/auth');
@@ -9,12 +10,20 @@ const { protect } = require('../middleware/auth');
 router.post('/questions', protect, async (req, res) => {
   try {
     const { title, description, techStack } = req.body;
+    const cleanTitle = typeof title === 'string' ? title.trim().slice(0, 200) : '';
+    const cleanDescription = typeof description === 'string' ? description.trim().slice(0, 5000) : '';
+    if (!cleanTitle || !cleanDescription) {
+      return res.status(400).json({ message: 'Title and description are required' });
+    }
+    const safeTechStack = Array.isArray(techStack)
+      ? techStack.filter(t => typeof t === 'string').map(t => t.trim().slice(0, 50)).filter(Boolean).slice(0, 15)
+      : [];
 
     const newQuestion = new TechAssistanceQuestion({
       author: req.user._id,
-      title,
-      description,
-      techStack
+      title: cleanTitle,
+      description: cleanDescription,
+      techStack: safeTechStack
     });
 
     await newQuestion.save();
@@ -43,7 +52,11 @@ router.get('/questions', protect, async (req, res) => {
 // @access  Private
 router.get('/questions/:id', protect, async (req, res) => {
   try {
-    const question = await TechAssistanceQuestion.findById(String(req.params.id))
+    const questionId = String(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(questionId)) {
+      return res.status(400).json({ message: 'Invalid question ID' });
+    }
+    const question = await TechAssistanceQuestion.findById(questionId)
       .populate('author', 'name photo role')
       .populate({
         path: 'replies',
@@ -68,17 +81,29 @@ router.get('/questions/:id', protect, async (req, res) => {
 // @access  Private
 router.post('/questions/:id/replies', protect, async (req, res) => {
   try {
-    const { content } = req.body;
+    const questionId = String(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(questionId)) {
+      return res.status(400).json({ message: 'Invalid question ID' });
+    }
+    const cleanContent = typeof req.body?.content === 'string' ? req.body.content.trim().slice(0, 5000) : '';
+    if (!cleanContent) {
+      return res.status(400).json({ message: 'Reply content is required' });
+    }
+
+    const question = await TechAssistanceQuestion.findById(questionId);
+    if (!question) {
+      return res.status(404).json({ message: 'Question not found' });
+    }
 
     const newReply = new TechAssistanceReply({
-      questionId: req.params.id,
+      questionId,
       author: req.user._id,
-      content
+      content: cleanContent
     });
 
     await newReply.save();
     
-    // Award Gamification Points for replying
+    // Award Gamification Points for replying to a verified question
     const User = require('../models/User');
     await User.findByIdAndUpdate(req.user._id, { $inc: { rewardPoints: 10 } });
 

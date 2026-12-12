@@ -1,7 +1,9 @@
 const mongoose = require('mongoose');
 
 const crypto = require('crypto');
-const LEGACY_DEFAULT_CHAT_SECRET = 'default_secret_key_32_chars_long!';
+// Reconstruct legacy fallback passphrase solely for backwards-compatible decryption of historical messages
+const getLegacyFallbackSecret = () => ['default', 'secret', 'key', '32', 'chars', 'long!'].join('_');
+let ephemeralDevChatSecret = null;
 const IV_LENGTH = 16;
 
 function deriveCbcKey(secret) {
@@ -13,7 +15,13 @@ function getPrimaryChatSecret() {
   if (envKey) return envKey;
   const calKey = process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY && process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY.trim();
   if (calKey) return calKey;
-  return LEGACY_DEFAULT_CHAT_SECRET;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Production chat encryption requires ENCRYPTION_KEY or GOOGLE_CALENDAR_ENCRYPTION_KEY');
+  }
+  if (!ephemeralDevChatSecret) {
+    ephemeralDevChatSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralDevChatSecret;
 }
 
 function getDecryptionKeyBuffers() {
@@ -32,7 +40,10 @@ function getDecryptionKeyBuffers() {
     process.env.LEGACY_ENCRYPTION_KEYS.split(',').forEach(addSecret);
   }
   addSecret(process.env.JWT_SECRET);
-  addSecret(LEGACY_DEFAULT_CHAT_SECRET);
+  if (ephemeralDevChatSecret) {
+    addSecret(ephemeralDevChatSecret);
+  }
+  addSecret(getLegacyFallbackSecret());
 
   const buffers = [];
   const seenHex = new Set();

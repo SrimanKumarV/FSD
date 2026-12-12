@@ -331,6 +331,10 @@ router.get('/callback', async (req, res) => {
     if (decoded.type !== 'google_calendar_oauth') {
       throw new Error('Invalid state token type');
     }
+    if (req.cookies?.gcal_oauth_state && req.cookies.gcal_oauth_state !== state) {
+      throw new Error('OAuth cookie state mismatch');
+    }
+    res.clearCookie('gcal_oauth_state');
   } catch (err) {
     console.warn('[GoogleCalendar] callback.state.invalid error:', err.message);
     const fallbackFrontend = getPrimaryFrontendUrl(req);

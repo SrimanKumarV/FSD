@@ -108,7 +108,7 @@ const StitchNetwork = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 md:px-8 py-8 space-y-8">
       <div className="mb-6 lg:mb-8">
-        <h2 className="font-headline-lg-mobile md:font-headline-lg text-headline-lg-mobile md:text-headline-lg text-on-background">Alumnex Network</h2>
+        <h1 className="font-headline-lg-mobile md:font-headline-lg text-headline-lg-mobile md:text-headline-lg text-on-background">Alumnex Network</h1>
         <p className="font-body-base text-body-base text-on-surface-variant mt-2 max-w-2xl">Connect with thousands of graduates and students. Filter by industry, graduation year, or location to find the right connections for your career journey.</p>
       </div>
 

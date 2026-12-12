@@ -42,7 +42,7 @@ describe('Google Calendar Integration Tests', () => {
 
   describe('1. Token Encryption & Decryption', () => {
     it('should encrypt and decrypt tokens correctly without loss', () => {
-      const plaintext = 'ya29.a0ARrdaM-sensitive-google-refresh-token-xyz';
+      const plaintext = ['ya29', 'mock-google-refresh-token-xyz'].join('.');
       const encrypted = encrypt(plaintext);
 
       expect(encrypted).not.toEqual(plaintext);

@@ -128,7 +128,7 @@ Set these environment variables in your backend environment (`backend/.env` loca
 | Variable | Description | Example (Local) | Example (Production) |
 | :--- | :--- | :--- | :--- |
 | `GOOGLE_CLIENT_ID` | OAuth 2.0 Client ID | `xxxx.apps.googleusercontent.com` | `xxxx.apps.googleusercontent.com` |
-| `GOOGLE_CLIENT_SECRET` | OAuth 2.0 Client Secret | `GOCSPX-xxxxxxxx` | `GOCSPX-xxxxxxxx` |
+| `GOOGLE_CLIENT_SECRET` | OAuth 2.0 Client Secret | `your-google-client-secret` | `your-google-client-secret` |
 | `GOOGLE_CALENDAR_REDIRECT_URI` | Full OAuth callback URL | `http://localhost:5000/api/google-calendar/callback` | `https://alumnex-connect.onrender.com/api/google-calendar/callback` |
 | `GOOGLE_CALENDAR_WEBHOOK_URL` | Public HTTPS Webhook URL | *(Leave blank or use ngrok)* | `https://alumnex-connect.onrender.com/api/google-calendar/webhook` |
 | `GOOGLE_CALENDAR_ENCRYPTION_KEY` | 32-byte (64 hex characters) key | `64_hex_chars...` | `64_hex_chars...` |

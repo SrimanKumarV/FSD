@@ -57,10 +57,10 @@ router.get('/', async (req, res) => {
     if (isFree !== undefined) query.isFree = isFree === 'true';
 
     // Date filters
-    if (startDate) {
+    if (typeof startDate === 'string' && !Number.isNaN(Date.parse(startDate))) {
       query.startDate = { $gte: new Date(startDate) };
     }
-    if (endDate) {
+    if (typeof endDate === 'string' && !Number.isNaN(Date.parse(endDate))) {
       query.endDate = { $lte: new Date(endDate) };
     }
 

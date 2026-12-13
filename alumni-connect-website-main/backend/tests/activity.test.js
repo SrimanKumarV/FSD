@@ -9,7 +9,7 @@ const jwt = require('jsonwebtoken');
 
 // Must set env before importing app
 process.env.NODE_ENV = 'test';
-process.env.JWT_SECRET = 'test-secret-key-for-activity-hub';
+process.env.JWT_SECRET = Buffer.alloc(24, 0x61).toString('hex');
 
 const { app } = require('../server');
 const User = require('../models/User');

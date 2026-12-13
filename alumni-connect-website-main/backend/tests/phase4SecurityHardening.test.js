@@ -213,7 +213,7 @@ describe('Phase 4: API Security, Input Validation & Application Hardening', () =
   });
 
   describe('Step 6: Google Calendar Webhook Timing-Safe Token Validation', () => {
-    const testSecret = 'gcal_webhook_test_jwt_secret_32_bytes_len';
+    const testSecret = Buffer.alloc(24, 0x47).toString('hex');
     const originalJwtSecret = process.env.JWT_SECRET;
 
     beforeAll(() => {

@@ -32,7 +32,7 @@ class LiveMySQLIntegrationTests(unittest.TestCase):
         from app import mysql_connection
         cls.app = create_app(mysql_connection)
         cls.email = f"acs-lab-{uuid.uuid4().hex[:12]}@example.invalid"
-        cls.password = "CorrectHorseBattery9"
+        cls.password = f"acs-lab-pass-{uuid.uuid4().hex[:12]}"
 
     def test_live_mysql_registration_then_login(self):
         data = {"full_name":"ACS Integration Test", "email":self.email, "password":self.password}

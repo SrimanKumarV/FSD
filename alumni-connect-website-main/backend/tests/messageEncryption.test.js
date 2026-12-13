@@ -39,7 +39,7 @@ describe('Chat Message Encryption & Legacy Key Compatibility', () => {
   });
 
   it('MUST encrypt and decrypt new messages cleanly through Mongoose schema getter/setter', () => {
-    process.env.ENCRYPTION_KEY = '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef';
+    process.env.ENCRYPTION_KEY = Buffer.alloc(32, 0x42).toString('hex');
     const doc = new Message({
       sender: '507f1f77bcf86cd799439011',
       receiver: '507f1f77bcf86cd799439012',

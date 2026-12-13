@@ -26,8 +26,9 @@ const csrfProtection = (req, res, next) => {
   }
 
   // Mobile apps (Capacitor) use Authorization: Bearer token instead of cookies
-  // They cannot read cross-origin cookies anyway, so CSRF is bypassed.
-  if (req.headers['x-mobile-app'] === 'capacitor') {
+  // Require an explicit Bearer header alongside X-Mobile-App so CSRF bypass cannot occur on cookie sessions.
+  const hasBearerAuth = typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ');
+  if (req.headers['x-mobile-app'] === 'capacitor' && hasBearerAuth) {
     return next();
   }
 

@@ -679,11 +679,15 @@ router.get('/diagnostics', protect, async (req, res) => {
   try {
     const DevProfile = require('../models/DevProfile');
     const NotificationDevice = require('../models/NotificationDevice');
-    const targetUserId = (req.user.role === 'admin' && req.query.userId) ? req.query.userId : req.user._id;
+    const rawUserId = req.user.role === 'admin' && typeof req.query.userId === 'string' && /^[a-f\d]{24}$/i.test(req.query.userId)
+      ? req.query.userId
+      : req.user._id;
+    const targetUserId = rawUserId;
 
     const prefs = await ReminderPreference.findOne({ userId: targetUserId }).lean();
     const timezone = prefs?.timezone || 'Asia/Kolkata';
-    const today = req.query.date || activityService.getTodayInTimezone(timezone);
+    const rawDate = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : null;
+    const today = rawDate || activityService.getTodayInTimezone(timezone);
 
     const [user, devProfile, goals, todayRecords, notifications, devices] = await Promise.all([
       require('../models/User').findById(targetUserId).select('name email').lean(),

@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const { protect } = require('../middleware/auth');
 const { helpdeskLimiter } = require('../middleware/rateLimiters');
@@ -110,8 +111,13 @@ router.patch('/:id', protect, async (req, res) => {
       }
     }
 
+    const safeId = String(req.params.id || '');
+    if (!mongoose.Types.ObjectId.isValid(safeId)) {
+      return res.status(400).json({ message: 'Invalid ticket ID' });
+    }
+
     const ticket = await HelpDesk.findByIdAndUpdate(
-      req.params.id,
+      safeId,
       updateFields,
       { new: true }
     ).populate('user', 'name email photo role');
@@ -129,7 +135,11 @@ router.patch('/:id', protect, async (req, res) => {
 router.delete('/:id', protect, async (req, res) => {
   try {
     if (req.user.role !== 'admin') return res.status(403).json({ message: 'Forbidden' });
-    await HelpDesk.findByIdAndDelete(req.params.id);
+    const safeId = String(req.params.id || '');
+    if (!mongoose.Types.ObjectId.isValid(safeId)) {
+      return res.status(400).json({ message: 'Invalid ticket ID' });
+    }
+    await HelpDesk.findByIdAndDelete(safeId);
     res.json({ message: 'Ticket deleted' });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });

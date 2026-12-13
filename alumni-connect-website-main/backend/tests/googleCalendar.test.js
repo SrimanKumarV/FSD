@@ -16,9 +16,9 @@ describe('Google Calendar Integration Tests', () => {
 
   beforeAll(async () => {
     await connect();
-    process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key-12345678901234567890';
+    process.env.JWT_SECRET = process.env.JWT_SECRET || Buffer.alloc(24, 0x67).toString('hex');
     process.env.GOOGLE_CLIENT_ID = 'test-client-id.apps.googleusercontent.com';
-    process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret';
+    process.env.GOOGLE_CLIENT_SECRET = 'mock-secret';
   });
 
   beforeEach(async () => {

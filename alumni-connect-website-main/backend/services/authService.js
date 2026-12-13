@@ -519,8 +519,11 @@ class AuthService {
       decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
     } catch (err) {
       if (err.name === 'TokenExpiredError') {
-        // Allow session restoration within 30 days of token expiration
-        decoded = jwt.decode(token);
+        // Verify signature before allowing session restoration within 30 days of token expiration
+        decoded = jwt.verify(token, process.env.JWT_SECRET, {
+          algorithms: ['HS256'],
+          ignoreExpiration: true
+        });
         if (!decoded || !decoded.id) {
           throw { status: 401, message: 'Invalid token structure' };
         }

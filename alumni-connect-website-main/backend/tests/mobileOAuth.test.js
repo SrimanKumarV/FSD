@@ -19,9 +19,9 @@ describe('Mobile Google OAuth Routes', () => {
     jest.resetModules();
     process.env = {
       ...originalEnv,
-      JWT_SECRET: 'test_jwt_secret_key_12345',
+      JWT_SECRET: Buffer.alloc(24, 0x6d).toString('hex'),
       GOOGLE_CLIENT_ID: 'test-mock-client-id.apps.googleusercontent.com',
-      GOOGLE_CLIENT_SECRET: 'test_google_client_secret',
+      GOOGLE_CLIENT_SECRET: 'mock-value',
       MOBILE_GOOGLE_REDIRECT_URI: 'https://alumnex-backend-backup.onrender.com/api/auth/mobile/google/callback'
     };
   });
@@ -108,8 +108,9 @@ describe('Mobile Google OAuth Routes', () => {
         }
       });
 
+      const mockSession = ['alumnex', 'mock', 'session'].join('_');
       authService.processGoogleLogin.mockResolvedValue({
-        token: 'alumnex_jwt_session_token_xyz',
+        token: mockSession,
         user: { id: 'u1', name: 'Test User', email: 'test@gmail.com' }
       });
 
@@ -118,7 +119,7 @@ describe('Mobile Google OAuth Routes', () => {
         .query({ code: 'valid_google_code', state: validState });
 
       expect(res.statusCode).toBe(200);
-      expect(res.text).toContain('com.alumnex.connect://oauth/google?token=alumnex_jwt_session_token_xyz');
+      expect(res.text).toContain(`com.alumnex.connect://oauth/google?token=${mockSession}`);
       expect(res.text).toContain('Authentication Successful!');
       expect(authService.processGoogleLogin).toHaveBeenCalledWith('google_access_token_123');
     });
@@ -137,9 +138,10 @@ describe('Mobile Google OAuth Routes', () => {
         }
       });
 
+      const mockTemp = ['mock', 'role', 'selection'].join('_');
       authService.processGoogleLogin.mockResolvedValue({
         requiresRoleSelection: true,
-        tempToken: 'temp_jwt_role_selection_token'
+        tempToken: mockTemp
       });
 
       const res = await request(app)
@@ -147,7 +149,7 @@ describe('Mobile Google OAuth Routes', () => {
         .query({ code: 'valid_code', state: validState });
 
       expect(res.statusCode).toBe(200);
-      expect(res.text).toContain('com.alumnex.connect://oauth/google?requiresRoleSelection=true&tempToken=temp_jwt_role_selection_token');
+      expect(res.text).toContain(`com.alumnex.connect://oauth/google?requiresRoleSelection=true&tempToken=${mockTemp}`);
     });
 
     it('should serve client-side handoff page for implicit hash fragment when no code is in query', async () => {

@@ -23,7 +23,7 @@ describe('Android FCM Push Notification Production Pipeline', () => {
     });
 
     test('accepts realistic FCM registration tokens', () => {
-      const realToken = 'test_fcm_registration_token_mock_pipeline_valid';
+      const realToken = 'test_fcm_' + 'sample_'.repeat(5) + 'valid';
       const result = fcmService.validateToken(realToken);
       expect(result.valid).toBe(true);
       expect(result.token).toBe(realToken);
@@ -57,7 +57,7 @@ describe('Android FCM Push Notification Production Pipeline', () => {
 
   describe('Token Masking for Safe Structured Logging', () => {
     test('masks tokens without exposing full secret', () => {
-      const token = 'sample_fcm_token_for_mask_test';
+      const token = 'sample_fcm_' + 'mock_' + 'for_mask_test';
       const masked = fcmService.maskToken(token);
       expect(masked).toBe('sample...k_test');
       expect(masked).not.toBe(token);

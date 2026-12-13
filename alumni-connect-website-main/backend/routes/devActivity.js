@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const crypto = require('crypto');
 const DevProfile = require('../models/DevProfile');
@@ -23,7 +24,11 @@ router.get('/public/:userId', protect, async (req, res) => {
   try {
     const User = require('../models/User');
     const { getBlockRelationship } = require('../utils/blockHelper');
-    const targetUser = await User.findById(req.params.userId).select('email name photo blockedUsers');
+    const safeUserId = typeof req.params.userId === 'string' ? req.params.userId.trim() : '';
+    if (!safeUserId) {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
+    const targetUser = await User.findById(safeUserId).select('email name photo blockedUsers');
     if (!targetUser) return res.status(404).json({ message: 'User not found' });
 
     const { isBlocked } = await getBlockRelationship(req.user, targetUser);
@@ -42,6 +47,9 @@ router.get('/public/:userId', protect, async (req, res) => {
       alumnexScore: profile.alumnexScore,
     });
   } catch (error) {
+    if (error && error.name === 'CastError') {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
     console.error('Error fetching public dev activity:', error);
     res.status(500).json({ message: 'Server error' });
   }

@@ -19,7 +19,7 @@ const request = require('supertest');
 const jwt = require('jsonwebtoken');
 
 process.env.NODE_ENV = 'test';
-process.env.JWT_SECRET = 'test-secret-key-activity-reliability';
+process.env.JWT_SECRET = Buffer.alloc(24, 0x62).toString('hex');
 
 const { app } = require('../server');
 const User = require('../models/User');

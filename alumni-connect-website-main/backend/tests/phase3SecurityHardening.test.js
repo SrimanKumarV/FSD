@@ -11,7 +11,7 @@ describe('Phase 3: Authentication, Authorization & Account Security Hardening', 
   const originalSecret = process.env.JWT_SECRET;
 
   beforeAll(() => {
-    process.env.JWT_SECRET = 'phase3_test_jwt_secret_value_32_bytes_len';
+    process.env.JWT_SECRET = Buffer.alloc(24, 0x50).toString('hex');
   });
 
   afterAll(() => {

@@ -8,9 +8,12 @@ const Notification = require('../models/Notification');
 const getExternalJobs = async ({ category = '', search = '', limit = 20, region = '' }) => {
   // Enforce max limit of 50
   const safeLimit = Math.min(parseInt(limit) || 20, 50);
+  const safeCategory = typeof category === 'string' ? category.trim().slice(0, 80) : '';
+  const safeSearch = typeof search === 'string' ? search.trim().slice(0, 120) : '';
+  const safeRegion = typeof region === 'string' ? region.trim().slice(0, 40) : '';
   
   // Create a unique cache key based on query params
-  const cacheKey = `external_jobs_${category}_${search}_${safeLimit}_${region}`;
+  const cacheKey = `external_jobs_${safeCategory}_${safeSearch}_${safeLimit}_${safeRegion}`;
   const cachedJobs = await cache.get(cacheKey);
 
   if (cachedJobs) {
@@ -20,12 +23,12 @@ const getExternalJobs = async ({ category = '', search = '', limit = 20, region 
   // Remotive API URL (No key required)
   let apiUrl = `https://remotive.com/api/remote-jobs?limit=${safeLimit}`;
   
-  if (category) {
-    apiUrl += `&category=${category}`;
+  if (safeCategory) {
+    apiUrl += `&category=${encodeURIComponent(safeCategory)}`;
   }
-  if (search) {
-    apiUrl += `&search=${search}`;
-  } else if (region === 'india') {
+  if (safeSearch) {
+    apiUrl += `&search=${encodeURIComponent(safeSearch)}`;
+  } else if (safeRegion === 'india') {
     apiUrl += `&search=India`;
   }
 

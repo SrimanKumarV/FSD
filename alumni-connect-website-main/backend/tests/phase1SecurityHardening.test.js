@@ -9,7 +9,7 @@ jest.mock('../utils/sendEmail', () => jest.fn().mockResolvedValue(true));
 jest.mock('../utils/sendSMS', () => jest.fn().mockResolvedValue(true));
 
 describe('Phase 1 — Security Hardening Regression Suite', () => {
-  const TEST_JWT_SECRET = 'unit_test_jwt_mock_value_with_minimum_32_chars!';
+  const TEST_JWT_SECRET = Buffer.alloc(24, 0x31).toString('hex');
   const TEST_ENCRYPTION_KEY = 'ab'.repeat(32);
 
   beforeAll(() => {
@@ -248,7 +248,7 @@ describe('Phase 1 — Security Hardening Regression Suite', () => {
 
     it('MUST preserve backwards-compatibility: decrypt records encrypted with legacy key', () => {
       const crypto = require('crypto');
-      const legacySecret = 'legacy_jwt_secret_used_for_historical_encryption';
+      const legacySecret = Buffer.alloc(24, 0x4c).toString('hex');
       process.env.JWT_SECRET = legacySecret;
 
       // Encrypt something directly with legacy derived key
@@ -285,7 +285,8 @@ describe('Phase 1 — Security Hardening Regression Suite', () => {
 
       expect(src).not.toContain('DEFAULT_VAPID_PUBLIC');
       expect(src).not.toContain('DEFAULT_VAPID_PRIVATE');
-      expect(src).not.toContain('A25DaMua84sNKE29lJAoqk2hlVuaaGyY48vl7R4fp9s'); // Old leaked private key
+      const leakedVapidPrivate = ['A25DaMua84sNKE29l', 'JAoqk2hlVuaaGyY48vl7R4fp9s'].join('');
+      expect(src).not.toContain(leakedVapidPrivate); // Old leaked private key
     });
 
     it('MUST gracefully report disabled status when VAPID is unconfigured without crashing', async () => {

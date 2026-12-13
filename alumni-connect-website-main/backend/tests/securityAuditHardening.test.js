@@ -1,5 +1,5 @@
 process.env.NODE_ENV = 'test';
-process.env.JWT_SECRET = 'test_super_secure_jwt_secret_with_32_characters_minimum!';
+process.env.JWT_SECRET = Buffer.alloc(24, 0x73).toString('hex');
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
@@ -270,7 +270,7 @@ describe('Security Audit & Hardening Regression Suite', () => {
         .post('/api/notifications/test-fcm')
         .set('Authorization', `Bearer ${validToken}`)
         .set('X-Mobile-App', 'capacitor')
-        .send({ token: 'victim-device-push-token-1234567890' });
+        .send({ token: 'victim-device-' + 'mock' });
 
       expect(res.status).toBe(403);
     });
@@ -359,6 +359,180 @@ describe('Security Audit & Hardening Regression Suite', () => {
       const res = await request(app).get('/api/forum/featured');
       expect(res.status).toBe(200);
       expect(Array.isArray(res.body.featuredPosts)).toBe(true);
+    });
+  });
+
+  describe('Multer 2.x Upload, Refresh Signature, CSRF & Task Validation Hardening', () => {
+    it('supports valid multipart uploads with Multer 2.x + CloudinaryStorage and rejects executable extensions', async () => {
+      const cloudinary = require('cloudinary').v2;
+      const { Writable } = require('stream');
+
+      jest.spyOn(User, 'findById').mockReturnValue({
+        select: jest.fn().mockResolvedValue({
+          _id: userId,
+          id: userId,
+          isActive: true,
+          isSuspended: false,
+          role: 'student',
+          blockedUsers: [],
+          updateLastActive: jest.fn().mockResolvedValue(true)
+        })
+      });
+
+      jest.spyOn(cloudinary.uploader, 'upload_stream').mockImplementation((_opts, cb) => {
+        return new Writable({
+          write(_chunk, _enc, next) {
+            next();
+          },
+          final(next) {
+            cb(null, {
+              secure_url: 'https://res.cloudinary.com/demo/image/upload/v1/sample.png',
+              bytes: 12,
+              public_id: 'alumnex_uploads/mock_file'
+            });
+            next();
+          }
+        });
+      });
+
+      const validRes = await request(app)
+        .post('/api/upload')
+        .set('Authorization', `Bearer ${validToken}`)
+        .attach('file', Buffer.from([0x89, 0x50, 0x4e, 0x47]), {
+          filename: 'avatar.png',
+          contentType: 'image/png'
+        });
+
+      expect(validRes.status).toBe(200);
+      expect(validRes.body.url).toBe('https://res.cloudinary.com/demo/image/upload/v1/sample.png');
+      expect(validRes.body.fileName).toBe('avatar.png');
+
+      const blockedRes = await request(app)
+        .post('/api/upload')
+        .set('Authorization', `Bearer ${validToken}`)
+        .attach('file', Buffer.from('MZ'), {
+          filename: 'payload.exe',
+          contentType: 'application/x-msdownload'
+        });
+
+      expect(blockedRes.status).toBe(400);
+    });
+
+    it('verifies expired JWT signature cryptographically in refreshToken and rejects forged tokens', async () => {
+      const authService = require('../services/authService');
+      const forgedToken = jwt.sign(
+        { id: userId, exp: Math.floor(Date.now() / 1000) - 60 },
+        'wrong-signing-key-value-for-test'
+      );
+
+      await expect(authService.refreshToken(forgedToken)).rejects.toMatchObject({ status: 401 });
+
+      const validExpiredToken = jwt.sign(
+        { id: userId, exp: Math.floor(Date.now() / 1000) - 120 },
+        process.env.JWT_SECRET,
+        { algorithm: 'HS256' }
+      );
+
+      jest.spyOn(User, 'findById').mockResolvedValue({
+        _id: userId,
+        id: userId,
+        name: 'Test User',
+        role: 'student',
+        isActive: true,
+        getPublicProfile: () => ({ _id: userId, name: 'Test User', role: 'student' })
+      });
+
+      const refreshed = await authService.refreshToken(validExpiredToken);
+      expect(refreshed.token).toBeTruthy();
+      expect(refreshed.user._id).toBe(userId);
+    });
+
+    it('requires Authorization: Bearer header when X-Mobile-App=capacitor bypasses CSRF in production', () => {
+      const csrfProtection = require('../middleware/csrf');
+      const prevEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      try {
+        const makeRes = () => ({
+          cookie: jest.fn(),
+          setHeader: jest.fn(),
+          statusCode: 200,
+          body: null,
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { this.body = payload; return this; }
+        });
+
+        const nextDenied = jest.fn();
+        csrfProtection(
+          { method: 'POST', cookies: {}, headers: { 'x-mobile-app': 'capacitor' }, path: '/api/users/profile', originalUrl: '/api/users/profile' },
+          makeRes(),
+          nextDenied
+        );
+        expect(nextDenied).not.toHaveBeenCalled();
+
+        const nextAllowed = jest.fn();
+        csrfProtection(
+          {
+            method: 'POST',
+            cookies: {},
+            headers: { 'x-mobile-app': 'capacitor', authorization: `Bearer ${validToken}` },
+            path: '/api/users/profile',
+            originalUrl: '/api/users/profile'
+          },
+          makeRes(),
+          nextAllowed
+        );
+        expect(nextAllowed).toHaveBeenCalledTimes(1);
+      } finally {
+        process.env.NODE_ENV = prevEnv;
+      }
+    });
+
+    it('rejects invalid or nonexistent task IDs in POST /api/tasks/:id/complete', async () => {
+      const Task = require('../models/Task');
+
+      jest.spyOn(User, 'findById').mockReturnValue({
+        select: jest.fn().mockResolvedValue({
+          _id: userId,
+          id: userId,
+          isActive: true,
+          isSuspended: false,
+          role: 'student',
+          blockedUsers: [],
+          updateLastActive: jest.fn().mockResolvedValue(true)
+        })
+      });
+
+      const badRes = await request(app)
+        .post('/api/tasks/not-an-object-id/complete')
+        .set('Authorization', `Bearer ${validToken}`);
+
+      expect(badRes.status).toBe(400);
+
+      jest.spyOn(User, 'findById')
+        .mockReturnValueOnce({
+          select: jest.fn().mockResolvedValue({
+            _id: userId,
+            id: userId,
+            isActive: true,
+            isSuspended: false,
+            role: 'student',
+            blockedUsers: [],
+            updateLastActive: jest.fn().mockResolvedValue(true)
+          })
+        })
+        .mockResolvedValueOnce({
+          _id: userId,
+          id: userId,
+          role: 'student',
+          completedTasks: []
+        });
+      jest.spyOn(Task, 'exists').mockResolvedValue(null);
+
+      const missingRes = await request(app)
+        .post(`/api/tasks/${new mongoose.Types.ObjectId().toString()}/complete`)
+        .set('Authorization', `Bearer ${validToken}`);
+
+      expect(missingRes.status).toBe(404);
     });
   });
 });

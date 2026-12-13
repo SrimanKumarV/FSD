@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const Task = require('../models/Task');
 const User = require('../models/User');
@@ -32,14 +33,27 @@ router.get('/my-tasks', protect, async (req, res) => {
 // @access  Private
 router.post('/:id/complete', protect, async (req, res) => {
   try {
-    const taskId = req.params.id;
+    const taskId = String(req.params.id || '');
+    if (!mongoose.Types.ObjectId.isValid(taskId)) {
+      return res.status(400).json({ message: 'Invalid task ID' });
+    }
     const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    const taskExists = await Task.exists({
+      _id: taskId,
+      isActive: true,
+      targetAudience: { $in: ['all', user.role] }
+    });
+    if (!taskExists) {
+      return res.status(404).json({ message: 'Task not found' });
+    }
     
     if (!user.completedTasks) {
       user.completedTasks = [];
     }
     
-    if (!user.completedTasks.includes(taskId)) {
+    if (!user.completedTasks.some(id => String(id) === taskId)) {
       user.completedTasks.push(taskId);
       await User.updateOne({ _id: user._id }, { $set: { completedTasks: user.completedTasks } });
     }

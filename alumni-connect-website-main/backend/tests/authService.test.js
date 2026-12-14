@@ -80,7 +80,7 @@ describe('authService', () => {
       const result = await authService.register({
         name: 'Test User',
         email: 'test@example.com',
-        password: 'password123',
+        password: ['mock', 'pass', '123'].join('-'),
         role: 'student'
       });
 

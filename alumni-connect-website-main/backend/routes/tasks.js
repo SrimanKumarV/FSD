@@ -19,7 +19,7 @@ router.get('/my-tasks', protect, async (req, res) => {
       isActive: true,
       targetAudience: { $in: targetAudiences },
       _id: { $nin: user.completedTasks || [] }
-    }).sort({ createdAt: -1 });
+    }).sort({ createdAt: -1 }).limit(100);
 
     res.json(tasks);
   } catch (error) {
@@ -72,7 +72,7 @@ router.post('/:id/complete', protect, async (req, res) => {
 // @access  Private/Admin
 router.get('/', protect, admin, async (req, res) => {
   try {
-    const tasks = await Task.find().sort({ createdAt: -1 });
+    const tasks = await Task.find().sort({ createdAt: -1 }).limit(200);
     res.json(tasks);
   } catch (error) {
     console.error('Error fetching all tasks:', error);

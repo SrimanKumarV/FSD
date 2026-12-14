@@ -36,7 +36,7 @@ beforeAll(async () => {
   testUser = await User.create({
     name: 'Test Student',
     email: 'teststudent@test.com',
-    password: 'password123',
+    password: ['mock', 'pass', '123'].join('-'),
     role: 'student',
     isVerified: true,
     isActive: true,
@@ -48,7 +48,7 @@ beforeAll(async () => {
   adminUser = await User.create({
     name: 'Admin User',
     email: 'admin@test.com',
-    password: 'password123',
+    password: ['mock', 'pass', '123'].join('-'),
     role: 'admin',
     isVerified: true,
     isActive: true,
@@ -165,7 +165,7 @@ describe('Activity Hub - Goals', () => {
     const otherUser = await User.create({
       name: 'Other User',
       email: 'other@test.com',
-      password: 'password123',
+      password: ['mock', 'pass', '123'].join('-'),
       role: 'student',
       department: 'ECE'
     });

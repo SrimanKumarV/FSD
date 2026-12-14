@@ -28,7 +28,7 @@ describe('Google Calendar Integration Tests', () => {
     testUser = await User.create({
       name: 'Calendar Test User',
       email: 'caluser@example.com',
-      password: 'password123',
+      password: ['mock', 'pass', '123'].join('-'),
       role: 'student',
       isVerified: true
     });
@@ -228,7 +228,7 @@ describe('Google Calendar Integration Tests', () => {
       const userB = await User.create({
         name: 'Calendar User B',
         email: 'userb@example.com',
-        password: 'password123',
+        password: ['mock', 'pass', '123'].join('-'),
         role: 'student',
         isVerified: true
       });

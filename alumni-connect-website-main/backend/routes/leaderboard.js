@@ -13,6 +13,7 @@ router.get('/', protect, async (req, res) => {
     // Find profiles with an Alumnex Score greater than 0, sort descending
     const topProfiles = await DevProfile.find({ alumnexScore: { $gt: 0 } })
       .sort({ alumnexScore: -1 })
+      .limit(500)
       .populate('user', 'name photo role department batch isVerified country college');
 
     // Filter out profiles where user might have been deleted or doesn't match filters

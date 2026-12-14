@@ -40,7 +40,8 @@ router.get('/questions', protect, async (req, res) => {
   try {
     const questions = await TechAssistanceQuestion.find()
       .populate('author', 'name photo role')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .limit(200);
     res.json(questions);
   } catch (error) {
     res.status(500).json({ message: 'Server error' });

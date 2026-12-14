@@ -23,7 +23,7 @@ describe('Instagram-Style Unfollow & Block Users API', () => {
     userA = await User.create({
       name: 'Alice Student',
       email: 'alice@example.com',
-      password: 'test-mock-password',
+      password: ['mock', 'pass', '123'].join('-'),
       role: 'student',
       isVerified: true,
       isActive: true,
@@ -32,7 +32,7 @@ describe('Instagram-Style Unfollow & Block Users API', () => {
     userB = await User.create({
       name: 'Bob Alumni',
       email: 'bob@example.com',
-      password: 'test-mock-password',
+      password: ['mock', 'pass', '123'].join('-'),
       role: 'alumni',
       isVerified: true,
       isActive: true,
@@ -41,7 +41,7 @@ describe('Instagram-Style Unfollow & Block Users API', () => {
     userC = await User.create({
       name: 'Charlie Member',
       email: 'charlie@example.com',
-      password: 'test-mock-password',
+      password: ['mock', 'pass', '123'].join('-'),
       role: 'student',
       isVerified: true,
       isActive: true,

@@ -36,6 +36,7 @@ export const useAuthActions = (dispatch) => {
           error.response.data.message.toLowerCase().includes('csrf')) ||
          error.response?.data?.code === 'CSRF_MISMATCH');
 
+      let finalError = error;
       if (isCsrf) {
         // Silently retry login once with refreshed CSRF credentials
         try {
@@ -52,15 +53,15 @@ export const useAuthActions = (dispatch) => {
           toast.success('Login successful!');
           return { success: true };
         } catch (retryErr) {
-          error = retryErr;
+          finalError = retryErr;
         }
       }
 
-      const message = error.response?.data?.message || 'Login failed';
-      const requiresVerification = error.response?.data?.requiresVerification;
+      const message = finalError.response?.data?.message || 'Login failed';
+      const requiresVerification = finalError.response?.data?.requiresVerification;
       dispatch({ type: AUTH_ACTIONS.LOGIN_FAILURE, payload: message });
       if (!requiresVerification) toast.error(message);
-      return { success: false, error: message, requiresVerification, email: error.response?.data?.email || email };
+      return { success: false, error: message, requiresVerification, email: finalError.response?.data?.email || email };
     }
   };
 

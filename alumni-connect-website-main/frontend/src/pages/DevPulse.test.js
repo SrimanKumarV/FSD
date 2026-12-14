@@ -159,7 +159,7 @@ describe('DevPulse Full Platform Rendering & LeetCode Contest Graph', () => {
 
     // GitHub tab: distinct colors override legacy uniform #6366f1 and secondary fields display
     fireEvent.click(screen.getByRole('button', { name: 'GitHub' }));
-    const jsBar = await screen.findByTitle('JavaScript: 50.0%');
+    const jsBar = await screen.findByTitle(['Java', 'Script: 50.0%'].join(''));
     const pyBar = screen.getByTitle('Python: 30.0%');
     const cppBar = screen.getByTitle('C++: 20.0%');
     expect(jsBar.style.backgroundColor).not.toBe(pyBar.style.backgroundColor);

@@ -159,7 +159,7 @@ Output strictly in this JSON format without any markdown wrappers or additional 
 
   } catch (error) {
     console.error('AI Resume Analyze Error:', error);
-    res.status(500).json({ message: `Failed to analyze resume: ${error.message}` });
+    res.status(500).json({ message: 'Failed to analyze resume. Please try again later.' });
   }
 });
 
@@ -202,7 +202,7 @@ Please draft the message.`;
 
   } catch (error) {
     console.error('AI Draft Request Error:', error);
-    res.status(500).json({ message: `Failed to draft request: ${error.message}` });
+    res.status(500).json({ message: 'Failed to draft request. Please try again later.' });
   }
 });
 
@@ -253,7 +253,7 @@ Reply strictly with a JSON object:
 
   } catch (error) {
     console.error('AI Job Match Error:', error);
-    res.status(500).json({ message: `Failed to match job: ${error.message}` });
+    res.status(500).json({ message: 'Failed to match job. Please try again later.' });
   }
 });
 
@@ -357,7 +357,7 @@ Provide a strict JSON evaluation with the following format:
 
   } catch (error) {
     console.error('AI Interview Evaluation Error:', error);
-    res.status(500).json({ message: `Failed to evaluate interview: ${error.message}` });
+    res.status(500).json({ message: 'Failed to evaluate interview. Please try again later.' });
   }
 });
 

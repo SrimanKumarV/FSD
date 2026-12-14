@@ -44,9 +44,7 @@
     "react-scripts": "5.0.1",
     "react-select": "^5.7.3",
     "react-simple-maps": "^3.0.0",
-    "react-syntax-highlighter": "^15.5.0",
     "react-tabs": "^6.0.2",
-    "react-tooltip": "^4.5.1",
     "recharts": "^3.11.3",
     "simple-peer": "^9.11.1",
     "socket.io-client": "^4.8.4",
@@ -125,6 +123,10 @@
       "ws": "^7.5.14",
       "form-data": "^3.0.6"
     },
+    "sockjs": {
+      "uuid": "^11.1.1"
+    },
+    "terser": "^5.51.4",
     "form-data": "^4.0.7",
     "d3-color": "^3.1.1",
     "follow-redirects": "^1.16.3",

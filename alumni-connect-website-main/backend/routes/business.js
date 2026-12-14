@@ -25,9 +25,12 @@ const isSafeUrl = (val) => {
 // Get all businesses
 router.get('/', async (req, res) => {
   try {
-    const businesses = await Business.find()
+    const businessQuery = Business.find()
       .populate('founder', 'name profilePicture role')
       .sort({ createdAt: -1 });
+    const businesses = typeof businessQuery.limit === 'function'
+      ? await businessQuery.limit(200)
+      : await businessQuery;
     res.json({ businesses });
   } catch (error) {
     console.error('Error fetching businesses:', error);

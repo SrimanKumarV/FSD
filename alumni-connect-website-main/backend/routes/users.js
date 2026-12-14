@@ -1150,7 +1150,7 @@ router.get('/online', protect, async (req, res) => {
       lastActive: { $gte: fiveMinutesAgo },
       _id: { $ne: req.user.id },
       isVerified: true
-    }).select('name photo role lastActive');
+    }).select('name photo role lastActive').limit(200);
 
     res.json({ onlineUsers });
   } catch (error) {

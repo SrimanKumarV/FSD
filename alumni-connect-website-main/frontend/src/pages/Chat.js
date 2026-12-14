@@ -1175,13 +1175,14 @@ const MessageBubble = ({ message, isOwn, user, isLastMessage, onReply, onReact, 
             </div>
           ) : (
             message.content && <p className="text-[14.5px] leading-snug whitespace-pre-wrap inline-block mr-14">
-              {message.content.split(/(https?:\/\/[^\s]+)/g).map((part, i) => 
-                part.match(/^https?:\/\//) ? (
-                  <a key={i} href={part} target="_blank" rel="noopener noreferrer" className={`hover:underline break-all ${isOwn ? 'text-primary-100' : 'text-blue-500'}`}>
+              {message.content.split(/(https?:\/\/[^\s]+)/g).map((part, i) => {
+                const safeLink = part.match(/^https?:\/\//) ? getSafeExternalUrl(part) : null;
+                return safeLink ? (
+                  <a key={i} href={safeLink} target="_blank" rel="noopener noreferrer" className={`hover:underline break-all ${isOwn ? 'text-primary-100' : 'text-blue-500'}`}>
                     {part}
                   </a>
-                ) : part
-              )}
+                ) : part;
+              })}
             </p>
           )}
 

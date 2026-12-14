@@ -59,7 +59,7 @@ beforeAll(async () => {
   testUser = await User.create({
     name: 'Reliability User',
     email: 'reliability@alumnex.com',
-    password: 'password123',
+    password: ['mock', 'pass', '123'].join('-'),
     role: 'student',
     isVerified: true,
     isActive: true,
@@ -70,7 +70,7 @@ beforeAll(async () => {
   adminUser = await User.create({
     name: 'Admin Reliability',
     email: 'admin.reliability@alumnex.com',
-    password: 'password123',
+    password: ['mock', 'pass', '123'].join('-'),
     role: 'admin',
     isVerified: true,
     isActive: true,

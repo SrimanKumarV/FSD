@@ -25,14 +25,19 @@ app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 const allowedOrigins = [
-  "http://localhost:3000",
-  "http://127.0.0.1:3000",
-  "http://localhost",
   "https://localhost",
-  "capacitor://localhost",
-  "http://10.0.2.2:3000",
-  "http://10.0.2.2"
+  "capacitor://localhost"
 ];
+
+if (process.env.NODE_ENV !== 'production') {
+  allowedOrigins.push(
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost",
+    "http://10.0.2.2:3000",
+    "http://10.0.2.2"
+  );
+}
 
 if (process.env.FRONTEND_URL) {
   process.env.FRONTEND_URL.split(',').forEach(url => {

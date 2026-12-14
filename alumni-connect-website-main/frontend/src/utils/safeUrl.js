@@ -6,7 +6,13 @@ export function getSafeExternalUrl(rawUrl, options = {}) {
   const { allowMailto = false, ensureProtocol = false } = options;
   if (!rawUrl || typeof rawUrl !== 'string') return null;
 
-  const trimmed = rawUrl.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  const trimmed = Array.from(rawUrl)
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      return code > 31 && code !== 127;
+    })
+    .join('')
+    .trim();
   if (!trimmed || trimmed.startsWith('//')) return null;
 
   // Allow safe relative routes starting with a single slash

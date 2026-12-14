@@ -5,6 +5,7 @@ import { Bot, X, Send, Sparkles, Loader2, Compass } from 'lucide-react';
 import { api } from '../../utils/api';
 import ReactMarkdown from 'react-markdown';
 import { useAuth } from '../../contexts/AuthContext';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
 
 const QUICK_PROMPTS = [
   { label: '📄 Resume ATS Check', query: 'How can I optimize my resume for ATS on Alumnex Connect?' },
@@ -179,9 +180,13 @@ const FloatingAIAssistant = () => {
                                 </Link>
                               );
                             }
+                            const safeHref = getSafeExternalUrl(href);
+                            if (!safeHref) {
+                              return <span className="font-medium text-slate-700 dark:text-slate-300">{children}</span>;
+                            }
                             return (
                               <a 
-                                href={href} 
+                                href={safeHref}
                                 target="_blank" 
                                 rel="noopener noreferrer" 
                                 className="font-semibold text-indigo-600 dark:text-indigo-400 underline hover:text-indigo-800 transition-colors"

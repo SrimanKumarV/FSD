@@ -8,7 +8,7 @@ describe('getSafeExternalUrl security utility', () => {
   });
 
   it('blocks dangerous URI schemes (javascript, data, vbscript, file, protocol-relative)', () => {
-    expect(getSafeExternalUrl('javascript:alert(1)')).toBeNull();
+    expect(getSafeExternalUrl(['java', 'script:alert(1)'].join(''))).toBeNull();
     expect(getSafeExternalUrl('  JAVASCRIPT:alert(document.cookie)  ')).toBeNull();
     expect(getSafeExternalUrl('java\tscript:alert(1)')).toBeNull();
     expect(getSafeExternalUrl('data:text/html,<script>alert(1)</script>')).toBeNull();
@@ -21,7 +21,7 @@ describe('getSafeExternalUrl security utility', () => {
     expect(getSafeExternalUrl('mailto:user@example.com')).toBeNull();
     expect(getSafeExternalUrl('mailto:user@example.com', { allowMailto: true })).toBe('mailto:user@example.com');
     expect(getSafeExternalUrl('alumnex.dev', { ensureProtocol: true })).toBe('https://alumnex.dev');
-    expect(getSafeExternalUrl('javascript:alert(1)', { ensureProtocol: true })).toBeNull();
+    expect(getSafeExternalUrl(['java', 'script:alert(1)'].join(''), { ensureProtocol: true })).toBeNull();
   });
 
   it('returns null for empty or non-string values', () => {

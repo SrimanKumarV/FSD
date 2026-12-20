@@ -43,24 +43,24 @@ describe('BrandIntroAnimation / IntroSplash', () => {
     expect(screen.getByText('Alumnex Connect')).toBeInTheDocument();
     expect(screen.queryByLabelText('Skip intro animation')).not.toBeInTheDocument();
 
-    // 600ms -> Skip button appears; 620ms -> slide
-    act(() => { jest.advanceTimersByTime(630); });
+    // 600ms -> Skip button appears; 700ms -> slide
+    act(() => { jest.advanceTimersByTime(720); });
     expect(screen.getByTestId('brand-intro-animation')).toHaveAttribute('data-phase', 'slide');
     expect(screen.getByLabelText('Skip intro animation')).toBeInTheDocument();
 
-    // 920ms -> wordmark reveal
-    act(() => { jest.advanceTimersByTime(320); });
+    // 1250ms -> wordmark reveal
+    act(() => { jest.advanceTimersByTime(550); });
     expect(screen.getByTestId('brand-intro-animation')).toHaveAttribute('data-phase', 'reveal');
 
-    // 1680ms -> final hold
-    act(() => { jest.advanceTimersByTime(760); });
+    // 2050ms -> final hold
+    act(() => { jest.advanceTimersByTime(800); });
     expect(screen.getByTestId('brand-intro-animation')).toHaveAttribute('data-phase', 'hold');
 
-    // 2350ms -> exit triggers, 380ms later -> onComplete fires & persists session key
-    act(() => { jest.advanceTimersByTime(700); });
+    // 2700ms -> exit triggers, 420ms later -> onComplete fires & persists session key
+    act(() => { jest.advanceTimersByTime(680); });
     expect(screen.getByTestId('brand-intro-animation')).toHaveAttribute('data-phase', 'exit');
 
-    act(() => { jest.advanceTimersByTime(420); });
+    act(() => { jest.advanceTimersByTime(450); });
     expect(onComplete).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(INTRO_SEEN_STORAGE_KEY)).toBe('1');
   });
@@ -69,7 +69,7 @@ describe('BrandIntroAnimation / IntroSplash', () => {
     const onComplete = jest.fn();
     const { rerender } = render(<BrandIntroAnimation isActive appReady={false} onComplete={onComplete} />);
 
-    act(() => { jest.advanceTimersByTime(2500); });
+    act(() => { jest.advanceTimersByTime(2800); });
     expect(screen.getByTestId('brand-intro-animation')).toHaveAttribute('data-phase', 'hold');
     expect(onComplete).not.toHaveBeenCalled();
 

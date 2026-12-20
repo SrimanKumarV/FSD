@@ -141,31 +141,31 @@ export const BrandIntroAnimation = ({
 
     setPhase('enter');
 
-    // Scene 2: Slide emblem left (~0.62s)
-    const tSlide = setTimeout(() => setPhase('slide'), 620);
+    // Scene 2: Slide emblem left slowly (~0.70s)
+    const tSlide = setTimeout(() => setPhase('slide'), 700);
     // Allow subtle accessible skip control at 600ms
     const tSkip = setTimeout(() => setShowSkip(true), 600);
-    // Scene 3: Reveal wordmark alongside settling logo (~0.92s)
-    const tReveal = setTimeout(() => setPhase('reveal'), 920);
-    // Scene 4: Brand hold (~1.68s)
-    const tHold = setTimeout(() => setPhase('hold'), 1680);
-    // Scene 5 readiness check after natural ~0.65s brand hold (~2.35s)
+    // Scene 3: Reveal wordmark smoothly as logo finishes leftward glide (~1.25s)
+    const tReveal = setTimeout(() => setPhase('reveal'), 1250);
+    // Scene 4: Brand hold (~2.05s)
+    const tHold = setTimeout(() => setPhase('hold'), 2050);
+    // Scene 5 readiness check after natural ~0.65s brand hold (~2.70s)
     const tReadyGate = setTimeout(() => {
       holdReachedRef.current = true;
       if (appReady) {
         setPhase('exit');
-        const tDone = setTimeout(() => finishIntro(), 380);
+        const tDone = setTimeout(() => finishIntro(), 420);
         timersRef.current.push(tDone);
       } else {
         setShowWaitBar(true);
       }
-    }, 2350);
+    }, 2700);
     // Hard safety cap so network/backend delay never locks UI indefinitely
     const tSafetyCap = setTimeout(() => {
       setPhase('exit');
       const tForce = setTimeout(() => finishIntro(), 320);
       timersRef.current.push(tForce);
-    }, 5200);
+    }, 5500);
 
     timersRef.current.push(tSlide, tSkip, tReveal, tHold, tReadyGate, tSafetyCap);
 
@@ -233,8 +233,8 @@ export const BrandIntroAnimation = ({
           }
           transition={
             isEntering || reducedMotion
-              ? { duration: reducedMotion ? 0.2 : 0.48, ease: EASE_OUT_EXPO }
-              : { type: 'spring', stiffness: 260, damping: 26, mass: 0.95 }
+              ? { duration: reducedMotion ? 0.2 : 0.62, ease: EASE_OUT_EXPO }
+              : { duration: 0.95, ease: [0.42, 0, 0.2, 1] }
           }
         >
           <div className="alumnex-intro-logo-badge">
@@ -263,7 +263,7 @@ export const BrandIntroAnimation = ({
                 ? { opacity: 1, x: 0, clipPath: 'inset(0 0% 0 0)' }
                 : { opacity: 0, x: 18, clipPath: 'inset(0 100% 0 0)' }
           }
-          transition={{ duration: reducedMotion ? 0.2 : 0.65, ease: EASE_OUT_EXPO }}
+          transition={{ duration: reducedMotion ? 0.2 : 0.78, ease: EASE_OUT_EXPO }}
         >
           <span className="alumnex-intro-wordmark">{brandName}</span>
         </motion.div>

@@ -11,43 +11,63 @@ cloudinary.config({
 });
 
 const ALLOWED_EXTENSIONS = new Set([
-  'jpg', 'jpeg', 'png', 'webp',
+  'jpg', 'jpeg', 'png', 'webp', 'gif',
   'mp4', 'webm', 'mov',
-  'pdf', 'doc', 'docx'
+  'ogg', 'opus', 'mp3', 'wav', 'm4a', 'aac',
+  'pdf', 'doc', 'docx', 'txt'
 ]);
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/png',
   'image/webp',
+  'image/gif',
   'video/mp4',
   'video/webm',
   'video/quicktime',
+  'audio/webm',
+  'audio/ogg',
+  'audio/opus',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/m4a',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/aac',
   'application/pdf',
   'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'text/plain'
 ]);
 
 const storage = new CloudinaryStorage({
   cloudinary: cloudinary,
-  params: {
-    folder: 'alumnex_uploads',
-    allowed_formats: Array.from(ALLOWED_EXTENSIONS),
-    resource_type: 'auto',
-    public_id: (req, file) => crypto.randomBytes(16).toString('hex')
-  },
+  params: (req, file) => {
+    const ext = path.extname(file.originalname || '').toLowerCase().replace(/^\./, '');
+    const mime = (file.mimetype || '').toLowerCase();
+    const isAudioOrVideo = mime.startsWith('audio/') || mime.startsWith('video/') || ['webm', 'ogg', 'opus', 'mp3', 'wav', 'm4a', 'aac', 'mp4', 'mov'].includes(ext);
+    return {
+      folder: mime.startsWith('audio/') ? 'alumnex_voice_notes' : 'alumnex_uploads',
+      allowed_formats: Array.from(ALLOWED_EXTENSIONS),
+      resource_type: isAudioOrVideo ? 'video' : 'auto',
+      public_id: crypto.randomBytes(16).toString('hex')
+    };
+  }
 });
 
 const upload = multer({
   storage: storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25MB max for video/voice/document uploads
   fileFilter: (req, file, cb) => {
     if (!file || !file.originalname) {
       return cb(new Error('Invalid file payload.'));
     }
 
     const ext = path.extname(file.originalname).toLowerCase().replace(/^\./, '');
-    const mime = (file.mimetype || '').toLowerCase();
+    // Strip codec parameters e.g. 'audio/webm;codecs=opus' -> 'audio/webm'
+    const mime = (file.mimetype || '').split(';')[0].trim().toLowerCase();
 
     if (!ALLOWED_EXTENSIONS.has(ext)) {
       return cb(new Error(`File extension '.${ext}' is not permitted.`));

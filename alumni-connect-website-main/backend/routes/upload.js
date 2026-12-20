@@ -13,7 +13,7 @@ router.post('/', protect, uploadLimiter, (req, res) => {
     if (err) {
       if (err instanceof multer.MulterError) {
         if (err.code === 'LIMIT_FILE_SIZE') {
-          return res.status(400).json({ message: 'File too large. Maximum size is 10MB.' });
+          return res.status(400).json({ message: 'File too large. Maximum size is 25MB.' });
         }
         return res.status(400).json({ message: `Upload error: ${err.message}` });
       }
@@ -27,8 +27,10 @@ router.post('/', protect, uploadLimiter, (req, res) => {
     // Cloudinary automatically provides the secure URL in req.file.path
     res.json({ 
       url: req.file.path,
+      publicId: req.file.filename || req.file.public_id || null,
       fileName: req.file.originalname,
-      fileSize: req.file.size
+      fileSize: req.file.size,
+      mimeType: (req.file.mimetype || '').split(';')[0].trim().toLowerCase()
     });
   });
 });

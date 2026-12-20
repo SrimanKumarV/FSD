@@ -102,6 +102,9 @@ app.use(helmet({
         "https://res.cloudinary.com",
         "https://*.firebaseio.com",
         "https://identitytoolkit.googleapis.com",
+        "https://*.metered.ca",
+        "https://*.livekit.cloud",
+        "wss://*.livekit.cloud",
         "wss:",
         "ws:"
       ],
@@ -229,6 +232,7 @@ app.use('/api/events', require('./routes/events'));
 app.use('/api/forum', require('./routes/forum'));
 app.use('/api/contests', require('./routes/contests'));
 app.use('/api/messages', require('./routes/messages'));
+app.use('/api/calls', require('./routes/calls'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/upload', require('./routes/upload'));

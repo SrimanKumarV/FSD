@@ -38,7 +38,7 @@ describe('Chat Message Encryption & Legacy Key Compatibility', () => {
     expect(Message.decryptMessage(legacyListCipher)).toBe('Message under previous rotated key');
   });
 
-  it('MUST encrypt and decrypt new messages cleanly through Mongoose schema getter/setter', () => {
+  it('MUST encrypt and decrypt new messages cleanly with AES-256-GCM AEAD through Mongoose schema getter/setter', () => {
     process.env.ENCRYPTION_KEY = Buffer.alloc(32, 0x42).toString('hex');
     const doc = new Message({
       sender: '507f1f77bcf86cd799439011',
@@ -48,8 +48,18 @@ describe('Chat Message Encryption & Legacy Key Compatibility', () => {
     });
 
     const rawStored = doc.get('content', null, { getters: false });
-    expect(rawStored).toMatch(/^[0-9a-f]{32}:[0-9a-f]+$/i);
+    expect(rawStored).toMatch(/^[0-9a-f]{24}:[0-9a-f]{32}:[0-9a-f]+$/i);
     expect(doc.content).toBe('New secure chat message\nLine 2 ✅');
+  });
+
+  it('MUST fail closed when AES-256-GCM authTag or ciphertext is tampered with', () => {
+    process.env.ENCRYPTION_KEY = Buffer.alloc(32, 0x55).toString('hex');
+    const cipherText = Message.encryptMessage('Confidential placement referral');
+    const [ivHex, tagHex, payloadHex] = cipherText.split(':');
+    const tamperedTag = (tagHex[0] === 'a' ? 'b' : 'a') + tagHex.slice(1);
+    const tampered = `${ivHex}:${tamperedTag}:${payloadHex}`;
+
+    expect(Message.decryptMessage(tampered)).toBeNull();
   });
 
   it('MUST preserve plaintext messages containing colons without corrupting them', () => {

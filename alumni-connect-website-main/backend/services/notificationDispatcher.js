@@ -131,7 +131,7 @@ class NotificationDispatcher {
     return {
       id: raw.id || `evt_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
       type,
-      userId: raw.userId || raw.recipient,
+      userId: raw.userId || raw.recipient || raw.recipientId,
       title: String(raw.title || '').trim(),
       body: String(raw.body || raw.content || '').trim(),
       priority: raw.priority || 'normal', // 'low' | 'normal' | 'high' | 'urgent'

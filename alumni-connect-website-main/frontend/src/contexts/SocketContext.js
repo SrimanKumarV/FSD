@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from 'react';
 import io from 'socket.io-client';
 import { useAuth } from './AuthContext';
 import { getActiveBackendUrl, triggerFailover, mobileTokenStore } from '../utils/api';
@@ -17,59 +17,60 @@ export const SocketProvider = ({ children }) => {
   const [socket, setSocket] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
   const [onlineUsersMap, setOnlineUsersMap] = useState(new Map());
-  const { user } = useAuth();
+  const { user, token } = useAuth();
+  const socketRef = useRef(null);
 
   useEffect(() => {
     if (!user) {
-      if (socket) {
-        socket.disconnect();
+      if (socketRef.current) {
+        socketRef.current.disconnect();
+        socketRef.current = null;
         setSocket(null);
         setIsConnected(false);
       }
       return;
     }
 
-    const userId = user._id || user.id;
-
-    // Create socket connection
+    const activeToken = token || mobileTokenStore.get();
     const apiUrl = getActiveBackendUrl();
     let currentSocketUrl = process.env.REACT_APP_SOCKET_URL || apiUrl.replace(/\/api$/, '');
+
     const newSocket = io(currentSocketUrl, {
       withCredentials: true,
       transports: ['websocket', 'polling'],
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 10000,
       auth: {
-        token: mobileTokenStore.get()
+        token: activeToken
       }
     });
 
-    // Socket event handlers
+    socketRef.current = newSocket;
+
     newSocket.on('connect', () => {
-      console.log('Socket connected');
       setIsConnected(true);
+      newSocket.emit('get:users:online');
     });
 
     newSocket.on('disconnect', () => {
-      console.log('Socket disconnected');
       setIsConnected(false);
     });
 
-    let fallbackAttempted = false;
-
     newSocket.on('connect_error', (error) => {
-      console.error('Socket connection error:', error);
+      console.error('Socket connection error:', error.message);
       setIsConnected(false);
-      
-      // Socket Failover Logic leveraging the global load balancer
+
       const failedApiUrl = currentSocketUrl + '/api';
       const nextApiUrl = triggerFailover(failedApiUrl);
-      
+
       if (nextApiUrl !== failedApiUrl) {
         const nextSocketUrl = nextApiUrl.replace(/\/api$/, '');
-        console.warn(`Socket failed to connect, failing over to backup: ${nextSocketUrl}`);
         currentSocketUrl = nextSocketUrl;
         newSocket.io.uri = nextSocketUrl;
         setTimeout(() => {
-          newSocket.connect();
+          if (socketRef.current === newSocket) newSocket.connect();
         }, 1000);
       }
     });
@@ -78,102 +79,120 @@ export const SocketProvider = ({ children }) => {
       const newApiUrl = e.detail;
       const newSocketUrl = newApiUrl.replace(/\/api$/, '');
       if (newSocketUrl !== currentSocketUrl && newSocket) {
-        console.warn(`HTTP failover detected. Swapping socket to match API: ${newSocketUrl}`);
         currentSocketUrl = newSocketUrl;
         newSocket.io.uri = newSocketUrl;
         newSocket.disconnect();
         setTimeout(() => {
-          newSocket.connect();
+          if (socketRef.current === newSocket) newSocket.connect();
         }, 1000);
       }
     };
     window.addEventListener('backend-failover', handleFailoverEvent);
 
-    // Join user to their personal room
-    newSocket.on('connect', () => {
-      if (userId) {
-        newSocket.emit('join-user-room', { userId: userId });
-        newSocket.emit('get:users:online');
-      }
-    });
-    
-    // Online users status handlers
     newSocket.on('users:online', (users) => {
       const map = new Map();
-      users.forEach(u => map.set(u.userId, true));
+      if (Array.isArray(users)) {
+        users.forEach(u => map.set(u.userId, true));
+      }
       setOnlineUsersMap(map);
     });
-    
+
     newSocket.on('user:online', (data) => {
-      setOnlineUsersMap(prev => new Map(prev).set(data.userId, true));
+      if (data?.userId) {
+        setOnlineUsersMap(prev => new Map(prev).set(data.userId, true));
+      }
     });
-    
+
     newSocket.on('user:offline', (data) => {
-      setOnlineUsersMap(prev => {
-        const next = new Map(prev);
-        next.delete(data.userId);
-        return next;
-      });
+      if (data?.userId) {
+        setOnlineUsersMap(prev => {
+          const next = new Map(prev);
+          next.delete(data.userId);
+          return next;
+        });
+      }
     });
 
     setSocket(newSocket);
 
-    // Cleanup on unmount
     return () => {
       window.removeEventListener('backend-failover', handleFailoverEvent);
       newSocket.disconnect();
+      if (socketRef.current === newSocket) socketRef.current = null;
     };
-  }, [user]);
+  }, [user?._id || user?.id]);
 
-  // Emit user status updates
+  // Synchronize refreshed JWT with live Socket.IO session without dropping active calls
+  useEffect(() => {
+    const activeToken = token || mobileTokenStore.get();
+    if (socketRef.current && activeToken) {
+      socketRef.current.auth = { token: activeToken };
+      if (socketRef.current.connected) {
+        socketRef.current.emit('auth:refresh', { token: activeToken });
+      }
+    }
+  }, [token]);
+
+  // Visibility tracking
   useEffect(() => {
     if (socket && user) {
-      const userId = user._id || user.id;
-      socket.emit('user:back');
-      
-      // Handle page visibility change
+      if (isConnected) socket.emit('user:back');
+
       const handleVisibilityChange = () => {
-        if (document.hidden) {
-          socket.emit('user:away');
-        } else {
-          socket.emit('user:back');
-        }
+        if (!socket.connected) return;
+        socket.emit(document.hidden ? 'user:away' : 'user:back');
       };
 
       document.addEventListener('visibilitychange', handleVisibilityChange);
-
-      // Handle beforeunload
-      const handleBeforeUnload = () => {
-        // Disconnect handled by socket.io automatically on unload
-      };
-
-      window.addEventListener('beforeunload', handleBeforeUnload);
-
       return () => {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
-        window.removeEventListener('beforeunload', handleBeforeUnload);
       };
     }
-  }, [socket, user]);
+  }, [socket, user, isConnected]);
+
+  const emitWithAck = useCallback((event, data, timeoutMs = 8000) => {
+    return new Promise((resolve, reject) => {
+      const s = socketRef.current;
+      if (!s || !s.connected) {
+        reject(new Error('Socket disconnected'));
+        return;
+      }
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('Acknowledgement timeout'));
+        }
+      }, timeoutMs);
+
+      s.emit(event, data, (response) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(response);
+        }
+      });
+    });
+  }, []);
 
   const value = {
     socket,
     isConnected,
     onlineUsersMap,
-    // Helper functions
+    emitWithAck,
     emit: (event, data) => {
-      if (socket && isConnected) {
-        socket.emit(event, data);
+      if (socketRef.current && socketRef.current.connected) {
+        socketRef.current.emit(event, data);
       }
     },
     on: (event, callback) => {
-      if (socket) {
-        socket.on(event, callback);
+      if (socketRef.current) {
+        socketRef.current.on(event, callback);
       }
     },
     off: (event, callback) => {
-      if (socket) {
-        socket.off(event, callback);
+      if (socketRef.current) {
+        socketRef.current.off(event, callback);
       }
     }
   };

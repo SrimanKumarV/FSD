@@ -346,6 +346,22 @@ class IncidentService {
           provider: 'ai-service',
           configured: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY),
           ...getProviderStatus('ai-service')
+        },
+        webrtcTurn: {
+          name: 'WebRTC TURN NAT Traversal Relay',
+          provider: 'webrtc-turn',
+          configured: Boolean(
+            (process.env.TURN_SHARED_SECRET && process.env.TURN_URLS) ||
+            (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) ||
+            (process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL)
+          ),
+          ...getProviderStatus('webrtc-turn')
+        },
+        livekitSfu: {
+          name: 'LiveKit Group Call SFU',
+          provider: 'livekit-sfu',
+          configured: Boolean(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET),
+          ...getProviderStatus('livekit-sfu')
         }
       }
     };

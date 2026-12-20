@@ -1,42 +1,59 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Phone, Video, PhoneOff, User, Mic, MicOff, VideoOff, Maximize, Minimize } from 'lucide-react';
+import {
+  Phone, Video, PhoneOff, User, Mic, MicOff, VideoOff,
+  Maximize, Minimize, SwitchCamera, MonitorUp, PictureInPicture2,
+  Volume2, Wifi, ShieldCheck
+} from 'lucide-react';
 import { useCall } from '../../contexts/CallContext';
 
 const VideoCallOverlay = () => {
-  const { 
-    callStatus, 
+  const {
+    callState,
+    callStatus,
     iceState,
-    incomingCall, 
-    callInfo, 
+    networkQuality,
+    turnMeta,
+    incomingCall,
+    callInfo,
     localStream,
     remoteStream,
-    acceptCall, 
-    rejectCall, 
+    isScreenSharing,
+    audioOutputs,
+    selectedAudioOutputId,
+    setSelectedAudioOutputId,
+    acceptCall,
+    rejectCall,
     endCall,
     toggleVideo,
-    toggleAudio
+    toggleAudio,
+    switchCamera,
+    toggleScreenShare,
+    groupCallSession,
+    leaveGroupCall
   } = useCall();
 
   const localVideoRef = useRef(null);
   const remoteVideoRef = useRef(null);
   const remoteAudioRef = useRef(null);
-  
+
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showAudioMenu, setShowAudioMenu] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
 
   useEffect(() => {
     if (callStatus === 'idle') {
       setIsMuted(false);
       setIsVideoOff(false);
+      setShowAudioMenu(false);
     }
   }, [callStatus]);
 
   useEffect(() => {
     let interval;
-    if (callStatus === 'connected' && (iceState === 'connected' || iceState === 'completed')) {
+    if (callState === 'connected') {
       interval = setInterval(() => {
         setCallDuration(prev => prev + 1);
       }, 1000);
@@ -44,7 +61,7 @@ const VideoCallOverlay = () => {
       setCallDuration(0);
     }
     return () => clearInterval(interval);
-  }, [callStatus, iceState]);
+  }, [callState, callStatus]);
 
   const formatDuration = (seconds) => {
     const m = Math.floor(seconds / 60).toString().padStart(2, '0');
@@ -73,6 +90,31 @@ const VideoCallOverlay = () => {
     }
   }, [remoteStream, callStatus]);
 
+  const handleSelectAudioOutput = async (deviceId) => {
+    setSelectedAudioOutputId(deviceId);
+    setShowAudioMenu(false);
+    const el = callInfo?.isVideo ? remoteVideoRef.current : remoteAudioRef.current;
+    if (el && typeof el.setSinkId === 'function') {
+      try {
+        await el.setSinkId(deviceId);
+      } catch (err) {
+        console.warn('Could not switch audio output device:', err);
+      }
+    }
+  };
+
+  const handlePictureInPicture = async () => {
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else if (remoteVideoRef.current && typeof remoteVideoRef.current.requestPictureInPicture === 'function') {
+        await remoteVideoRef.current.requestPictureInPicture();
+      }
+    } catch (err) {
+      console.warn('Picture-in-picture unavailable:', err);
+    }
+  };
+
   const handleToggleAudio = () => {
     toggleAudio();
     setIsMuted(!isMuted);
@@ -83,15 +125,49 @@ const VideoCallOverlay = () => {
     setIsVideoOff(!isVideoOff);
   };
 
+  if (groupCallSession) {
+    return (
+      <div className="fixed inset-0 z-[9999] bg-slate-950/95 text-white flex flex-col items-center justify-center p-6">
+        <div className="max-w-lg w-full rounded-3xl bg-slate-900 border border-slate-700 p-6 shadow-2xl space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-bold">Group {groupCallSession.callType === 'video' ? 'Video' : 'Voice'} Room — {groupCallSession.groupName}</h3>
+            <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+              LiveKit SFU Ready
+            </span>
+          </div>
+          <p className="text-sm text-slate-300">
+            Authenticated SFU Room Token issued for room <code className="px-1.5 py-0.5 rounded bg-slate-800 text-xs">{groupCallSession.roomName}</code>.
+          </p>
+          <p className="text-xs text-slate-400 break-all">SFU Endpoint: {groupCallSession.url}</p>
+          <button
+            type="button"
+            onClick={leaveGroupCall}
+            className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold"
+          >
+            Leave Group Call
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (callStatus === 'idle') return null;
+
+  const statusLabel =
+    callState === 'requesting_media' ? 'Accessing mic/camera...'
+      : callState === 'initiating' ? 'Ringing...'
+      : callState === 'connecting' ? 'Connecting encrypted media (DTLS-SRTP)...'
+      : callState === 'reconnecting' ? 'Reconnecting network...'
+      : callState === 'connected' ? formatDuration(callDuration)
+      : 'Connecting...';
 
   return (
     <AnimatePresence>
       <div className={`fixed inset-0 z-[9999] flex items-center justify-center ${callStatus === 'connected' ? 'bg-gray-900' : 'bg-black/40 backdrop-blur-sm pointer-events-none'}`}>
-        
-        {/* Ringing State */}
+
+        {/* Ringing Incoming Call */}
         {callStatus === 'ringing' && incomingCall && (
-          <motion.div 
+          <motion.div
             initial={{ scale: 0.9, opacity: 0, y: 50 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.9, opacity: 0, y: -50 }}
@@ -104,7 +180,7 @@ const VideoCallOverlay = () => {
               <div className="absolute inset-0 bg-primary-400 rounded-full animate-ping opacity-20"></div>
               <div className="absolute -inset-4 bg-primary-400 rounded-full animate-pulse opacity-10"></div>
             </div>
-            
+
             <div className="text-center space-y-2">
               <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
                 {incomingCall.callerName}
@@ -117,12 +193,14 @@ const VideoCallOverlay = () => {
             <div className="flex space-x-6 w-full justify-center pt-4">
               <button
                 onClick={rejectCall}
+                aria-label="Decline call"
                 className="w-14 h-14 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center transition-transform hover:scale-110 shadow-lg"
               >
                 <PhoneOff className="w-6 h-6" />
               </button>
               <button
                 onClick={acceptCall}
+                aria-label="Accept call"
                 className="w-14 h-14 bg-green-500 hover:bg-green-600 text-white rounded-full flex items-center justify-center transition-transform hover:scale-110 shadow-lg animate-bounce"
               >
                 {incomingCall.isVideo ? <Video className="w-6 h-6" /> : <Phone className="w-6 h-6" />}
@@ -132,20 +210,20 @@ const VideoCallOverlay = () => {
         )}
 
         {/* Outgoing State */}
-        {callStatus === 'outgoing' && callInfo && (
-          <motion.div 
+        {callStatus === 'outgoing' && (
+          <motion.div
             initial={{ scale: 0.9, opacity: 0, y: -50 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.9, opacity: 0, y: 50 }}
             className="bg-white dark:bg-gray-800 p-8 rounded-3xl shadow-2xl flex flex-col items-center space-y-6 pointer-events-auto border border-gray-200 dark:border-gray-700 min-w-[320px]"
           >
             <div className="w-24 h-24 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center relative overflow-hidden">
-              {callInfo.isVideo && localStream ? (
-                <video 
-                  ref={localVideoRef} 
-                  autoPlay 
-                  playsInline 
-                  muted 
+              {callInfo?.isVideo && localStream ? (
+                <video
+                  ref={localVideoRef}
+                  autoPlay
+                  playsInline
+                  muted
                   className="w-full h-full object-cover rounded-full"
                 />
               ) : (
@@ -159,18 +237,19 @@ const VideoCallOverlay = () => {
                 </div>
               </div>
             </div>
-            
+
             <div className="text-center space-y-2">
               <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
-                Calling {callInfo.targetName || '...'}
+                Calling {callInfo?.targetName || '...'}
               </h2>
               <p className="text-gray-500 dark:text-gray-400 font-medium">
-                {callInfo.isVideo ? 'Video Call' : 'Voice Call'} · Waiting for answer
+                {callInfo?.isVideo ? 'Video Call' : 'Voice Call'} · {statusLabel}
               </p>
             </div>
 
             <button
               onClick={() => endCall('ended')}
+              aria-label="Cancel call"
               className="w-14 h-14 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center transition-transform hover:scale-110 shadow-lg"
             >
               <PhoneOff className="w-6 h-6" />
@@ -178,16 +257,49 @@ const VideoCallOverlay = () => {
           </motion.div>
         )}
 
-        {/* Connected State (Simple-Peer Native) */}
+        {/* Active WebRTC Call State */}
         {callStatus === 'connected' && (
-          <div className="absolute inset-0 w-full h-full pointer-events-auto flex flex-col bg-gray-900 text-white">
-            
-            {/* Timer Overlay */}
-            <div className="absolute top-8 left-1/2 -translate-x-1/2 z-20 bg-black/60 backdrop-blur-md px-5 py-2 rounded-full text-white font-mono text-xl shadow-2xl border border-white/10 tracking-wider">
-              {formatDuration(callDuration)}
+          <div className={`absolute inset-0 w-full h-full pointer-events-auto flex flex-col bg-gray-950 text-white ${isFullscreen ? 'fixed inset-0' : ''}`}>
+
+            {/* Top Diagnostics & Timer HUD */}
+            <div className="absolute top-6 left-4 right-4 z-20 flex items-center justify-between pointer-events-none">
+              <div className="flex items-center gap-2 bg-black/55 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10 text-xs pointer-events-auto">
+                <Wifi className={`w-3.5 h-3.5 ${networkQuality === 'poor' ? 'text-rose-400' : networkQuality === 'good' ? 'text-amber-400' : 'text-emerald-400'}`} />
+                <span className="capitalize">{networkQuality}</span>
+                {turnMeta.turnConfigured && (
+                  <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-cyan-300 border-l border-white/15 pl-2">
+                    <ShieldCheck className="w-3 h-3" /> TURN
+                  </span>
+                )}
+              </div>
+
+              <div className="bg-black/60 backdrop-blur-md px-5 py-2 rounded-full text-white font-mono text-sm sm:text-base shadow-2xl border border-white/10 tracking-wider">
+                {statusLabel}
+              </div>
+
+              <div className="flex items-center gap-2 pointer-events-auto">
+                {callInfo?.isVideo && (
+                  <button
+                    type="button"
+                    onClick={handlePictureInPicture}
+                    title="Picture-in-Picture"
+                    className="p-2 bg-black/55 hover:bg-black/80 rounded-full border border-white/10"
+                  >
+                    <PictureInPicture2 className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreen(!isFullscreen)}
+                  title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                  className="p-2 bg-black/55 hover:bg-black/80 rounded-full border border-white/10"
+                >
+                  {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
 
-            {/* Active audio element (never display:none so browsers/WebViews do not suspend remote audio) */}
+            {/* Active audio element (non-display:none so mobile browsers/WebViews play remote voice audio) */}
             {!callInfo?.isVideo && (
               <audio
                 ref={remoteAudioRef}
@@ -213,17 +325,17 @@ const VideoCallOverlay = () => {
                     </h3>
                     <p className="text-sm text-emerald-400 font-medium mt-1">
                       {iceState === 'connected' || iceState === 'completed'
-                        ? 'Voice Call Connected'
+                        ? 'Voice Call Connected (DTLS-SRTP)'
                         : iceState === 'disconnected'
                           ? 'Reconnecting Audio...'
-                          : 'Connecting Audio (WebRTC)...'}
+                          : 'Negotiating Encrypted Audio...'}
                     </p>
                   </div>
                 </div>
               ) : !remoteStream ? (
-                <div className="flex flex-col items-center text-gray-500">
+                <div className="flex flex-col items-center text-gray-400">
                   <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-white mb-4"></div>
-                  <p>Connecting P2P Video...</p>
+                  <p>Connecting Encrypted Video...</p>
                 </div>
               ) : (
                 <video
@@ -234,46 +346,94 @@ const VideoCallOverlay = () => {
                 />
               )}
 
-              {/* Floating Local Video (only for video calls) */}
+              {/* Floating Local Video */}
               {callInfo?.isVideo && (
-              <div className={`absolute ${isFullscreen ? 'bottom-24 right-4' : 'top-4 right-4'} w-32 md:w-48 aspect-[3/4] bg-gray-800 rounded-xl overflow-hidden shadow-2xl border-2 border-gray-700 transition-all duration-300 z-10`}>
-                <video
-                  ref={localVideoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className={`w-full h-full object-cover ${isVideoOff ? 'hidden' : 'block'} -scale-x-100`}
-                />
-                {isVideoOff && (
-                  <div className="w-full h-full flex items-center justify-center bg-gray-800">
-                    <User className="w-8 h-8 text-gray-500" />
-                  </div>
-                )}
-              </div>
+                <div className={`absolute ${isFullscreen ? 'bottom-24 right-4' : 'top-20 right-4'} w-28 sm:w-44 aspect-[3/4] bg-gray-800 rounded-xl overflow-hidden shadow-2xl border-2 border-gray-700 transition-all duration-300 z-10`}>
+                  <video
+                    ref={localVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className={`w-full h-full object-cover ${isVideoOff ? 'hidden' : 'block'} ${isScreenSharing ? '' : '-scale-x-100'}`}
+                  />
+                  {isVideoOff && (
+                    <div className="w-full h-full flex items-center justify-center bg-gray-800">
+                      <User className="w-8 h-8 text-gray-500" />
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
-            {/* Controls */}
-            <div className="h-20 bg-gray-900/90 backdrop-blur-md flex items-center justify-center space-x-6 px-4 pb-safe">
+            {/* Bottom Controls */}
+            <div className="h-22 py-3 bg-gray-900/95 backdrop-blur-md flex items-center justify-center gap-3 sm:gap-5 px-4 pb-safe relative">
               <button
                 onClick={handleToggleAudio}
-                className={`p-4 rounded-full transition-colors ${isMuted ? 'bg-red-500/20 text-red-500 hover:bg-red-500/30' : 'bg-gray-800 hover:bg-gray-700 text-white'}`}
+                title={isMuted ? 'Unmute Mic' : 'Mute Mic'}
+                className={`p-3.5 sm:p-4 rounded-full transition-colors ${isMuted ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30' : 'bg-gray-800 hover:bg-gray-700 text-white'}`}
               >
-                {isMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
-              </button>
-              
-              <button
-                onClick={() => endCall('ended')}
-                className="p-5 rounded-full bg-red-500 hover:bg-red-600 text-white shadow-lg transition-transform hover:scale-105"
-              >
-                <PhoneOff className="w-7 h-7" />
+                {isMuted ? <MicOff className="w-5 h-5 sm:w-6 sm:h-6" /> : <Mic className="w-5 h-5 sm:w-6 sm:h-6" />}
               </button>
 
+              {callInfo?.isVideo && (
+                <>
+                  <button
+                    onClick={handleToggleVideo}
+                    title={isVideoOff ? 'Turn Camera On' : 'Turn Camera Off'}
+                    className={`p-3.5 sm:p-4 rounded-full transition-colors ${isVideoOff ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30' : 'bg-gray-800 hover:bg-gray-700 text-white'}`}
+                  >
+                    {isVideoOff ? <VideoOff className="w-5 h-5 sm:w-6 sm:h-6" /> : <Video className="w-5 h-5 sm:w-6 sm:h-6" />}
+                  </button>
+                  <button
+                    onClick={switchCamera}
+                    title="Switch Front/Rear Camera"
+                    className="p-3.5 sm:p-4 rounded-full bg-gray-800 hover:bg-gray-700 text-white transition-colors"
+                  >
+                    <SwitchCamera className="w-5 h-5 sm:w-6 sm:h-6" />
+                  </button>
+                  <button
+                    onClick={toggleScreenShare}
+                    title={isScreenSharing ? 'Stop Screen Share' : 'Share Screen'}
+                    className={`hidden sm:flex p-3.5 sm:p-4 rounded-full transition-colors ${isScreenSharing ? 'bg-blue-600 text-white' : 'bg-gray-800 hover:bg-gray-700 text-white'}`}
+                  >
+                    <MonitorUp className="w-5 h-5 sm:w-6 sm:h-6" />
+                  </button>
+                </>
+              )}
+
+              {audioOutputs.length > 0 && (
+                <div className="relative">
+                  <button
+                    onClick={() => setShowAudioMenu(!showAudioMenu)}
+                    title="Select Audio Output / Speaker"
+                    className="p-3.5 sm:p-4 rounded-full bg-gray-800 hover:bg-gray-700 text-white transition-colors"
+                  >
+                    <Volume2 className="w-5 h-5 sm:w-6 sm:h-6" />
+                  </button>
+                  {showAudioMenu && (
+                    <div className="absolute bottom-16 right-0 w-56 bg-gray-800 border border-gray-700 rounded-xl shadow-2xl py-1.5 z-30">
+                      <p className="px-3 py-1 text-[10px] font-bold uppercase text-gray-400">Audio Output</p>
+                      {audioOutputs.map((dev) => (
+                        <button
+                          key={dev.deviceId}
+                          type="button"
+                          onClick={() => handleSelectAudioOutput(dev.deviceId)}
+                          className={`w-full text-left px-3 py-2 text-xs truncate hover:bg-gray-700 ${selectedAudioOutputId === dev.deviceId ? 'text-emerald-400 font-semibold' : 'text-gray-200'}`}
+                        >
+                          {dev.label || `Speaker (${dev.deviceId.slice(0, 6)})`}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <button
-                onClick={handleToggleVideo}
-                className={`p-4 rounded-full transition-colors ${isVideoOff ? 'bg-red-500/20 text-red-500 hover:bg-red-500/30' : 'bg-gray-800 hover:bg-gray-700 text-white'}`}
+                onClick={() => endCall('ended')}
+                aria-label="End call"
+                className="p-4 sm:p-5 rounded-full bg-red-500 hover:bg-red-600 text-white shadow-lg transition-transform hover:scale-105"
               >
-                {isVideoOff ? <VideoOff className="w-6 h-6" /> : <Video className="w-6 h-6" />}
+                <PhoneOff className="w-6 h-6 sm:w-7 sm:h-7" />
               </button>
             </div>
           </div>

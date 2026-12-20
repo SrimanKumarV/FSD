@@ -763,6 +763,10 @@ const Profile = () => {
               </div>
             )}
 
+            {(!user.bio &&
+              !user.skills?.length &&
+              !(user.role === 'alumni' && (user.alumniInfo?.company || user.alumniInfo?.position)) &&
+              !(user.socialLinks && Object.values(user.socialLinks).some(Boolean))) && (
               <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-8 border border-gray-100 dark:border-gray-700 text-center">
                 <p className="text-gray-500 dark:text-gray-400 mb-4">You haven't added any details to your about section yet.</p>
                 <button

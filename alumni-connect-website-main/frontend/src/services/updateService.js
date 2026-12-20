@@ -231,13 +231,20 @@ export const checkForUpdate = async (forceCheck = false) => {
   }
 
   try {
-    const response = await fetch(GITHUB_API_URL, {
-      headers: {
-        Accept: 'application/vnd.github.v3+json',
-        'User-Agent': 'AlumnexConnect-UpdateChecker',
-      },
-      cache: 'no-cache',
-    });
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 12000) : null;
+    let response;
+    try {
+      response = await fetch(GITHUB_API_URL, {
+        headers: {
+          Accept: 'application/vnd.github.v3+json',
+        },
+        cache: 'no-cache',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
 
     if (!response.ok) {
       if (response.status === 404) {
@@ -356,9 +363,15 @@ export const checkForUpdate = async (forceCheck = false) => {
     return result;
 
   } catch (error) {
+    const rawMsg = String(error?.message || '');
+    const friendlyError = error?.name === 'AbortError'
+      ? 'Update check timed out. Please try again.'
+      : /failed to fetch|networkerror|load failed/i.test(rawMsg)
+        ? 'Unable to reach GitHub release server. Please check your connection and try again.'
+        : (rawMsg || 'Unable to check for updates. Please try again later.');
     return {
       hasUpdate: false,
-      error: error.message || 'Unable to check for updates. Please try again later.',
+      error: friendlyError,
       currentApp,
     };
   }

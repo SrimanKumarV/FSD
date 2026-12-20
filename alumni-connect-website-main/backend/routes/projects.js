@@ -3,7 +3,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const router = express.Router();
 const Project = require('../models/Project');
-const { protect } = require('../middleware/auth');
+const { protect, optionalAuth } = require('../middleware/auth');
 
 const isSafeProjectUrl = (val) => {
   if (val === undefined || val === null || val === '') return true;
@@ -101,12 +101,24 @@ router.get('/followers', protect, async (req, res) => {
 // @desc    Get projects by user
 // @route   GET /api/projects/user/:userId
 // @access  Public
-router.get('/user/:userId', async (req, res) => {
+router.get('/user/:userId', optionalAuth, async (req, res) => {
   try {
     const userId = String(req.params.userId);
     if (!mongoose.Types.ObjectId.isValid(userId)) {
       return res.status(400).json({ message: 'Invalid user ID' });
     }
+
+    const User = require('../models/User');
+    const targetUser = await User.findById(userId).select('isPrivate followers');
+    if (targetUser?.isPrivate) {
+      const viewerId = req.user ? String(req.user._id || req.user.id) : null;
+      const isOwnerOrAdmin = Boolean(req.user && (viewerId === userId || req.user.role === 'admin'));
+      const isFollower = Boolean(viewerId && (targetUser.followers || []).some(f => String(f) === viewerId));
+      if (!isOwnerOrAdmin && !isFollower) {
+        return res.json({ success: true, projects: [], isPrivateRestricted: true });
+      }
+    }
+
     const projects = await Project.find({ user: userId })
       .populate('user', 'name role photo')
       .populate('teamMembers', 'name photo')

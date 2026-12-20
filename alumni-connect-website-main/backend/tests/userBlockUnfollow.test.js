@@ -56,6 +56,10 @@ describe('Instagram-Style Unfollow & Block Users API', () => {
   });
 
   it('supports follow request, cancel-follow, accept-follow, unfollow, and remove-follower', async () => {
+    // Set Bob to private so follow creates a follow request
+    userB.isPrivate = true;
+    await userB.save();
+
     // 1. Alice sends follow request to Bob
     const followRes = await request(app)
       .post(`/api/users/${userB._id}/follow`)

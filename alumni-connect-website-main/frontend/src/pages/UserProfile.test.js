@@ -100,7 +100,12 @@ describe('UserProfile Light Theme Compatibility & Posts Section', () => {
         });
       }
       if (url === '/users/viewer-1/connections') {
-        return Promise.resolve({ data: { followers: [], following: [] } });
+        return Promise.resolve({
+          data: {
+            followers: [],
+            following: [{ _id: 'target-1', name: 'Aarav Sharma', role: 'alumni' }],
+          },
+        });
       }
       if (url === '/users/target-1/connections') {
         return Promise.resolve({
@@ -225,5 +230,68 @@ describe('UserProfile Light Theme Compatibility & Posts Section', () => {
     // Ensure no dark-mode inline background leaked anywhere in UserProfile
     expect(container.innerHTML).not.toContain('linear-gradient(135deg,#0f172a,#1e293b)');
     expect(container.innerHTML).not.toContain('background: rgb(15, 23, 42)');
+  });
+
+  test('enforces follower-only posts for non-followers and private account guard', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/users/target-1') {
+        return Promise.resolve({
+          data: {
+            isBlockedByMe: false,
+            isPrivateRestricted: true,
+            user: {
+              _id: 'target-1',
+              name: 'Priya Menon',
+              role: 'alumni',
+              isPrivate: true,
+            },
+          },
+        });
+      }
+      if (url === '/users/viewer-1/connections') {
+        return Promise.resolve({ data: { followers: [], following: [] } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    const firstView = renderUserProfile();
+    await waitFor(() => {
+      expect(screen.getByText('This Account is Private')).toBeInTheDocument();
+    });
+    firstView.unmount();
+
+    // Public account, non-follower: posts tab shows Followers Only notice
+    api.get.mockImplementation((url) => {
+      if (url === '/users/target-1') {
+        return Promise.resolve({
+          data: {
+            isBlockedByMe: false,
+            user: { _id: 'target-1', name: 'Aarav Sharma', role: 'alumni', isPrivate: false },
+          },
+        });
+      }
+      if (url === '/users/viewer-1/connections') {
+        return Promise.resolve({ data: { followers: [], following: [] } });
+      }
+      if (url === '/users/target-1/connections') {
+        return Promise.resolve({ data: { followers: [], following: [] } });
+      }
+      if (url === '/dev-activity/public/target-1') {
+        return Promise.resolve({ data: null });
+      }
+      if (url === '/projects/user/target-1') {
+        return Promise.resolve({ data: [] });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    renderUserProfile();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Posts' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Posts' }));
+    await waitFor(() => {
+      expect(screen.getByText('Followers Only')).toBeInTheDocument();
+    });
   });
 });

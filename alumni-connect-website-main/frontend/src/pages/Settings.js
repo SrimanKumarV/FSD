@@ -9,7 +9,14 @@ import {
   Smartphone,
   CheckCircle2,
   RefreshCw,
-  Download
+  Download,
+  Lock,
+  Palette,
+  Code2,
+  Calendar,
+  Bell,
+  Ban,
+  ChevronRight
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useProfile } from '../contexts/ProfileContext';
@@ -33,6 +40,25 @@ const Settings = () => {
 
   // Stitch under-development modal
   const [stitchModalOpen, setStitchModalOpen] = useState(false);
+  const [activeCategory, setActiveCategory] = useState('appearance');
+  const [isUpdatingPrivacy, setIsUpdatingPrivacy] = useState(false);
+
+  const handleToggleAccountPrivacy = async (nextPrivate) => {
+    if (isUpdatingPrivacy) return;
+    setIsUpdatingPrivacy(true);
+    try {
+      await updateUser({ isPrivate: Boolean(nextPrivate) });
+      notify.success(
+        nextPrivate
+          ? 'Account set to Private. Only followers can see your posts and details.'
+          : 'Account set to Public.'
+      );
+    } catch (err) {
+      notify.fromError(err, 'Failed to update account privacy');
+    } finally {
+      setIsUpdatingPrivacy(false);
+    }
+  };
 
   // App Version & Update settings
   const [appInfo, setAppInfo] = useState({ versionName: '1.0.0', versionCode: 1, platform: 'Android App', isNative: true });
@@ -340,14 +366,64 @@ const Settings = () => {
         animate={{ opacity: 1, y: 0 }}
         className="glass-card rounded-2xl overflow-hidden"
       >
-        <div className="p-6 border-b border-gray-200/50 dark:border-gray-700/50">
-          <h1 className="text-xl font-bold text-gray-900 dark:text-white flex items-center">
-            Settings & Preferences
-          </h1>
+        <div className="p-5 sm:p-6 border-b border-gray-200/50 dark:border-gray-700/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h1 className="text-xl font-bold text-gray-900 dark:text-white flex items-center">
+              Settings & Preferences
+            </h1>
+            <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5">
+              Select a category below to manage your account, privacy, integrations, and app preferences.
+            </p>
+          </div>
         </div>
 
-        <div className="p-6 space-y-8">
-          {/* Theme Settings */}
+        <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] min-h-[540px]">
+          {/* Categorized Navigation Rail */}
+          <aside className="border-b md:border-b-0 md:border-r border-gray-200/50 dark:border-gray-700/50 bg-gray-50/60 dark:bg-gray-900/30 p-3 sm:p-4">
+            <nav aria-label="Settings Categories" className="flex md:flex-col gap-1.5 overflow-x-auto md:overflow-x-visible pb-1 md:pb-0 hide-scrollbar">
+              {[
+                { id: 'appearance', label: 'Appearance & Language', icon: Palette },
+                { id: 'privacy', label: 'Account Privacy', icon: Lock },
+                { id: 'devpulse', label: 'DevPulse', icon: Code2 },
+                { id: 'notifications', label: 'Notifications', icon: Bell },
+                { id: 'calendar', label: 'Calendar & Sync', icon: Calendar },
+                { id: 'security', label: 'Security & Phone', icon: ShieldAlert },
+                { id: 'blocked', label: 'Blocked Accounts', icon: Ban },
+                { id: 'about', label: 'App & Updates', icon: Smartphone },
+                { id: 'danger', label: 'Danger Zone', icon: Trash2, danger: true },
+              ].map((cat) => {
+                const Icon = cat.icon;
+                const isActive = activeCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setActiveCategory(cat.id)}
+                    className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap flex-shrink-0 transition-all text-left ${
+                      isActive
+                        ? cat.danger
+                          ? 'bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/60 shadow-sm'
+                          : 'bg-white dark:bg-gray-800 text-primary-600 dark:text-primary-400 border border-gray-200/80 dark:border-gray-700 shadow-sm'
+                        : cat.danger
+                          ? 'text-red-600 dark:text-red-400 hover:bg-red-50/70 dark:hover:bg-red-900/20'
+                          : 'text-gray-600 dark:text-gray-300 hover:bg-white/70 dark:hover:bg-gray-800/50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="w-4 h-4 flex-shrink-0" />
+                      <span>{cat.label}</span>
+                    </span>
+                    <ChevronRight className={`w-4 h-4 hidden md:block transition-transform ${isActive ? 'opacity-100 translate-x-0.5' : 'opacity-40'}`} />
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+
+          {/* Active Category Content Panel */}
+          <div className="p-5 sm:p-6 space-y-6">
+          {/* Appearance */}
+          {activeCategory === 'appearance' && (
           <div>
             <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Appearance</h3>
             <div className="p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
@@ -386,8 +462,6 @@ const Settings = () => {
                   <span className="text-xs font-medium text-gray-900 dark:text-white text-center">Stitch</span>
                   <span className="absolute -top-1.5 -right-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full text-white" style={{background:'linear-gradient(135deg,#f59e0b,#ec4899)'}}>SOON</span>
                 </button>
-              </div>
-
               </div>
             </div>
 
@@ -446,14 +520,80 @@ const Settings = () => {
               </select>
             </div>
           </div>
+          )}
+
+          {/* Account Privacy (Public / Private) */}
+          {activeCategory === 'privacy' && (
+          <div className="space-y-4">
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+              <Lock className="w-5 h-5 text-primary-500" />
+              Account Privacy
+            </h3>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              Control who can view your full profile, projects, DevPulse stats, and follow you. Note: Your posts are always visible to your followers only.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                disabled={isUpdatingPrivacy}
+                onClick={() => handleToggleAccountPrivacy(false)}
+                className={`p-4 rounded-xl border text-left transition-all ${
+                  !user?.isPrivate
+                    ? 'border-primary-500 bg-primary-50/70 dark:bg-primary-900/20 ring-2 ring-primary-500/20'
+                    : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 hover:border-gray-300'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="inline-flex items-center gap-2 font-semibold text-gray-900 dark:text-white">
+                    <Globe className="w-4 h-4 text-emerald-500" />
+                    Public Account
+                  </span>
+                  {!user?.isPrivate && (
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-primary-600 text-white">Active</span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Anyone on Alumnex Connect can follow you directly and view your About, DevPulse, Projects, and Network. Posts stay followers-only.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                disabled={isUpdatingPrivacy}
+                onClick={() => handleToggleAccountPrivacy(true)}
+                className={`p-4 rounded-xl border text-left transition-all ${
+                  user?.isPrivate
+                    ? 'border-primary-500 bg-primary-50/70 dark:bg-primary-900/20 ring-2 ring-primary-500/20'
+                    : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 hover:border-gray-300'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="inline-flex items-center gap-2 font-semibold text-gray-900 dark:text-white">
+                    <Lock className="w-4 h-4 text-amber-500" />
+                    Private Account
+                  </span>
+                  {user?.isPrivate && (
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-primary-600 text-white">Active</span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  New followers must send a request for you to approve. Only approved followers can view your profile details, projects, DevPulse, and posts.
+                </p>
+              </button>
+            </div>
+          </div>
+          )}
 
           {/* DevPulse Integrations */}
-          <div className="pt-6 border-t border-gray-200/50 dark:border-gray-700/50">
+          {activeCategory === 'devpulse' && (
+          <div>
             <DevProfileSettings />
           </div>
+          )}
 
           {/* Security & Authentication */}
-          <div className="pt-6 border-t border-gray-200/50 dark:border-gray-700/50">
+          {activeCategory === 'security' && (
+          <div>
             <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center">
               <ShieldAlert className="w-5 h-5 mr-2 text-primary-500" />
               Security & Communications
@@ -543,19 +683,27 @@ const Settings = () => {
               </div>
             </div>
           </div>
-        </div>
+          </div>
+          )}
 
           {/* Unified Notification Settings */}
-          <NotificationSettingsCard />
+          {activeCategory === 'notifications' && (
+            <NotificationSettingsCard />
+          )}
 
           {/* Google Calendar Integration */}
-          <GoogleCalendarSettingsCard />
+          {activeCategory === 'calendar' && (
+            <GoogleCalendarSettingsCard />
+          )}
 
           {/* Privacy & Blocked Accounts */}
-          <BlockedUsersCard />
+          {activeCategory === 'blocked' && (
+            <BlockedUsersCard />
+          )}
 
           {/* About Alumnex Connect & App Updates */}
-          <div className="pt-6 border-t border-gray-200/50 dark:border-gray-700/50">
+          {activeCategory === 'about' && (
+          <div>
             <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center">
               <Smartphone className="w-5 h-5 mr-2 text-primary-500" />
               About Alumnex Connect
@@ -633,9 +781,11 @@ const Settings = () => {
               </div>
             </div>
           </div>
+          )}
 
           {/* Danger Zone */}
-          <div className="pt-6 border-t border-gray-200/50 dark:border-gray-700/50">
+          {activeCategory === 'danger' && (
+          <div>
             <h3 className="text-lg font-semibold text-red-600 dark:text-red-400 mb-4 flex items-center">
               <Trash2 className="w-5 h-5 mr-2" />
               Danger Zone
@@ -656,7 +806,9 @@ const Settings = () => {
               </button>
             </div>
           </div>
-
+          )}
+          </div>
+        </div>
       </motion.div>
 
       {/* Delete Account Modal */}

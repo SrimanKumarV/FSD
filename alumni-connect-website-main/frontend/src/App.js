@@ -179,22 +179,8 @@ const RootRoute = () => {
     return <Navigate to="/dashboard" replace />;
   }
 
-  // Check if device has visited before
-  const hasVisited = (() => {
-    try {
-      return localStorage.getItem('alumnex_device_visited') === 'true';
-    } catch (e) {
-      return false;
-    }
-  })();
-
-  // If new device, show the landing page
-  if (!hasVisited) {
-    return <Home />;
-  }
-
-  // Returning unauthenticated user goes to sign in page
-  return <Navigate to="/login" replace />;
+  // Unauthenticated visitors on '/' always see the Landing Page
+  return <Home />;
 };
 
 // Handles cold-start session recovery in app and browser

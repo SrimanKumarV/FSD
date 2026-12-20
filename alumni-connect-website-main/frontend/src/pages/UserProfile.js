@@ -9,7 +9,7 @@ import {
   ExternalLink, Zap, Target, FolderGit2, Globe, Building2,
   AlertTriangle, X, FileText, UserX, ArrowLeft,
   UserPlus, UserCheck, UserMinus, Ban, MoreHorizontal, Clock, ShieldOff,
-  Heart, Eye
+  Heart, Eye, Lock
 } from 'lucide-react';
 import { api } from '../utils/api';
 import { getSafeExternalUrl } from '../utils/safeUrl';
@@ -120,33 +120,36 @@ const UserProfile = () => {
   );
 
   const isBlockedByMe = !!profileData?.data?.isBlockedByMe;
+  const isPrivateRestricted = !!profileData?.data?.isPrivateRestricted;
+  const isOwnProfile = myId === id;
+  const isFollowing = (myConnData?.data?.following || []).some(u => (u._id || u) === id);
 
-  // Fetch their dev stats (skip when blocked)
+  // Fetch their dev stats (skip when blocked or private restricted)
   const { data: devData } = useQuery(
     ['dev-activity-public', id],
     () => api.get(`/dev-activity/public/${id}`),
-    { enabled: !!id && !isBlockedByMe, retry: false }
+    { enabled: !!id && !isBlockedByMe && !isPrivateRestricted, retry: false }
   );
 
-  // Fetch connections count (skip when blocked)
+  // Fetch connections count (skip when blocked or private restricted)
   const { data: connData, isLoading: connLoading } = useQuery(
     ['user-connections', id],
     () => api.get(`/users/${id}/connections`),
-    { enabled: !!id && !isBlockedByMe }
+    { enabled: !!id && !isBlockedByMe && !isPrivateRestricted }
   );
 
-  // Fetch user projects (skip when blocked)
+  // Fetch user projects (skip when blocked or private restricted)
   const { data: projectsData, isLoading: projectsLoading } = useQuery(
     ['user-projects', id],
     () => api.get(`/projects/user/${id}`).then(res => res.data),
-    { enabled: !!id && !isBlockedByMe }
+    { enabled: !!id && !isBlockedByMe && !isPrivateRestricted }
   );
 
-  // Fetch user's forum posts (skip when blocked)
+  // Fetch user's forum posts (followers-only: skip when non-follower, blocked, or private)
   const { data: userPostsData, isLoading: postsLoading } = useQuery(
     ['user-posts', id],
     () => api.get('/forum', { params: { author: id, limit: 50 } }).then(res => res.data),
-    { enabled: !!id && !isBlockedByMe }
+    { enabled: !!id && !isBlockedByMe && !isPrivateRestricted && (isOwnProfile || isFollowing) }
   );
 
   const lastUserRef = useRef(null);
@@ -178,10 +181,11 @@ const UserProfile = () => {
     { name: 'Hard', value: stats.leetcode.hardSolved || 0, fill: '#ef4444' },
   ] : [];
 
-  const isOwnProfile = myId === id;
-  const isFollowing = (myConnData?.data?.following || []).some(u => (u._id || u) === id);
   const isFollower = (myConnData?.data?.followers || []).some(u => (u._id || u) === id);
-  const isRequested = (targetUser?.followRequests || []).some(reqId => String(reqId) === String(myId));
+  const isRequested = Boolean(
+    profileData?.data?.isRequestedByMe ||
+    (targetUser?.followRequests || []).some(reqId => String(reqId) === String(myId))
+  );
 
   const invalidateRelationshipQueries = () => {
     queryClient.invalidateQueries(['user-profile', id]);
@@ -577,6 +581,43 @@ const UserProfile = () => {
             {unblockMutation.isLoading ? 'Unblocking...' : 'Unblock User'}
           </button>
         </div>
+      ) : isPrivateRestricted ? (
+        <div className="rounded-3xl p-10 text-center border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+          <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 flex items-center justify-center mx-auto mb-4 text-indigo-600 dark:text-indigo-400">
+            <Lock className="w-8 h-8" />
+          </div>
+          <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">This Account is Private</h3>
+          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto mb-5">
+            Follow {targetUser.name} to see their posts, projects, DevPulse stats, and network details.
+          </p>
+          <div className="flex items-center justify-center gap-6 text-xs text-slate-500 dark:text-slate-400 mb-6">
+            <span><strong className="text-slate-900 dark:text-white">{targetUser.followersCount ?? 0}</strong> Followers</span>
+            <span><strong className="text-slate-900 dark:text-white">{targetUser.followingCount ?? 0}</strong> Following</span>
+          </div>
+          {!isOwnProfile && (
+            isRequested ? (
+              <button
+                type="button"
+                onClick={() => cancelFollowMutation.mutate()}
+                disabled={cancelFollowMutation.isLoading}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-300 text-sm font-semibold hover:bg-amber-100 transition-colors"
+              >
+                <Clock className="w-4 h-4" />
+                {cancelFollowMutation.isLoading ? 'Cancelling...' : 'Follow Request Sent'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => followMutation.mutate()}
+                disabled={followMutation.isLoading}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition-colors shadow-sm"
+              >
+                <UserPlus className="w-4 h-4" />
+                {followMutation.isLoading ? 'Sending...' : 'Request to Follow'}
+              </button>
+            )
+          )}
+        </div>
       ) : (
       <>
       {/* ── Tabs ── */}
@@ -683,7 +724,38 @@ const UserProfile = () => {
       {/* ── Posts Tab ── */}
       {activeTab === 'posts' && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
-          {postsLoading ? (
+          {!isOwnProfile && !isFollowing ? (
+            <div className="flex flex-col items-center justify-center py-16 px-4 text-center rounded-2xl border border-slate-200 dark:border-slate-700/50 bg-white dark:bg-slate-900 shadow-sm dark:shadow-none">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-500/10 flex items-center justify-center mb-3 text-indigo-600 dark:text-indigo-400">
+                <Lock className="w-6 h-6" />
+              </div>
+              <p className="text-slate-900 dark:text-white text-lg font-semibold">Followers Only</p>
+              <p className="text-slate-500 dark:text-slate-400 text-sm mt-1 max-w-sm mb-4">
+                Only followers can view {targetUser.name}&apos;s posts. Follow this user to see what they share.
+              </p>
+              {isRequested ? (
+                <button
+                  type="button"
+                  onClick={() => cancelFollowMutation.mutate()}
+                  disabled={cancelFollowMutation.isLoading}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-semibold"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  Requested
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => followMutation.mutate()}
+                  disabled={followMutation.isLoading}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  Follow
+                </button>
+              )}
+            </div>
+          ) : postsLoading ? (
             <div className="flex justify-center py-12">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-500"></div>
             </div>

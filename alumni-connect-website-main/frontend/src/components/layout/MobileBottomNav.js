@@ -35,7 +35,9 @@ const MobileBottomNav = ({ onMenuClick, unreadChatCount = 0, unreadNotificationC
               <Link
                 key={item.name}
                 to={item.href}
-                className={`relative flex flex-col items-center justify-center flex-1 min-w-0 h-full gap-0.5 px-1 transition-colors duration-200 z-10 ${
+                aria-label={item.name}
+                title={item.name}
+                className={`relative flex flex-col items-center justify-center flex-1 min-w-0 h-full px-1 transition-colors duration-200 z-10 ${
                   isActive
                     ? 'text-primary-600 dark:text-primary-400'
                     : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
@@ -61,13 +63,7 @@ const MobileBottomNav = ({ onMenuClick, unreadChatCount = 0, unreadNotificationC
                     </span>
                   )}
                 </div>
-                <span
-                  className={`text-[10px] leading-tight truncate max-w-full ${
-                    isActive ? 'font-bold' : 'font-medium'
-                  }`}
-                >
-                  {item.name}
-                </span>
+                <span className="sr-only">{item.name}</span>
               </Link>
             );
           })}
@@ -77,7 +73,8 @@ const MobileBottomNav = ({ onMenuClick, unreadChatCount = 0, unreadNotificationC
             type="button"
             onClick={onMenuClick}
             aria-label="Open navigation menu"
-            className="relative flex flex-col items-center justify-center flex-1 min-w-0 h-full gap-0.5 px-1 text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200 transition-colors duration-200 z-10 group"
+            title="Menu"
+            className="relative flex flex-col items-center justify-center flex-1 min-w-0 h-full px-1 text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200 transition-colors duration-200 z-10 group"
           >
             <div className="relative flex items-center justify-center">
               <Menu className="w-5 h-5 stroke-2 transition-transform duration-200 group-hover:scale-105" />
@@ -87,7 +84,7 @@ const MobileBottomNav = ({ onMenuClick, unreadChatCount = 0, unreadNotificationC
                 </span>
               )}
             </div>
-            <span className="text-[10px] leading-tight font-medium">Menu</span>
+            <span className="sr-only">Menu</span>
           </button>
         </div>
       </div>

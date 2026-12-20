@@ -28,11 +28,18 @@ router.get('/public/:userId', protect, async (req, res) => {
     if (!safeUserId) {
       return res.status(400).json({ message: 'Invalid user ID' });
     }
-    const targetUser = await User.findById(safeUserId).select('email name photo blockedUsers');
+    const targetUser = await User.findById(safeUserId).select('email name photo blockedUsers isPrivate followers');
     if (!targetUser) return res.status(404).json({ message: 'User not found' });
 
     const { isBlocked } = await getBlockRelationship(req.user, targetUser);
     if (isBlocked) return res.status(404).json({ message: 'User not found' });
+
+    const viewerId = String(req.user._id || req.user.id || '');
+    const isOwnerOrAdmin = viewerId === String(targetUser._id) || req.user.role === 'admin';
+    const isFollower = (targetUser.followers || []).some(f => String(f) === viewerId);
+    if (targetUser.isPrivate && !isOwnerOrAdmin && !isFollower) {
+      return res.status(403).json({ message: 'This account is private', isPrivateRestricted: true });
+    }
 
     const profile = await DevProfile.findOne({ email: targetUser.email });
     if (!profile) return res.status(404).json({ message: 'No dev profile found' });

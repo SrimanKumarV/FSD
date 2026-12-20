@@ -474,13 +474,17 @@ async function syncUserActivityIntelligence(userId, options = {}) {
 
       // Match and auto-complete compatible user goals
       // Precise matching: Goal must explicitly specify this platform OR
-      // match category IF trackingMode is automatic or hybrid
+      // be a platform-agnostic category goal with automatic/hybrid tracking
       const matchingGoals = await ActivityGoal.find({
         userId,
         enabled: true,
         $or: [
           { platform },
-          { category: PLATFORM_INFO[platform]?.category || 'coding', trackingMode: { $in: ['automatic', 'hybrid'] } }
+          {
+            platform: { $in: [null, '', 'custom', 'all'] },
+            category: PLATFORM_INFO[platform]?.category || 'coding',
+            trackingMode: { $in: ['automatic', 'hybrid'] }
+          }
         ]
       });
 
@@ -560,13 +564,17 @@ async function syncUserActivityIntelligence(userId, options = {}) {
               });
               recoveredRecords.push({ date: dStr, platform });
 
-              // Also backfill compatible automatic goals for that date
+              // Also backfill compatible automatic goals for that date (strict platform matching)
               const compatibleGoals = await ActivityGoal.find({
                 userId,
                 enabled: true,
                 $or: [
                   { platform },
-                  { category: PLATFORM_INFO[platform]?.category || 'coding', trackingMode: { $in: ['automatic', 'hybrid'] } }
+                  {
+                    platform: { $in: [null, '', 'custom', 'all'] },
+                    category: PLATFORM_INFO[platform]?.category || 'coding',
+                    trackingMode: { $in: ['automatic', 'hybrid'] }
+                  }
                 ]
               });
 

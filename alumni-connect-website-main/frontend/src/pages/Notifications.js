@@ -147,7 +147,7 @@ const Notifications = () => {
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        className="glass-card rounded-2xl overflow-hidden"
+        className="glass-card rounded-2xl overflow-x-clip"
       >
         <div className="p-6 border-b border-gray-200/50 dark:border-gray-700/50 flex items-center justify-between">
           <h1 className="text-xl font-bold text-gray-900 dark:text-white flex items-center">
@@ -166,13 +166,13 @@ const Notifications = () => {
         </div>
 
         {/* Categories Tab Switcher */}
-        <div className="px-6 py-3 border-b border-gray-200/50 dark:border-gray-700/50 bg-gray-50/50 dark:bg-gray-800/20">
-          <div className="flex space-x-2 overflow-x-auto pb-2 sm:pb-0 hide-scrollbar">
+        <div className="px-3 sm:px-6 py-3 border-b border-gray-200/50 dark:border-gray-700/50 bg-gray-50/50 dark:bg-gray-800/20 min-w-0">
+          <div className="flex flex-nowrap items-center gap-2 w-full min-w-0 overflow-x-auto touch-pan-x pb-1 hide-scrollbar">
             {TABS.map(tab => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all duration-200 flex items-center gap-2 ${
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap flex-shrink-0 transition-all duration-200 flex items-center gap-2 ${
                   activeTab === tab.id
                     ? 'bg-primary-600 text-white shadow-md'
                     : 'text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'

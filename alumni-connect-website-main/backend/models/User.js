@@ -243,11 +243,15 @@ const userSchema = new mongoose.Schema({
     }
   },
 
-  // Account Status
+  // Account Status & Privacy
   status: {
     type: String,
     enum: ['available', 'busy'],
     default: 'available'
+  },
+  isPrivate: {
+    type: Boolean,
+    default: false
   },
   isVerified: {
     type: Boolean,
@@ -424,6 +428,7 @@ userSchema.methods.getPublicProfile = function () {
     socialLinks: this.socialLinks || {},
     rewardPoints: this.rewardPoints || 0,
     status: this.status,
+    isPrivate: Boolean(this.isPrivate),
     isVerified: this.isVerified,
     isApproved: this.isApproved,
     isActive: this.isActive,

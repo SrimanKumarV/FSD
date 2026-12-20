@@ -39,24 +39,66 @@ router.get('/', optionalAuth, async (req, res) => {
     // Filters
     if (category) query.category = category;
     if (postType) query.postType = postType;
-    if (author) query.author = author;
+    if (author) {
+      const safeAuthorId = String(author);
+      const viewerId = req.user ? String(req.user._id || req.user.id) : null;
+      const isViewerOwnerOrAdmin = Boolean(req.user && (viewerId === safeAuthorId || req.user.role === 'admin'));
+      if (!isViewerOwnerOrAdmin) {
+        const authorDoc = await User.findById(safeAuthorId).select('followers isPrivate');
+        const isViewerFollower = Boolean(
+          authorDoc && viewerId && (authorDoc.followers || []).some(f => String(f) === viewerId)
+        );
+        if (!isViewerFollower) {
+          return res.json({
+            posts: [],
+            restrictedByPrivacy: true,
+            pagination: {
+              current: parseInt(page),
+              pages: 0,
+              total: 0,
+              hasNext: false,
+              hasPrev: false
+            }
+          });
+        }
+      }
+      query.author = safeAuthorId;
+    }
     if (tags) {
       const tagArray = tags.split(',').map(tag => tag.trim());
       query.tags = { $in: tagArray };
     }
     if (status) query.status = status;
 
+    // Exclude private-account authors whom the viewer does not follow
+    if (!query.author) {
+      const viewerId = req.user ? String(req.user._id || req.user.id) : null;
+      const isAdmin = req.user?.role === 'admin';
+      if (!isAdmin) {
+        const privateFilter = viewerId
+          ? { isPrivate: true, _id: { $ne: viewerId }, followers: { $ne: viewerId } }
+          : { isPrivate: true };
+        const hiddenPrivateAuthors = await User.find(privateFilter).select('_id').lean();
+        if (hiddenPrivateAuthors.length > 0) {
+          const hiddenIds = hiddenPrivateAuthors.map(u => u._id);
+          query.author = { $nin: hiddenIds };
+        }
+      }
+    }
+
     // Hide posts authored by blocked users (or users who blocked the viewer)
     if (req.user) {
       const blockedIds = await getMutuallyBlockedUserIds(req.user);
       if (blockedIds.length > 0) {
-        if (query.author) {
+        if (query.author && typeof query.author === 'string') {
           if (blockedIds.includes(String(query.author))) {
             return res.json({
               posts: [],
               pagination: { current: parseInt(page), pages: 0, total: 0, hasNext: false, hasPrev: false }
             });
           }
+        } else if (query.author && query.author.$nin) {
+          query.author.$nin = [...query.author.$nin, ...blockedIds];
         } else {
           query.author = { $nin: blockedIds };
         }
@@ -262,16 +304,29 @@ router.get('/search', async (req, res) => {
 // @desc    Get forum post by ID
 // @route   GET /api/forum/:id
 // @access  Public
-router.get('/:id', async (req, res) => {
+router.get('/:id', optionalAuth, async (req, res) => {
   try {
     const post = await ForumPost.findById(String(req.params.id))
-      .populate('author', 'name photo role bio')
+      .populate('author', 'name photo role bio isPrivate followers')
       .populate('likes', 'name photo')
       .populate('comments.author', 'name photo role')
       .populate('comments.replies.author', 'name photo role');
 
     if (!post) {
       return res.status(404).json({ message: 'Post not found' });
+    }
+
+    const authorObj = post.author;
+    const authorId = authorObj?._id ? String(authorObj._id) : String(authorObj);
+    const viewerId = req.user ? String(req.user._id || req.user.id) : null;
+    const isOwnerOrAdmin = Boolean(req.user && (viewerId === authorId || req.user.role === 'admin'));
+    if (!isOwnerOrAdmin && authorObj?.isPrivate) {
+      const isFollower = Boolean(
+        viewerId && (authorObj.followers || []).some(f => String(f) === viewerId)
+      );
+      if (!isFollower) {
+        return res.status(403).json({ message: 'Only followers can view posts from private accounts', restrictedByPrivacy: true });
+      }
     }
 
     // Increment views

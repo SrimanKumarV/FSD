@@ -310,10 +310,16 @@ class IncidentService {
           ...getProviderStatus('web-push')
         },
         email: {
-          name: 'Email Delivery (SMTP/SendGrid)',
+          name: 'Email Delivery (Brevo / SMTP)',
           provider: 'email',
-          configured: Boolean(process.env.EMAIL_HOST || process.env.SENDGRID_API_KEY),
+          configured: Boolean(process.env.BREVO_API_KEY || process.env.BREVO_SMTP_KEY || process.env.EMAIL_HOST || process.env.SENDGRID_API_KEY),
           ...getProviderStatus('email')
+        },
+        cloudinary: {
+          name: 'Cloudinary Media Storage',
+          provider: 'cloudinary',
+          configured: Boolean(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET),
+          ...getProviderStatus('cloudinary')
         },
         mongoDb: {
           name: 'MongoDB Database Cluster',

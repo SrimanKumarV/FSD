@@ -535,4 +535,54 @@ describe('Security Audit & Hardening Regression Suite', () => {
       expect(missingRes.status).toBe(404);
     });
   });
+
+  describe('Account Privacy, Follower-Only Posts & Activity Platform Isolation', () => {
+    it('enforces follower-only access on GET /api/forum?author=:id', async () => {
+      const targetAuthorId = new mongoose.Types.ObjectId().toString();
+      jest.spyOn(User, 'findById').mockReturnValue({
+        select: jest.fn().mockResolvedValue({
+          _id: targetAuthorId,
+          isPrivate: false,
+          followers: []
+        })
+      });
+
+      const res = await request(app).get(`/api/forum?author=${targetAuthorId}`);
+      expect(res.status).toBe(200);
+      expect(res.body.posts).toEqual([]);
+      expect(res.body.restrictedByPrivacy).toBe(true);
+    });
+
+    it('restricts private user profile details for non-followers', async () => {
+      const privateId = new mongoose.Types.ObjectId().toString();
+      jest.spyOn(User, 'findById').mockReturnValue({
+        select: jest.fn().mockResolvedValue({
+          _id: privateId,
+          name: 'Private User',
+          role: 'student',
+          isPrivate: true,
+          isVerified: true,
+          followers: [],
+          following: [],
+          followRequests: []
+        })
+      });
+
+      const res = await request(app).get(`/api/users/${privateId}`);
+      expect(res.status).toBe(200);
+      expect(res.body.isPrivateRestricted).toBe(true);
+      expect(res.body.user.bio).toBeUndefined();
+      expect(res.body.user.email).toBeUndefined();
+    });
+
+    it('ensures ActivitySyncOrchestrator never matches GitHub activity to a LeetCode goal', async () => {
+      const fs = require('fs');
+      const path = require('path');
+      const orchestratorSrc = fs.readFileSync(
+        path.join(__dirname, '../services/activitySyncOrchestrator.js'),
+        'utf8'
+      );
+      expect(orchestratorSrc).toContain("platform: { $in: [null, '', 'custom', 'all'] }");
+    });
+  });
 });

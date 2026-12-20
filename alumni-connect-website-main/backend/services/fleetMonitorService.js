@@ -276,6 +276,8 @@ async function probeFrontendServer(frontendUrl) {
       tls: cleanUrl.startsWith('https://'),
       headers: {
         hsts: Boolean(headers['strict-transport-security']),
+        csp: Boolean(headers['content-security-policy']),
+        xFrameOptions: headers['x-frame-options'] || null,
         cacheControl: headers['cache-control'] || null,
         contentType: headers['content-type'] || null
       },
@@ -311,11 +313,210 @@ async function probeFrontendServer(frontendUrl) {
   }
 }
 
+async function probeExternalServices() {
+  const readyStateMap = { 0: 'disconnected', 1: 'connected', 2: 'connecting', 3: 'disconnecting' };
+  const mongoState = mongoose.connection.readyState;
+  const mongoDetails = {
+    status: mongoState === 1 ? 'healthy' : 'down',
+    readyState: mongoState,
+    readyStateLabel: readyStateMap[mongoState] || 'unknown',
+    host: mongoose.connection.host || null,
+    dbName: mongoose.connection.name || null,
+    latencyMs: null,
+    collections: null,
+    objects: null,
+    dataSizeMb: null,
+    storageSizeMb: null,
+    indexes: null
+  };
+
+  if (mongoState === 1 && mongoose.connection.db) {
+    const t0 = Date.now();
+    try {
+      await mongoose.connection.db.admin().ping();
+      mongoDetails.latencyMs = Date.now() - t0;
+      const stats = await mongoose.connection.db.stats();
+      mongoDetails.collections = stats.collections ?? null;
+      mongoDetails.objects = stats.objects ?? null;
+      mongoDetails.dataSizeMb = typeof stats.dataSize === 'number' ? Number((stats.dataSize / (1024 * 1024)).toFixed(2)) : null;
+      mongoDetails.storageSizeMb = typeof stats.storageSize === 'number' ? Number((stats.storageSize / (1024 * 1024)).toFixed(2)) : null;
+      mongoDetails.indexes = stats.indexes ?? null;
+    } catch (err) {
+      mongoDetails.status = 'degraded';
+      mongoDetails.error = err.message;
+    }
+  }
+
+  // Cloudinary check
+  const hasCloudinary = Boolean(
+    process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET
+  );
+  const cloudinaryDetails = {
+    configured: hasCloudinary,
+    cloudName: process.env.CLOUDINARY_CLOUD_NAME ? `${process.env.CLOUDINARY_CLOUD_NAME.slice(0, 4)}***` : null,
+    status: hasCloudinary ? 'healthy' : 'unconfigured',
+    latencyMs: null,
+    error: null
+  };
+  if (hasCloudinary) {
+    const c0 = Date.now();
+    try {
+      const cloudinary = require('cloudinary').v2;
+      cloudinary.config({
+        cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+        api_key: process.env.CLOUDINARY_API_KEY,
+        api_secret: process.env.CLOUDINARY_API_SECRET
+      });
+      await cloudinary.api.ping();
+      cloudinaryDetails.latencyMs = Date.now() - c0;
+    } catch (err) {
+      cloudinaryDetails.status = 'degraded';
+      cloudinaryDetails.error = err.message;
+    }
+  }
+
+  // Brevo Email API / SMTP Relay check
+  const brevoApiKey = process.env.BREVO_API_KEY || '';
+  const brevoSmtpKey = process.env.BREVO_SMTP_KEY || (brevoApiKey.startsWith('xsmtpsib-') ? brevoApiKey : '');
+  const senderRaw = process.env.EMAIL_USER || '';
+  const maskedSender = senderRaw.includes('@')
+    ? `${senderRaw.slice(0, 3)}***@${senderRaw.split('@')[1]}`
+    : null;
+  const brevoConfigured = Boolean(brevoApiKey || brevoSmtpKey || process.env.EMAIL_HOST);
+  const brevoDetails = {
+    configured: brevoConfigured,
+    mode: brevoSmtpKey ? 'Brevo SMTP Relay' : brevoApiKey ? 'Brevo HTTPS API' : process.env.EMAIL_HOST ? 'Custom SMTP' : 'Simulated / Unset',
+    sender: maskedSender,
+    status: brevoConfigured ? 'healthy' : 'unconfigured',
+    latencyMs: null,
+    creditsRemaining: null,
+    error: null
+  };
+  if (brevoApiKey && !brevoApiKey.startsWith('xsmtpsib-')) {
+    const b0 = Date.now();
+    try {
+      const resp = await axios.get('https://api.brevo.com/v3/account', {
+        headers: { 'api-key': brevoApiKey, Accept: 'application/json' },
+        timeout: 3500,
+        validateStatus: () => true
+      });
+      brevoDetails.latencyMs = Date.now() - b0;
+      if (resp.status === 200 && resp.data) {
+        brevoDetails.status = 'healthy';
+        const emailPlan = Array.isArray(resp.data.plan) ? resp.data.plan.find(p => p.credits !== undefined) : null;
+        brevoDetails.creditsRemaining = emailPlan?.credits ?? null;
+      } else {
+        brevoDetails.status = 'degraded';
+        brevoDetails.error = `HTTP ${resp.status}`;
+      }
+    } catch (err) {
+      brevoDetails.status = 'degraded';
+      brevoDetails.error = err.message;
+    }
+  }
+
+  // External Jobs Feed (Remotive) + Internal Jobs count
+  const jobsDetails = {
+    provider: 'Remotive Remote Jobs API',
+    status: 'healthy',
+    latencyMs: null,
+    internalJobsCount: null,
+    externalFeedStatus: null,
+    error: null
+  };
+  const [internalJobsRes, remotiveRes] = await Promise.allSettled([
+    mongoState === 1 ? require('../models/Job').countDocuments() : Promise.resolve(null),
+    (async () => {
+      const j0 = Date.now();
+      const r = await axios.get('https://remotive.com/api/remote-jobs?limit=1', {
+        timeout: 3500,
+        validateStatus: () => true
+      });
+      return { status: r.status, latencyMs: Date.now() - j0, total: r.data?.['job-count'] ?? null };
+    })()
+  ]);
+  if (internalJobsRes.status === 'fulfilled') {
+    jobsDetails.internalJobsCount = internalJobsRes.value;
+  }
+  if (remotiveRes.status === 'fulfilled') {
+    jobsDetails.latencyMs = remotiveRes.value.latencyMs;
+    jobsDetails.externalFeedStatus = remotiveRes.value.status;
+    jobsDetails.remoteJobsAvailable = remotiveRes.value.total;
+    if (remotiveRes.value.status >= 400) {
+      jobsDetails.status = 'degraded';
+      jobsDetails.error = `HTTP ${remotiveRes.value.status}`;
+    }
+  } else {
+    jobsDetails.status = 'degraded';
+    jobsDetails.error = remotiveRes.reason?.message || 'Remotive unreachable';
+  }
+
+  // Institutes Directory check (cached dataset + Mongo verified college accounts)
+  let collegesCount = null;
+  try {
+    const cachedInstitutes = await cache.get('indian_colleges_list');
+    if (Array.isArray(cachedInstitutes)) {
+      collegesCount = cachedInstitutes.length;
+    }
+  } catch {
+    collegesCount = null;
+  }
+  let registeredColleges = null;
+  try {
+    if (mongoState === 1) {
+      registeredColleges = await require('../models/User').countDocuments({ role: 'college' });
+    }
+  } catch {
+    registeredColleges = null;
+  }
+  const institutesDetails = {
+    status: 'healthy',
+    datasetCachedCount: collegesCount,
+    registeredCollegeAccounts: registeredColleges,
+    source: 'GitHub Colleges Dataset + Local Cache'
+  };
+
+  // Google OAuth / Calendar + Firebase FCM summary
+  const hasGoogleOAuth = Boolean(
+    (process.env.GOOGLE_CLIENT_ID || process.env.GOOGLE_CALENDAR_CLIENT_ID) &&
+    (process.env.GOOGLE_CLIENT_SECRET || process.env.GOOGLE_CALENDAR_CLIENT_SECRET)
+  );
+  const hasFcm = Boolean(
+    process.env.FIREBASE_PROJECT_ID || process.env.FIREBASE_SERVICE_ACCOUNT || process.env.FIREBASE_SERVICE_ACCOUNT_JSON
+  );
+  let androidDeviceCount = null;
+  try {
+    if (mongoState === 1) {
+      androidDeviceCount = await require('../models/NotificationDevice').countDocuments({ platform: 'android' });
+    }
+  } catch {
+    androidDeviceCount = null;
+  }
+
+  return {
+    mongodb: mongoDetails,
+    cloudinary: cloudinaryDetails,
+    brevo: brevoDetails,
+    jobs: jobsDetails,
+    institutes: institutesDetails,
+    google: {
+      configured: hasGoogleOAuth,
+      status: hasGoogleOAuth ? 'healthy' : 'unconfigured',
+      calendarSyncEnabled: hasGoogleOAuth
+    },
+    firebase: {
+      configured: hasFcm,
+      status: hasFcm ? 'healthy' : 'unconfigured',
+      registeredAndroidDevices: androidDeviceCount
+    }
+  };
+}
+
 async function getFleetHealth({ currentHost = null, protocol = 'https' } = {}) {
   const { backends, frontendUrl } = resolveFleetConfig();
   const currentHostUrl = currentHost ? `${protocol}://${currentHost}` : null;
 
-  const [backendResults, frontendResult, localRedis] = await Promise.all([
+  const [backendResults, frontendResult, localRedis, externals] = await Promise.all([
     Promise.all(backends.map(node => probeBackendNode(node, currentHostUrl))),
     probeFrontendServer(frontendUrl),
     cache.getDiagnostics().catch(err => ({
@@ -323,7 +524,8 @@ async function getFleetHealth({ currentHost = null, protocol = 'https' } = {}) {
       connected: false,
       status: 'failing',
       lastError: err.message
-    }))
+    })),
+    probeExternalServices().catch(() => null)
   ]);
 
   const backendsHealthy = backendResults.filter(b => b.status === 'healthy').length;
@@ -382,7 +584,8 @@ async function getFleetHealth({ currentHost = null, protocol = 'https' } = {}) {
       localNode: localRedis,
       nodes: redisNodes
     },
-    frontend: frontendResult
+    frontend: frontendResult,
+    externals
   };
 }
 

@@ -373,8 +373,30 @@ router.get('/:id', optionalAuth, async (req, res) => {
     }
 
     // Return explicit allowlist public profile for all other users
+    const isFollower = req.user && (user.followers || []).some(f => String(f) === String(req.user._id || req.user.id));
+    if (user.isPrivate && !isFollower) {
+      const isRequestedByMe = Boolean(
+        req.user && (user.followRequests || []).some(r => String(r) === String(req.user._id || req.user.id))
+      );
+      return res.json({
+        user: {
+          _id: user._id,
+          name: user.name,
+          photo: user.photo,
+          role: user.role,
+          isPrivate: true,
+          isVerified: user.isVerified,
+          followersCount: (user.followers || []).length,
+          followingCount: (user.following || []).length
+        },
+        isBlockedByMe: false,
+        isPrivateRestricted: true,
+        isRequestedByMe
+      });
+    }
+
     const publicProfile = typeof user.getPublicProfile === 'function' ? user.getPublicProfile() : user.toObject();
-    res.json({ user: publicProfile, isBlockedByMe: false });
+    res.json({ user: publicProfile, isBlockedByMe: false, isPrivateRestricted: false });
   } catch (error) {
     console.error('Error fetching user profile:', error);
     res.status(500).json({ message: 'Server error' });
@@ -422,7 +444,7 @@ router.put('/profile', protect, [
       }
     };
 
-    const allowedFields = ['name', 'bio', 'skills', 'location', 'country', 'college', 'department', 'socialLinks', 'photo', 'phoneNumber', 'smsNotifications'];
+    const allowedFields = ['name', 'bio', 'skills', 'location', 'country', 'college', 'department', 'socialLinks', 'photo', 'phoneNumber', 'smsNotifications', 'isPrivate'];
     const updateData = {};
     let phoneChanged = false;
     
@@ -453,6 +475,8 @@ router.put('/profile', protect, [
         updateData.photo = String(req.body.photo || '').trim().slice(0, 1000);
       } else if (field === 'smsNotifications') {
         updateData.smsNotifications = Boolean(req.body.smsNotifications);
+      } else if (field === 'isPrivate') {
+        updateData.isPrivate = Boolean(req.body.isPrivate);
       } else {
         updateData[field] = req.body[field];
       }
@@ -780,6 +804,7 @@ router.get('/:id/connections', protect, async (req, res) => {
     }
 
     const isOwnerOrAdmin = req.user.id === req.params.id || req.user._id?.toString() === req.params.id || req.user.role === 'admin';
+    const isFollowerOfUser = (user.followers || []).some(f => String(f._id || f) === String(req.user._id || req.user.id));
     if (!isOwnerOrAdmin) {
       const { blockedByViewer, blockedByTarget } = await getBlockRelationship(req.user, user);
       if (blockedByTarget) {
@@ -792,6 +817,17 @@ router.get('/:id/connections', protect, async (req, res) => {
           following: [],
           followRequests: [],
           isBlockedByMe: true
+        });
+      }
+      if (user.isPrivate && !isFollowerOfUser) {
+        return res.json({
+          connections: [],
+          followers: [],
+          following: [],
+          followRequests: [],
+          isPrivateRestricted: true,
+          followersCount: (user.followers || []).length,
+          followingCount: (user.following || []).length
         });
       }
     }
@@ -837,11 +873,11 @@ router.post('/:id/follow', protect, async (req, res) => {
       return res.status(403).json({ message: 'Cannot follow this user' });
     }
     
-    // Check if this is a follow back (targetUser already follows currentUser)
+    // Check if this is a public account or a mutual follow-back
     const isFollowBack = currentUser.followers && currentUser.followers.some(id => id.toString() === targetUser._id.toString());
 
-    if (isFollowBack) {
-      // Auto-sync: Mutual follow
+    if (!targetUser.isPrivate || isFollowBack) {
+      // Public account or follow-back: follow immediately (Instagram-style)
       if (!targetUser.followers.some(id => id.toString() === req.user.id)) {
         targetUser.followers.push(req.user.id);
       }
@@ -856,16 +892,19 @@ router.post('/:id/follow', protect, async (req, res) => {
       await Notification.createNotification({
         recipient: targetUser._id,
         sender: req.user.id,
-        type: 'follow_accept',
-        title: 'Followed Back',
-        content: `${req.user.name} followed you back!`,
+        type: isFollowBack ? 'follow_accept' : 'new_follower',
+        title: isFollowBack ? 'Followed Back' : 'New Follower',
+        content: isFollowBack ? `${req.user.name} followed you back!` : `${req.user.name} started following you`,
         relatedData: { userId: req.user.id }
       });
 
-      return res.json({ message: 'Followed back successfully (Auto-synced)', status: 'following' });
+      return res.json({
+        message: isFollowBack ? 'Followed back successfully (Auto-synced)' : `Now following ${targetUser.name}`,
+        status: 'following'
+      });
     }
 
-    // Normal flow: send a follow request
+    // Private account: send a follow request
     targetUser.followRequests.push(req.user.id);
     await targetUser.save();
 

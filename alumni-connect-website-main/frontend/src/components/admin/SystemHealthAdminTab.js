@@ -1,6 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { motion, AnimatePresence } from 'framer-motion';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+  CartesianGrid
+} from 'recharts';
 import {
   ShieldAlert,
   Activity,
@@ -76,6 +90,47 @@ const STATUS_META = {
 
 const getStatusStyle = (status) => STATUS_META[status] || STATUS_META.degraded;
 
+const RadialHealthGauge = ({ score = 100 }) => {
+  const clamped = Math.max(0, Math.min(100, Number(score) || 0));
+  const radius = 34;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (clamped / 100) * circumference;
+  const strokeColor =
+    clamped >= 90 ? '#10b981' : clamped >= 70 ? '#f59e0b' : '#f43f5e';
+
+  return (
+    <div className="relative w-20 h-20 flex-shrink-0 flex items-center justify-center">
+      <svg className="w-20 h-20 -rotate-90" viewBox="0 0 84 84" aria-hidden="true">
+        <circle
+          cx="42"
+          cy="42"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="7"
+          className="text-slate-200 dark:text-slate-800"
+        />
+        <circle
+          cx="42"
+          cy="42"
+          r={radius}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="7"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={strokeDashoffset}
+          style={{ transition: 'stroke-dashoffset 0.6s ease' }}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-base font-extrabold text-slate-900 dark:text-white leading-none">{clamped}%</span>
+        <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-400 mt-0.5">SLA</span>
+      </div>
+    </div>
+  );
+};
+
 export const SystemHealthAdminTab = () => {
   const queryClient = useQueryClient();
   const [selectedIncident, setSelectedIncident] = useState(null);
@@ -92,6 +147,8 @@ export const SystemHealthAdminTab = () => {
   const [adminNote, setAdminNote] = useState('');
   const [copiedKey, setCopiedKey] = useState(null);
   const [pollIntervalMs, setPollIntervalMs] = useState(30000);
+  const [telemetryHistory, setTelemetryHistory] = useState([]);
+  const [activeVisualTab, setActiveVisualTab] = useState('telemetry');
 
   const {
     data: fleetData,
@@ -454,6 +511,10 @@ export const SystemHealthAdminTab = () => {
       ? Math.round(heapNodes.reduce((s, b) => s + (b.memory.heapUsedMb / b.memory.heapTotalMb) * 100, 0) / heapNodes.length)
       : 0;
 
+    const totalCount = Math.max(1, allTiles.length);
+    const rawScore = ((healthyTiles + warnTiles * 0.5) / totalCount) * 100 - (healthData?.activeIncidentCount || 0) * 3;
+    const healthScore = Math.max(0, Math.min(100, Math.round(rawScore)));
+
     return {
       totalClusters: clusters.length,
       healthyClusters,
@@ -464,10 +525,110 @@ export const SystemHealthAdminTab = () => {
       warnTiles,
       errTiles,
       avgHeapPct,
+      healthScore,
       hitRate: fleetData?.redis?.localNode?.hitRatePercent ?? 0,
       avgLatency: fleetData?.summary?.fleetAvgLatencyMs ?? null
     };
-  }, [clusters, fleetData]);
+  }, [clusters, fleetData, healthData]);
+
+  useEffect(() => {
+    if (!fleetData?.timestamp) return;
+    const label = format(new Date(fleetData.timestamp), 'HH:mm:ss');
+    const latencyVal = fleetData?.summary?.fleetAvgLatencyMs ?? fleetData?.externals?.mongodb?.latencyMs ?? 0;
+    const heapVal = summaryStats.avgHeapPct || 0;
+    const healthyPct = summaryStats.totalTiles > 0
+      ? Math.round((summaryStats.healthyTiles / summaryStats.totalTiles) * 100)
+      : 100;
+
+    setTelemetryHistory((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1].timestamp === fleetData.timestamp) {
+        return prev;
+      }
+      const next = [
+        ...prev,
+        {
+          timestamp: fleetData.timestamp,
+          time: label,
+          latencyMs: latencyVal,
+          heapPct: heapVal,
+          healthyPct
+        }
+      ];
+      return next.slice(-16);
+    });
+  }, [fleetData?.timestamp, fleetData?.summary?.fleetAvgLatencyMs, fleetData?.externals?.mongodb?.latencyMs, summaryStats.avgHeapPct, summaryStats.healthyTiles, summaryStats.totalTiles]);
+
+  const statusPieData = useMemo(() => {
+    const items = [
+      { name: 'Healthy', value: summaryStats.healthyTiles, color: '#10b981' },
+      { name: 'Warning / Unset', value: summaryStats.warnTiles, color: '#f59e0b' },
+      { name: 'Error / Down', value: summaryStats.errTiles, color: '#f43f5e' }
+    ].filter(d => d.value > 0);
+    return items.length > 0 ? items : [{ name: 'No Data', value: 1, color: '#64748b' }];
+  }, [summaryStats.healthyTiles, summaryStats.warnTiles, summaryStats.errTiles]);
+
+  const latencyChartData = useMemo(() => {
+    const ext = fleetData?.externals || {};
+    const rows = [
+      ...(fleetData?.backends || []).map((b, i) => ({
+        name: b.name?.replace('Backend Server ', 'API-') || `API-${i + 1}`,
+        latency: b.latencyMs ?? 0,
+        status: b.status || 'degraded'
+      })),
+      {
+        name: 'MongoDB',
+        latency: ext.mongodb?.latencyMs ?? 0,
+        status: ext.mongodb?.status || 'degraded'
+      },
+      {
+        name: 'Redis',
+        latency: fleetData?.redis?.nodes?.[0]?.latencyMs ?? 0,
+        status: fleetData?.redis?.nodes?.[0]?.status || 'healthy'
+      },
+      {
+        name: 'Frontend',
+        latency: fleetData?.frontend?.latencyMs ?? 0,
+        status: fleetData?.frontend?.status || 'degraded'
+      },
+      {
+        name: 'Cloudinary',
+        latency: ext.cloudinary?.latencyMs ?? 0,
+        status: ext.cloudinary?.status || 'degraded'
+      },
+      {
+        name: 'Brevo',
+        latency: ext.brevo?.latencyMs ?? 0,
+        status: ext.brevo?.status || 'degraded'
+      },
+      {
+        name: 'Jobs API',
+        latency: ext.jobs?.latencyMs ?? 0,
+        status: ext.jobs?.status || 'degraded'
+      },
+      {
+        name: 'Institutes',
+        latency: ext.institutes?.latencyMs ?? 0,
+        status: ext.institutes?.status || 'healthy'
+      }
+    ];
+    return rows.map((r) => ({
+      ...r,
+      fill: r.status === 'down' || r.status === 'failing'
+        ? '#f43f5e'
+        : r.latency > 700 || r.status === 'degraded' || r.status === 'unconfigured'
+          ? '#f59e0b'
+          : '#10b981'
+    }));
+  }, [fleetData]);
+
+  const incidentSeverityStats = useMemo(() => {
+    const counts = { critical: 0, high: 0, medium: 0, low: 0 };
+    (incidentsData?.incidents || []).forEach((inc) => {
+      const k = String(inc.severity || 'low').toLowerCase();
+      if (counts[k] !== undefined) counts[k] += 1;
+    });
+    return counts;
+  }, [incidentsData]);
 
   const filteredIncidents = (incidentsData?.incidents || []).filter(inc => {
     if (!searchTerm) return true;
@@ -546,18 +707,21 @@ export const SystemHealthAdminTab = () => {
 
         {/* ── 4 Top KPI Summary Cards (Cubbit-inspired) ─────────────────── */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mt-6">
-          {/* Card 1: Clusters */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111827] p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
-              <Server className="w-4 h-4 text-blue-500" />
-              Services &amp; Clusters
+          {/* Card 1: Composite SLA & Clusters */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111827] p-4 flex items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <Server className="w-4 h-4 text-blue-500" />
+                Platform SLA &amp; Clusters
+              </div>
+              <div className="text-3xl font-bold text-slate-900 dark:text-white mt-1.5">{summaryStats.totalClusters}</div>
+              <div className="flex flex-wrap items-center gap-2.5 mt-2.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> {summaryStats.healthyClusters}</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" /> {summaryStats.warnClusters}</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-500" /> {summaryStats.errClusters}</span>
+              </div>
             </div>
-            <div className="text-3xl font-bold text-slate-900 dark:text-white mt-2">{summaryStats.totalClusters}</div>
-            <div className="flex flex-wrap items-center gap-3 mt-3 text-[11px] font-medium text-slate-600 dark:text-slate-400">
-              <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400" /> Warnings ({summaryStats.warnClusters})</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-500" /> Error ({summaryStats.errClusters})</span>
-              <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Healthy ({summaryStats.healthyClusters})</span>
-            </div>
+            <RadialHealthGauge score={summaryStats.healthScore} />
           </div>
 
           {/* Card 2: Nodes */}
@@ -647,6 +811,263 @@ export const SystemHealthAdminTab = () => {
               </div>
             </div>
           </div>
+        </div>
+
+        {/* ── Intelligent Observability & Visualizations Deck ─────────────── */}
+        <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Activity className="w-4 h-4 text-blue-500" />
+                Live Observability &amp; Telemetry Visualizations
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Real-time latency distribution, endpoint health breakdown, rolling trendlines, and live service topology
+              </p>
+            </div>
+            <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-100 dark:bg-slate-900 self-start">
+              <button
+                type="button"
+                onClick={() => setActiveVisualTab('telemetry')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  activeVisualTab === 'telemetry'
+                    ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Telemetry Charts
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveVisualTab('topology')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  activeVisualTab === 'topology'
+                    ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Architecture Topology
+              </button>
+            </div>
+          </div>
+
+          {activeVisualTab === 'telemetry' ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              {/* Chart 1: Rolling Latency & Heap Trend */}
+              <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111827] p-4">
+                <div className="flex items-center justify-between mb-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-800 dark:text-slate-100">Fleet Latency &amp; Heap Trend</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Rolling probe ticks (ms vs heap %)</p>
+                  </div>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
+                    {telemetryHistory.length} samples
+                  </span>
+                </div>
+                <div className="h-48 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={telemetryHistory.length > 0 ? telemetryHistory : [{ time: 'Now', latencyMs: summaryStats.avgLatency ?? 0, heapPct: summaryStats.avgHeapPct }]} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id="latencyGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.35} />
+                          <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                        </linearGradient>
+                        <linearGradient id="heapGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                          <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
+                      <XAxis dataKey="time" tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                      <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                      <RechartsTooltip
+                        contentStyle={{
+                          backgroundColor: '#0f172a',
+                          borderColor: '#334155',
+                          borderRadius: '10px',
+                          fontSize: '11px',
+                          color: '#f8fafc'
+                        }}
+                      />
+                      <Area type="monotone" dataKey="latencyMs" name="Avg Latency (ms)" stroke="#3b82f6" strokeWidth={2} fill="url(#latencyGrad)" />
+                      <Area type="monotone" dataKey="heapPct" name="Heap Load (%)" stroke="#10b981" strokeWidth={2} fill="url(#heapGrad)" />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* Chart 2: Cross-Service Latency Bar Comparison */}
+              <div className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111827] p-4">
+                <div className="flex items-center justify-between mb-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-800 dark:text-slate-100">Service Latency Map</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Live response time by component (ms)</p>
+                  </div>
+                </div>
+                <div className="h-48 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={latencyChartData} margin={{ top: 8, right: 6, left: -18, bottom: 14 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" vertical={false} />
+                      <XAxis dataKey="name" tick={{ fontSize: 9, fill: '#94a3b8' }} interval={0} angle={-22} textAnchor="end" axisLine={false} tickLine={false} />
+                      <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                      <RechartsTooltip
+                        formatter={(val) => [`${val} ms`, 'Latency']}
+                        contentStyle={{
+                          backgroundColor: '#0f172a',
+                          borderColor: '#334155',
+                          borderRadius: '10px',
+                          fontSize: '11px',
+                          color: '#f8fafc'
+                        }}
+                      />
+                      <Bar dataKey="latency" radius={[6, 6, 0, 0]} maxBarSize={24}>
+                        {latencyChartData.map((entry, idx) => (
+                          <Cell key={`bar-${idx}`} fill={entry.fill} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* Chart 3: Endpoint Status Donut + Incident Severity */}
+              <div className="lg:col-span-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111827] p-4 flex flex-col justify-between">
+                <div>
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-100">Endpoint Status Split</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Live proportion across {summaryStats.totalTiles} probes</p>
+                </div>
+                <div className="relative h-32 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={statusPieData}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius={36}
+                        outerRadius={52}
+                        paddingAngle={3}
+                        stroke="none"
+                      >
+                        {statusPieData.map((entry, index) => (
+                          <Cell key={`cell-${index}`} fill={entry.color} />
+                        ))}
+                      </Pie>
+                      <RechartsTooltip
+                        contentStyle={{
+                          backgroundColor: '#0f172a',
+                          borderColor: '#334155',
+                          borderRadius: '10px',
+                          fontSize: '11px',
+                          color: '#f8fafc'
+                        }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-base font-extrabold text-slate-900 dark:text-white">{summaryStats.totalTiles}</span>
+                    <span className="text-[9px] uppercase text-slate-400 font-semibold">Probes</span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-1 pt-2 border-t border-slate-200 dark:border-slate-800 text-center">
+                  {[
+                    { label: 'Crit', count: incidentSeverityStats.critical, cls: 'text-rose-500' },
+                    { label: 'High', count: incidentSeverityStats.high, cls: 'text-orange-500' },
+                    { label: 'Med', count: incidentSeverityStats.medium, cls: 'text-amber-500' },
+                    { label: 'Low', count: incidentSeverityStats.low, cls: 'text-blue-500' }
+                  ].map((s) => (
+                    <div key={s.label}>
+                      <p className={`text-xs font-extrabold ${s.cls}`}>{s.count}</p>
+                      <p className="text-[9px] text-slate-500 dark:text-slate-400 uppercase">{s.label}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* Interactive Live Architecture Topology Map */
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111827] p-4 sm:p-5 overflow-x-auto">
+              <div className="min-w-[680px] grid grid-cols-3 gap-6 items-center">
+                {/* Tier 1: Frontend Edge */}
+                <div className="space-y-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Edge &amp; Client Layer</p>
+                  {clusters.filter(c => c.id === 'frontend-edge').map((edge) => {
+                    const edgeStyle = getStatusStyle(edge.status);
+                    return (
+                      <button
+                        key={edge.id}
+                        type="button"
+                        onClick={() => edge.tiles[0] && setSelectedNode({ ...edge.tiles[0], clusterTitle: edge.title })}
+                        className="w-full text-left rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/80 p-3 hover:border-blue-500/50 transition-all shadow-sm"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                            <Globe className="w-3.5 h-3.5 text-blue-500" />
+                            Frontend CDN
+                          </span>
+                          <span className={`w-2.5 h-2.5 rounded-full ${edgeStyle.dot} animate-pulse`} />
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{edge.subtitle}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Tier 2: 3 Backend Compute Servers */}
+                <div className="space-y-2.5 relative">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Backend Compute Fleet</p>
+                  {(clusters.find(c => c.id === 'backend-fleet')?.tiles || []).map((node) => {
+                    const st = getStatusStyle(node.status);
+                    return (
+                      <button
+                        key={node.id}
+                        type="button"
+                        onClick={() => setSelectedNode({ ...node, clusterTitle: 'Backend Compute Fleet' })}
+                        className="w-full text-left rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/80 px-3 py-2.5 hover:border-blue-500/50 transition-all flex items-center justify-between gap-2 shadow-sm"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                            <Server className="w-3.5 h-3.5 text-indigo-500 flex-shrink-0" />
+                            {node.name}
+                          </p>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {node.metrics.find(m => m[0] === 'Latency')?.[1] || 'Probe active'}
+                          </p>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${st.badge}`}>
+                          {st.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Tier 3: Data Stores & External APIs */}
+                <div className="space-y-2">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Data, Cache &amp; External APIs</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {clusters.filter(c => !['backend-fleet', 'frontend-edge'].includes(c.id)).map((svc) => {
+                      const st = getStatusStyle(svc.status);
+                      const SvcIcon = svc.icon;
+                      return (
+                        <button
+                          key={svc.id}
+                          type="button"
+                          onClick={() => svc.tiles[0] && setSelectedNode({ ...svc.tiles[0], clusterTitle: svc.title, providerKey: svc.providerKey })}
+                          className="text-left rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/80 p-2.5 hover:border-blue-500/50 transition-all shadow-sm"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <SvcIcon className="w-3.5 h-3.5 text-cyan-500 flex-shrink-0" />
+                            <span className={`w-2 h-2 rounded-full ${st.dot}`} />
+                          </div>
+                          <p className="text-[11px] font-bold text-slate-900 dark:text-white truncate mt-1">{svc.title.replace(' Cluster', '').replace(' Email API & SMTP', '')}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ── Filter Bar ────────────────────────────────────────────────── */}
@@ -750,6 +1171,30 @@ export const SystemHealthAdminTab = () => {
                       {clusterStyle.label}
                     </span>
                   </div>
+
+                  {/* Mini Visual Health Ratio Bar */}
+                  {cluster.tiles.length > 0 && (
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden flex">
+                        {cluster.tiles.map((t) => (
+                          <div
+                            key={`bar-${t.id}`}
+                            className={`h-full flex-1 ${getStatusStyle(t.status).dot}`}
+                          />
+                        ))}
+                      </div>
+                      {cluster.providerKey && (
+                        <button
+                          type="button"
+                          onClick={() => testIntegrationMutation.mutate(cluster.providerKey)}
+                          disabled={testIntegrationMutation.isLoading}
+                          className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:underline flex-shrink-0"
+                        >
+                          Test
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {/* Interactive Cubbit-style Status Tiles */}
                   <div className="flex flex-wrap gap-2 mt-3">

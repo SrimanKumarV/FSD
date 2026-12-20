@@ -555,10 +555,10 @@ const Layout = ({ children }) => {
             className="alumnex-mobile-only fixed inset-y-0 left-0 z-50 w-[min(18rem,84vw)] glass-card shadow-2xl border-r-0 rounded-none rounded-r-3xl flex flex-col overflow-hidden"
           >
             {/* Mobile Drawer Header */}
-            <div className="flex items-center justify-between h-16 px-3.5 border-b border-gray-200/30 dark:border-gray-700/30 flex-shrink-0">
+            <div className="flex items-center justify-between h-16 px-3 border-b border-gray-200/30 dark:border-gray-700/30 flex-shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <img loading="lazy" src="/logo.png" alt="Logo" className="w-8 h-8 rounded-full shadow-sm flex-shrink-0" />
-                <h1 className="text-[15px] sm:text-base font-bold bg-gradient-to-r from-primary-600 to-alumni-600 bg-clip-text text-transparent whitespace-nowrap">
+                <h1 className="text-[18px] font-extrabold tracking-tight bg-gradient-to-r from-primary-600 to-alumni-600 bg-clip-text text-transparent whitespace-nowrap">
                   Alumnex Connect
                 </h1>
               </div>
@@ -656,17 +656,17 @@ const Layout = ({ children }) => {
             {/* Sidebar Brand Header */}
             <div
               className={`alumnex-sidebar-header flex items-center h-16 flex-shrink-0 ${
-                isSidebarCollapsed ? 'justify-center px-2' : 'justify-start px-3.5'
+                isSidebarCollapsed ? 'justify-center px-2' : 'justify-start px-3'
               } border-b border-gray-200/30 dark:border-gray-700/30`}
             >
               <div
-                className="flex items-center gap-2 cursor-pointer select-none min-w-0"
+                className="flex items-center gap-2 cursor-pointer select-none min-w-0 w-full"
                 onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
                 title="Toggle Sidebar"
               >
-                <img loading="lazy" src="/logo.png" alt="Logo" className="w-7 h-7 rounded-full shadow-sm flex-shrink-0" />
+                <img loading="lazy" src="/logo.png" alt="Logo" className="w-8 h-8 rounded-full shadow-sm flex-shrink-0" />
                 {!isSidebarCollapsed && (
-                  <h1 className="text-[15px] font-bold tracking-tight bg-gradient-to-r from-primary-600 to-alumni-600 bg-clip-text text-transparent whitespace-nowrap">
+                  <h1 className="text-[17px] xl:text-[18px] font-extrabold tracking-tight bg-gradient-to-r from-primary-600 to-alumni-600 bg-clip-text text-transparent whitespace-nowrap">
                     Alumnex Connect
                   </h1>
                 )}

@@ -5,7 +5,7 @@ const ActivityRecord = require('../models/ActivityRecord');
 const ReminderPreference = require('../models/ReminderPreference');
 const Notification = require('../models/Notification');
 const sendEmail = require('../utils/sendEmail');
-const cache = require('../utils/cache');
+const coordinationRedis = require('../utils/coordinationRedis');
 const {
   getDailyReminderTemplate,
   getStreakWarningTemplate,
@@ -58,9 +58,9 @@ const runDailyReminders = async () => {
   const startTime = Date.now();
   console.log('[Activity Cron] Attempting to acquire distributed lock for daily reminders...');
 
-  // Phase 9 & 17: Acquire atomic distributed lock (5-minute TTL)
+  // Phase 9 & 17: Acquire atomic distributed lock across instances (5-minute TTL)
   const lockKey = 'activity:cron:lock:daily-reminders';
-  const { acquired, lockValue } = await cache.acquireLock(lockKey, 300);
+  const { acquired, lockValue } = await coordinationRedis.acquireLock(lockKey, 300);
 
   if (!acquired) {
     console.log('[Activity Cron] Another scheduler worker holds the lock. Skipping duplicate execution.');
@@ -92,9 +92,9 @@ const runDailyReminders = async () => {
         const tz = prefs?.timezone || 'Asia/Kolkata';
         const today = getTodayInTimezone(tz);
 
-        // Phase 9 & 18: User-level idempotent claim
+        // Phase 9 & 18: User-level idempotent claim across shared coordination Redis
         const userClaimKey = `activity:claim:reminders:${userId}:${today}`;
-        const userClaimed = await cache.setNX(userClaimKey, true, 7200);
+        const userClaimed = await coordinationRedis.setNX(userClaimKey, true, 7200);
         if (!userClaimed) {
           results.alreadySent++;
           continue;
@@ -236,7 +236,7 @@ const runDailyReminders = async () => {
     console.error('[Activity Cron] Critical error during daily reminder processing:', error);
   } finally {
     // Release distributed lock
-    await cache.releaseLock(lockKey, lockValue).catch(() => {});
+    await coordinationRedis.releaseLock(lockKey, lockValue).catch(() => {});
   }
 
   const duration = Date.now() - startTime;
@@ -254,7 +254,7 @@ const runPreMidnightProtection = async () => {
 
   const startTime = Date.now();
   const lockKey = 'activity:cron:lock:pre-midnight';
-  const { acquired, lockValue } = await cache.acquireLock(lockKey, 300);
+  const { acquired, lockValue } = await coordinationRedis.acquireLock(lockKey, 300);
 
   if (!acquired) {
     return { locked: true, skipped: true };
@@ -315,7 +315,7 @@ const runPreMidnightProtection = async () => {
   } catch (err) {
     console.error('[Activity Cron] Pre-midnight protection error:', err);
   } finally {
-    await cache.releaseLock(lockKey, lockValue).catch(() => {});
+    await coordinationRedis.releaseLock(lockKey, lockValue).catch(() => {});
   }
 
   const duration = Date.now() - startTime;
@@ -333,7 +333,7 @@ const runAdaptiveBackgroundSync = async () => {
   if (!ACTIVITY_SYNC_ENABLED) return { skipped: true };
 
   const lockKey = 'activity:cron:lock:background-sync';
-  const { acquired, lockValue } = await cache.acquireLock(lockKey, 600);
+  const { acquired, lockValue } = await coordinationRedis.acquireLock(lockKey, 600);
   if (!acquired) return { locked: true, skipped: true };
 
   const results = { synced: 0, detected: 0, errors: 0 };
@@ -368,7 +368,7 @@ const runAdaptiveBackgroundSync = async () => {
   } catch (err) {
     console.error('[Activity Cron] Adaptive sync critical error:', err);
   } finally {
-    await cache.releaseLock(lockKey, lockValue).catch(() => {});
+    await coordinationRedis.releaseLock(lockKey, lockValue).catch(() => {});
   }
 
   console.log(`[Activity Cron] Adaptive background sync completed: ${results.synced} users synced, ${results.detected} activities detected.`);
@@ -380,7 +380,7 @@ const runAdaptiveBackgroundSync = async () => {
  */
 const runWeeklySummaries = async () => {
   const lockKey = 'activity:cron:lock:weekly-summary';
-  const { acquired, lockValue } = await cache.acquireLock(lockKey, 600);
+  const { acquired, lockValue } = await coordinationRedis.acquireLock(lockKey, 600);
   if (!acquired) return { locked: true, skipped: true };
 
   console.log('[Activity Cron] Starting weekly summary processing...');
@@ -396,7 +396,7 @@ const runWeeklySummaries = async () => {
         const today = getTodayInTimezone(tz);
 
         const summaryDedupKey = `weekly-summary:${pref.userId}:${today}`;
-        const alreadyClaimed = await cache.setNX(`notif:dedup:${summaryDedupKey}`, true, 86400 * 3);
+        const alreadyClaimed = await coordinationRedis.setNX(`notif:dedup:${summaryDedupKey}`, true, 86400 * 3);
         if (!alreadyClaimed) {
           results.skipped++;
           continue;
@@ -448,7 +448,7 @@ const runWeeklySummaries = async () => {
   } catch (error) {
     console.error('[Activity Cron] Weekly summary critical error:', error);
   } finally {
-    await cache.releaseLock(lockKey, lockValue).catch(() => {});
+    await coordinationRedis.releaseLock(lockKey, lockValue).catch(() => {});
   }
 
   console.log(`[Activity Cron] Weekly summary completed: Sent ${results.sent}, Skipped ${results.skipped}, Errors ${results.errors}`);

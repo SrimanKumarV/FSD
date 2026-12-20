@@ -2,6 +2,8 @@ const os = require('os');
 const mongoose = require('mongoose');
 const axios = require('axios');
 const cache = require('../utils/cache');
+const coordinationRedis = require('../utils/coordinationRedis');
+const { getWebRtcReadiness } = require('../routes/calls');
 
 const MAX_HISTORY_POINTS = 20;
 const PROBE_TIMEOUT_MS = 5500;
@@ -101,8 +103,22 @@ async function buildLocalHealthSnapshot() {
     redisStats = { mode: 'unknown', connected: false, status: 'failing', lastError: err.message };
   }
 
+  let coordStats = null;
+  try {
+    coordStats = typeof coordinationRedis.getDiagnostics === 'function'
+      ? await coordinationRedis.getDiagnostics()
+      : null;
+  } catch (err) {
+    coordStats = { mode: 'unknown', sharedConfigured: Boolean(process.env.SOCKET_REDIS_URL), crossInstanceCoordinated: false, connected: false, status: 'failing', lastError: err.message };
+  }
+  const webrtc = typeof getWebRtcReadiness === 'function' ? getWebRtcReadiness() : null;
+
   const mem = process.memoryUsage();
-  const status = !mongoHealthy ? 'degraded' : (redisStats?.status === 'failing' ? 'degraded' : 'healthy');
+  const status = !mongoHealthy
+    ? 'degraded'
+    : (redisStats?.status === 'failing' || (coordStats?.sharedConfigured && coordStats?.status === 'failing')
+        ? 'degraded'
+        : 'healthy');
 
   return {
     status,
@@ -120,7 +136,10 @@ async function buildLocalHealthSnapshot() {
       status: mongoHealthy ? 'healthy' : 'failing',
       readyState: mongoState
     },
-    redis: redisStats
+    redis: redisStats,
+    coordinationRedis: coordStats,
+    webrtcTurn: webrtc?.turn || null,
+    livekitSfu: webrtc?.livekit || null
   };
 }
 
@@ -163,10 +182,16 @@ async function probeBackendNode(node, currentHostUrl) {
 
     const mongoDep = body.dependencies?.mongodb || null;
     const redisDep = body.dependencies?.redis || null;
+    const coordDep = body.dependencies?.coordinationRedis || null;
 
     let status = 'down';
     if (response.status >= 200 && response.status < 300) {
-      if (body.status === 'degraded' || mongoDep?.status === 'failing' || redisDep?.status === 'failing') {
+      if (
+        body.status === 'degraded' ||
+        mongoDep?.status === 'failing' ||
+        redisDep?.status === 'failing' ||
+        (coordDep?.sharedConfigured && coordDep?.status === 'failing')
+      ) {
         status = 'degraded';
       } else {
         status = 'healthy';
@@ -195,6 +220,9 @@ async function probeBackendNode(node, currentHostUrl) {
       memory: body.memory || null,
       mongodb: mongoDep,
       redis: redisDep,
+      coordinationRedis: coordDep,
+      webrtcTurn: body.dependencies?.webrtcTurn || null,
+      livekitSfu: body.dependencies?.livekitSfu || null,
       ...stats,
       history,
       error: response.status >= 400 ? `HTTP ${response.status}` : null
@@ -516,11 +544,19 @@ async function getFleetHealth({ currentHost = null, protocol = 'https' } = {}) {
   const { backends, frontendUrl } = resolveFleetConfig();
   const currentHostUrl = currentHost ? `${protocol}://${currentHost}` : null;
 
-  const [backendResults, frontendResult, localRedis, externals] = await Promise.all([
+  const [backendResults, frontendResult, localRedis, sharedCoordRedis, externals] = await Promise.all([
     Promise.all(backends.map(node => probeBackendNode(node, currentHostUrl))),
     probeFrontendServer(frontendUrl),
     cache.getDiagnostics().catch(err => ({
       mode: 'unknown',
+      connected: false,
+      status: 'failing',
+      lastError: err.message
+    })),
+    coordinationRedis.getDiagnostics().catch(err => ({
+      mode: 'unknown',
+      sharedConfigured: Boolean(process.env.SOCKET_REDIS_URL),
+      crossInstanceCoordinated: false,
       connected: false,
       status: 'failing',
       lastError: err.message
@@ -582,6 +618,7 @@ async function getFleetHealth({ currentHost = null, protocol = 'https' } = {}) {
     backends: backendResults,
     redis: {
       localNode: localRedis,
+      coordinationNode: sharedCoordRedis,
       nodes: redisNodes
     },
     frontend: frontendResult,

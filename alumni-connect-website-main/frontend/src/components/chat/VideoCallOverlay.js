@@ -6,6 +6,7 @@ import {
   Volume2, Wifi, ShieldCheck
 } from 'lucide-react';
 import { useCall } from '../../contexts/CallContext';
+import LiveKitGroupCallModal from './LiveKitGroupCallModal';
 
 const VideoCallOverlay = () => {
   const {
@@ -127,27 +128,10 @@ const VideoCallOverlay = () => {
 
   if (groupCallSession) {
     return (
-      <div className="fixed inset-0 z-[9999] bg-slate-950/95 text-white flex flex-col items-center justify-center p-6">
-        <div className="max-w-lg w-full rounded-3xl bg-slate-900 border border-slate-700 p-6 shadow-2xl space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-bold">Group {groupCallSession.callType === 'video' ? 'Video' : 'Voice'} Room — {groupCallSession.groupName}</h3>
-            <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-              LiveKit SFU Ready
-            </span>
-          </div>
-          <p className="text-sm text-slate-300">
-            Authenticated SFU Room Token issued for room <code className="px-1.5 py-0.5 rounded bg-slate-800 text-xs">{groupCallSession.roomName}</code>.
-          </p>
-          <p className="text-xs text-slate-400 break-all">SFU Endpoint: {groupCallSession.url}</p>
-          <button
-            type="button"
-            onClick={leaveGroupCall}
-            className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold"
-          >
-            Leave Group Call
-          </button>
-        </div>
-      </div>
+      <LiveKitGroupCallModal
+        session={groupCallSession}
+        onLeave={leaveGroupCall}
+      />
     );
   }
 
@@ -266,6 +250,14 @@ const VideoCallOverlay = () => {
               <div className="flex items-center gap-2 bg-black/55 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10 text-xs pointer-events-auto">
                 <Wifi className={`w-3.5 h-3.5 ${networkQuality === 'poor' ? 'text-rose-400' : networkQuality === 'good' ? 'text-amber-400' : 'text-emerald-400'}`} />
                 <span className="capitalize">{networkQuality}</span>
+                {turnMeta?.rttMs !== null && turnMeta?.rttMs !== undefined && (
+                  <span className="text-[10px] text-gray-300">({turnMeta.rttMs}ms)</span>
+                )}
+                {turnMeta?.candidateType && (
+                  <span className="ml-1 inline-flex items-center gap-1 text-[10px] uppercase text-emerald-300 border-l border-white/15 pl-2">
+                    {turnMeta.candidateType}
+                  </span>
+                )}
                 {turnMeta.turnConfigured && (
                   <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-cyan-300 border-l border-white/15 pl-2">
                     <ShieldCheck className="w-3 h-3" /> TURN

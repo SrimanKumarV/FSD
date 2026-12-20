@@ -14,6 +14,9 @@ const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { redactSensitiveData } = require('../utils/errorClassification');
 const mongoose = require('mongoose');
+const cache = require('../utils/cache');
+const coordinationRedis = require('../utils/coordinationRedis');
+const callsRouter = require('../routes/calls');
 
 class IncidentService {
   /**
@@ -283,8 +286,17 @@ class IncidentService {
     const mongoState = mongoose.connection.readyState; // 1 = connected
     const mongoHealthy = mongoState === 1;
 
-    // Cache / Redis check
-    const cacheHealthy = Boolean(global.redisClient?.isReady !== false);
+    // Live Redis, Shared Coordination Redis & WebRTC Diagnostics (actual state, never env-only)
+    const [localRedisDiag, coordRedisDiag] = await Promise.all([
+      cache.getDiagnostics().catch(err => ({ mode: 'unknown', configured: Boolean(process.env.REDIS_URL), connected: false, status: 'failing', lastError: err.message })),
+      coordinationRedis.getDiagnostics().catch(err => ({ mode: 'unknown', sharedConfigured: Boolean(process.env.SOCKET_REDIS_URL), crossInstanceCoordinated: false, connected: false, status: 'failing', lastError: err.message }))
+    ]);
+    const webrtcReadiness = typeof callsRouter.getWebRtcReadiness === 'function'
+      ? callsRouter.getWebRtcReadiness()
+      : { turn: { configured: false, status: 'unconfigured' }, livekit: { configured: false, status: 'unconfigured' } };
+
+    const turnBaseStatus = getProviderStatus('webrtc-turn');
+    const livekitBaseStatus = getProviderStatus('livekit-sfu');
 
     // Build integration metrics map
     const health = {
@@ -329,11 +341,27 @@ class IncidentService {
           issues: mongoHealthy ? [] : [{ title: 'MongoDB connection state not connected' }]
         },
         redis: {
-          name: 'Redis Cache Layer',
+          name: 'Local Redis Cache Layer (REDIS_URL)',
           provider: 'redis',
-          configured: Boolean(process.env.REDIS_URL),
-          status: cacheHealthy ? 'healthy' : 'degraded',
-          issues: []
+          configured: Boolean(localRedisDiag.configured),
+          connected: Boolean(localRedisDiag.connected),
+          mode: localRedisDiag.mode,
+          latencyMs: localRedisDiag.latencyMs ?? null,
+          status: localRedisDiag.status,
+          issues: localRedisDiag.status === 'failing' ? [{ title: localRedisDiag.lastError || 'Local Redis connection failed' }] : []
+        },
+        coordinationRedis: {
+          name: 'Shared Socket Coordination Redis (SOCKET_REDIS_URL)',
+          provider: 'coordination-redis',
+          configured: Boolean(coordRedisDiag.sharedConfigured),
+          connected: Boolean(coordRedisDiag.connected),
+          crossInstanceCoordinated: Boolean(coordRedisDiag.crossInstanceCoordinated),
+          mode: coordRedisDiag.mode,
+          latencyMs: coordRedisDiag.latencyMs ?? null,
+          status: coordRedisDiag.sharedConfigured ? coordRedisDiag.status : 'unconfigured',
+          issues: coordRedisDiag.status === 'failing'
+            ? [{ title: coordRedisDiag.lastError || 'Shared SOCKET_REDIS_URL unreachable' }]
+            : (!coordRedisDiag.sharedConfigured ? [{ title: 'SOCKET_REDIS_URL unset: running in isolated per-instance mode' }] : [])
         },
         externalActivity: {
           name: 'External Activity Hub (GitHub, LeetCode, Duolingo)',
@@ -350,18 +378,21 @@ class IncidentService {
         webrtcTurn: {
           name: 'WebRTC TURN NAT Traversal Relay',
           provider: 'webrtc-turn',
-          configured: Boolean(
-            (process.env.TURN_SHARED_SECRET && process.env.TURN_URLS) ||
-            (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) ||
-            (process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL)
-          ),
-          ...getProviderStatus('webrtc-turn')
+          relayProvider: webrtcReadiness.turn.provider,
+          configured: webrtcReadiness.turn.configured,
+          status: turnBaseStatus.issues.length > 0 ? turnBaseStatus.status : webrtcReadiness.turn.status,
+          issues: turnBaseStatus.issues.length > 0
+            ? turnBaseStatus.issues
+            : (webrtcReadiness.turn.lastError ? [{ title: webrtcReadiness.turn.lastError }] : [])
         },
         livekitSfu: {
           name: 'LiveKit Group Call SFU',
           provider: 'livekit-sfu',
-          configured: Boolean(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET),
-          ...getProviderStatus('livekit-sfu')
+          configured: webrtcReadiness.livekit.configured,
+          status: livekitBaseStatus.issues.length > 0 ? livekitBaseStatus.status : webrtcReadiness.livekit.status,
+          issues: livekitBaseStatus.issues.length > 0
+            ? livekitBaseStatus.issues
+            : (webrtcReadiness.livekit.lastError ? [{ title: webrtcReadiness.livekit.lastError }] : [])
         }
       }
     };

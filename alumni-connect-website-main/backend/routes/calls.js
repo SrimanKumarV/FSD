@@ -14,6 +14,95 @@ const DEFAULT_STUN_SERVERS = [
   { urls: 'stun:stun.cloudflare.com:3478' }
 ];
 
+// Privacy-safe bounded in-memory WebRTC & SFU runtime diagnostics (no PII/secrets)
+const runtimeCallDiagnostics = {
+  turnFailures: 0,
+  lastTurnError: null,
+  lastTurnSuccessAt: null,
+  iceFailures: 0,
+  sfuFailures: 0,
+  lastSfuError: null,
+  lastSfuSuccessAt: null,
+  setupSamplesMs: [],
+  mediaUploadFailures: 0
+};
+
+function recordSetupTime(ms) {
+  const num = Number(ms);
+  if (!Number.isFinite(num) || num < 0 || num > 120000) return;
+  runtimeCallDiagnostics.setupSamplesMs.push(Math.round(num));
+  if (runtimeCallDiagnostics.setupSamplesMs.length > 50) {
+    runtimeCallDiagnostics.setupSamplesMs.shift();
+  }
+}
+
+function getWebRtcReadiness() {
+  const sharedSecret = process.env.TURN_SHARED_SECRET?.trim();
+  const rawTurnUrls = process.env.TURN_URLS?.trim();
+  const meteredDomain = process.env.METERED_DOMAIN?.trim();
+  const meteredApiKey = process.env.METERED_API_KEY?.trim();
+  const serverTurnUrl = process.env.TURN_URL?.trim();
+  const serverTurnUser = process.env.TURN_USERNAME?.trim();
+  const serverTurnCred = process.env.TURN_CREDENTIAL?.trim();
+
+  let turnProvider = 'stun-only';
+  let turnConfigured = false;
+  let turnUrlValid = true;
+  if (sharedSecret && rawTurnUrls) {
+    turnProvider = 'coturn-hmac-ephemeral';
+    turnConfigured = true;
+    turnUrlValid = rawTurnUrls.split(',').every(u => /^turns?:/i.test(u.trim()));
+  } else if (meteredDomain && meteredApiKey) {
+    turnProvider = 'metered-ephemeral-api';
+    turnConfigured = true;
+    const cleanDomain = meteredDomain.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    turnUrlValid = Boolean(cleanDomain && cleanDomain.includes('.'));
+  } else if (serverTurnUrl && serverTurnUser && serverTurnCred) {
+    turnProvider = 'server-managed-turn';
+    turnConfigured = true;
+    turnUrlValid = serverTurnUrl.split(',').every(u => /^turns?:/i.test(u.trim()));
+  }
+
+  const livekitUrl = process.env.LIVEKIT_URL?.trim();
+  const livekitKey = process.env.LIVEKIT_API_KEY?.trim();
+  const livekitSecret = process.env.LIVEKIT_API_SECRET?.trim();
+  const livekitConfigured = Boolean(livekitUrl && livekitKey && livekitSecret);
+  const livekitUrlValid = !livekitConfigured || /^(wss?|https?):\/\//i.test(livekitUrl);
+
+  const avgSetupTimeMs = runtimeCallDiagnostics.setupSamplesMs.length > 0
+    ? Math.round(runtimeCallDiagnostics.setupSamplesMs.reduce((a, b) => a + b, 0) / runtimeCallDiagnostics.setupSamplesMs.length)
+    : null;
+
+  return {
+    turn: {
+      configured: turnConfigured,
+      provider: turnProvider,
+      validConfig: turnUrlValid,
+      status: !turnConfigured
+        ? 'unconfigured'
+        : (!turnUrlValid ? 'configuration_error' : (runtimeCallDiagnostics.lastTurnError && !runtimeCallDiagnostics.lastTurnSuccessAt ? 'degraded' : 'healthy')),
+      failures: runtimeCallDiagnostics.turnFailures,
+      lastSuccessAt: runtimeCallDiagnostics.lastTurnSuccessAt,
+      lastError: runtimeCallDiagnostics.lastTurnError
+    },
+    livekit: {
+      configured: livekitConfigured,
+      validConfig: livekitUrlValid,
+      status: !livekitConfigured
+        ? 'unconfigured'
+        : (!livekitUrlValid ? 'configuration_error' : (runtimeCallDiagnostics.lastSfuError && !runtimeCallDiagnostics.lastSfuSuccessAt ? 'degraded' : 'healthy')),
+      failures: runtimeCallDiagnostics.sfuFailures,
+      lastSuccessAt: runtimeCallDiagnostics.lastSfuSuccessAt,
+      lastError: runtimeCallDiagnostics.lastSfuError
+    },
+    telemetry: {
+      iceFailures: runtimeCallDiagnostics.iceFailures,
+      mediaUploadFailures: runtimeCallDiagnostics.mediaUploadFailures,
+      avgSetupTimeMs
+    }
+  };
+}
+
 /**
  * Generates short-lived Coturn REST API HMAC-SHA1 credentials
  * (`use-auth-secret` specification) or fetches ephemeral Managed TURN credentials server-side.
@@ -57,8 +146,12 @@ async function buildEphemeralIceServers(userId) {
         if (Array.isArray(resp.data)) {
           cachedTurn = resp.data;
           await cache.set(cacheKey, cachedTurn, 1800);
+          runtimeCallDiagnostics.lastTurnSuccessAt = new Date().toISOString();
+          runtimeCallDiagnostics.lastTurnError = null;
         }
       } catch (err) {
+        runtimeCallDiagnostics.turnFailures++;
+        runtimeCallDiagnostics.lastTurnError = 'Metered ephemeral API unreachable or unauthorized';
         console.warn('[Calls/TURN] Metered ephemeral credential fetch failed:', err.message);
       }
     }
@@ -214,6 +307,8 @@ router.post('/sfu-token', protect, async (req, res) => {
       algorithm: 'HS256',
       expiresIn: '2h'
     });
+    runtimeCallDiagnostics.lastSfuSuccessAt = new Date().toISOString();
+    runtimeCallDiagnostics.lastSfuError = null;
 
     // Record group call session for audit/history
     const callId = `grp_${group._id}_${Date.now()}`;
@@ -262,5 +357,40 @@ router.post('/sfu-token', protect, async (req, res) => {
   }
 });
 
+// @desc    Receive redacted client WebRTC / SFU / upload reliability metrics
+// @route   POST /api/calls/telemetry
+// @access  Private
+router.post('/telemetry', protect, (req, res) => {
+  const allowedEvents = new Set([
+    'turn_allocation_failed',
+    'ice_connection_failed',
+    'livekit_connection_failed',
+    'call_setup_measured',
+    'media_upload_failed'
+  ]);
+  const eventType = String(req.body?.event || '').trim();
+  if (!allowedEvents.has(eventType)) {
+    return res.status(400).json({ message: 'Invalid telemetry event type' });
+  }
+
+  if (eventType === 'turn_allocation_failed') {
+    runtimeCallDiagnostics.turnFailures++;
+    runtimeCallDiagnostics.lastTurnError = 'Client TURN relay allocation failed';
+  } else if (eventType === 'ice_connection_failed') {
+    runtimeCallDiagnostics.iceFailures++;
+  } else if (eventType === 'livekit_connection_failed') {
+    runtimeCallDiagnostics.sfuFailures++;
+    runtimeCallDiagnostics.lastSfuError = 'Client LiveKit connection failed';
+  } else if (eventType === 'call_setup_measured') {
+    recordSetupTime(req.body?.setupTimeMs);
+  } else if (eventType === 'media_upload_failed') {
+    runtimeCallDiagnostics.mediaUploadFailures++;
+  }
+
+  res.status(202).json({ accepted: true });
+});
+
 module.exports = router;
 module.exports.buildEphemeralIceServers = buildEphemeralIceServers;
+module.exports.getWebRtcReadiness = getWebRtcReadiness;
+module.exports.recordSetupTime = recordSetupTime;

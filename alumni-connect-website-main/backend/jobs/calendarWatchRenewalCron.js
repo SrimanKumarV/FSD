@@ -2,6 +2,7 @@ const cron = require('node-cron');
 const GoogleCalendarConnection = require('../models/GoogleCalendarConnection');
 const googleCalendarService = require('../services/googleCalendarService');
 const calendarSyncService = require('../services/calendarSyncService');
+const coordinationRedis = require('../utils/coordinationRedis');
 
 /**
  * Daily job to renew expiring Google Calendar watch channels and
@@ -11,6 +12,11 @@ const calendarSyncService = require('../services/calendarSyncService');
 function initCalendarWatchRenewalCron() {
   // Run at minute 0 past every 12th hour
   cron.schedule('0 */12 * * *', async () => {
+    const { acquired, lockValue } = await coordinationRedis.acquireLock('cron:lock:calendar-watch', 600);
+    if (!acquired) {
+      console.log('[CalendarWatchCron] Skipped (another backend instance holds coordination lock).');
+      return;
+    }
     console.log('[CalendarWatchCron] Checking for expiring watch channels and running maintenance sync...');
     try {
       const webhookUrl = process.env.GOOGLE_CALENDAR_WEBHOOK_URL;
@@ -32,6 +38,8 @@ function initCalendarWatchRenewalCron() {
       }
     } catch (error) {
       console.error('[CalendarWatchCron] Error in calendar maintenance cron:', error.message);
+    } finally {
+      await coordinationRedis.releaseLock('cron:lock:calendar-watch', lockValue).catch(() => {});
     }
   });
 

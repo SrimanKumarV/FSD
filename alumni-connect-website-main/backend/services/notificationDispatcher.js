@@ -5,6 +5,7 @@ const webPushService = require('./webPushService');
 const fcmService = require('./fcmService');
 const sendEmail = require('../utils/sendEmail');
 const cache = require('../utils/cache');
+const coordinationRedis = require('../utils/coordinationRedis');
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // 1. NOTIFICATION TYPE REGISTRY
@@ -171,9 +172,9 @@ class NotificationDispatcher {
       return { success: false, error: 'Missing required event fields' };
     }
 
-    // 1. Atomic Distributed Deduplication Check (Phase 10 & 20)
+    // 1. Atomic Distributed Deduplication Check (Shared Coordination Redis)
     if (dedupKey) {
-      const claimed = await cache.setNX(`notif:dedup:${dedupKey}`, true, 86400);
+      const claimed = await coordinationRedis.setNX(`notif:dedup:${dedupKey}`, true, 86400);
       if (!claimed) {
         console.log(`[NotificationDispatcher] Atomic distributed cache claim deduplicated notification: ${dedupKey}`);
         return { success: true, deduplicated: true };

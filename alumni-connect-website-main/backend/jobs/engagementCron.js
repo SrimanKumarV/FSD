@@ -9,6 +9,7 @@ const ReminderPreference = require('../models/ReminderPreference');
 const activityService = require('../services/activityService');
 const sendEmail = require('../utils/sendEmail');
 const { getWeeklyEngagementTemplate } = require('../utils/emailTemplates');
+const coordinationRedis = require('../utils/coordinationRedis');
 
 /**
  * Build live per-user telemetry for weekly & inactivity digest emails
@@ -277,8 +278,17 @@ const initEngagementCron = () => {
   const scheduleStr = process.env.WEEKLY_DIGEST_CRON || '0 10 * * 1';
   
   cron.schedule(scheduleStr, async () => {
-    console.log(`[CRON] Triggering scheduled weekly engagement job (${scheduleStr})...`);
-    await runWeeklyEngagementJob();
+    const { acquired, lockValue } = await coordinationRedis.acquireLock('cron:lock:weekly-engagement', 600);
+    if (!acquired) {
+      console.log('[CRON] Weekly engagement digest skipped (another instance holds coordination lock).');
+      return;
+    }
+    try {
+      console.log(`[CRON] Triggering scheduled weekly engagement job (${scheduleStr})...`);
+      await runWeeklyEngagementJob();
+    } finally {
+      await coordinationRedis.releaseLock('cron:lock:weekly-engagement', lockValue).catch(() => {});
+    }
   });
 
   console.log(`[CRON] Weekly engagement digest scheduled: "${scheduleStr}" (Mondays 10:00 AM)`);

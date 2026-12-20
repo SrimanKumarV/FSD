@@ -47,6 +47,7 @@ if (process.env.FRONTEND_URL) {
 
 const { createAdapter } = require('@socket.io/redis-adapter');
 const cache = require('./utils/cache');
+const coordinationRedis = require('./utils/coordinationRedis');
 
 // Socket.IO setup
 const io = socketIo(server, {
@@ -58,16 +59,9 @@ const io = socketIo(server, {
 });
 
 if (process.env.NODE_ENV !== 'test') {
-  const pubClient = cache.client.duplicate();
-  const subClient = cache.client.duplicate();
-  
-  pubClient.on('error', (err) => console.log('PubClient Error', err));
-  subClient.on('error', (err) => console.log('SubClient Error', err));
-
-  Promise.all([pubClient.connect(), subClient.connect()]).then(() => {
-    io.adapter(createAdapter(pubClient, subClient));
-    console.log('Socket.io Redis adapter connected');
-  }).catch(err => console.error('Redis adapter error:', err));
+  coordinationRedis.initSocketAdapter(io, createAdapter).catch((err) => {
+    console.error('Socket coordination Redis adapter error:', err?.message || err);
+  });
 }
 
 app.set('io', io);
@@ -262,18 +256,29 @@ app.get('/api/health', async (req, res) => {
   const mongoState = mongoose.connection.readyState;
   const mongoHealthy = mongoState === 1;
   let redisStats = null;
+  let coordStats = null;
   try {
-    if (typeof cache.getDiagnostics === 'function') {
-      redisStats = await cache.getDiagnostics();
-    }
+    [redisStats, coordStats] = await Promise.all([
+      typeof cache.getDiagnostics === 'function'
+        ? cache.getDiagnostics().catch(err => ({ mode: 'unknown', connected: false, status: 'failing', error: err.message }))
+        : null,
+      typeof coordinationRedis.getDiagnostics === 'function'
+        ? coordinationRedis.getDiagnostics().catch(err => ({ mode: 'unknown', sharedConfigured: Boolean(process.env.SOCKET_REDIS_URL), crossInstanceCoordinated: false, connected: false, status: 'failing', error: err.message }))
+        : null
+    ]);
   } catch (err) {
     redisStats = { mode: 'unknown', connected: false, status: 'failing', error: err.message };
   }
 
+  const callsModule = require('./routes/calls');
+  const webrtc = typeof callsModule.getWebRtcReadiness === 'function' ? callsModule.getWebRtcReadiness() : null;
+
   const mem = process.memoryUsage();
   const os = require('os');
   const overallStatus = mongoHealthy
-    ? (redisStats?.status === 'failing' ? 'degraded' : 'ok')
+    ? (redisStats?.status === 'failing' || (coordStats?.sharedConfigured && coordStats?.status === 'failing')
+        ? 'degraded'
+        : 'ok')
     : 'degraded';
 
   res.status(200).json({
@@ -294,7 +299,12 @@ app.get('/api/health', async (req, res) => {
         status: mongoHealthy ? 'healthy' : 'failing',
         readyState: mongoState
       },
-      redis: redisStats
+      redis: redisStats,
+      coordinationRedis: coordStats,
+      socketioAdapter: coordStats?.adapter || null,
+      webrtcTurn: webrtc?.turn || null,
+      livekitSfu: webrtc?.livekit || null,
+      webrtcTelemetry: webrtc?.telemetry || null
     },
     timestamp: new Date().toISOString()
   });

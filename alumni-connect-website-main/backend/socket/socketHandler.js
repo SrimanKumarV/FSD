@@ -10,6 +10,8 @@ const { containsProfanity } = require('../utils/moderation');
 const { getBlockRelationship } = require('../utils/blockHelper');
 const { notificationDispatcher } = require('../services/notificationDispatcher');
 const cache = require('../utils/cache');
+const defaultCoordinationRedis = require('../utils/coordinationRedis');
+const { recordSetupTime } = require('../routes/calls');
 
 const CALL_RATE_WINDOW_MS = 60 * 1000;
 const MAX_CALLS_PER_MINUTE = 15;
@@ -61,8 +63,9 @@ async function findAuthorizedCallSession(callId, userA, userB) {
   return CallRecord.findOne(query).sort({ createdAt: -1 });
 }
 
-// Socket.IO handler
-module.exports = (io) => {
+// Socket.IO handler (supports optional dependency injection for multi-instance coordination tests)
+module.exports = (io, deps = {}) => {
+  const coordRedis = deps.coordinationRedis || defaultCoordinationRedis;
   // Authentication middleware for Socket.IO
   io.use(async (socket, next) => {
     try {
@@ -108,11 +111,7 @@ module.exports = (io) => {
     socket.join(userId);
 
     const sendOnlineUsersList = async () => {
-      let onlineUsersList = [];
-      if (cache.client && cache.client.isReady) {
-        const usersHash = await cache.client.hGetAll('active_users');
-        onlineUsersList = Object.values(usersHash).map(u => JSON.parse(u));
-      }
+      const onlineUsersList = await coordRedis.getActiveUsers().catch(() => []);
       socket.emit('users:online', onlineUsersList);
     };
 
@@ -134,9 +133,7 @@ module.exports = (io) => {
         lastSeen: new Date()
       };
 
-      if (cache.client && cache.client.isReady) {
-        await cache.client.hSet('active_users', userId, JSON.stringify(userData));
-      }
+      await coordRedis.setActiveUser(userId, userData);
 
       if (isFirstConnection) {
         io.emit('user:online', {
@@ -781,6 +778,9 @@ module.exports = (io) => {
           session.status = 'connected';
           session.answeredAt = session.answeredAt || new Date();
           await session.save();
+          if (session.startedAt) {
+            recordSetupTime(session.answeredAt.getTime() - new Date(session.startedAt).getTime());
+          }
         }
       } catch (err) {
         console.error('call:connected error:', err);
@@ -879,9 +879,7 @@ module.exports = (io) => {
     socket.on('disconnect', async () => {
       const sockets = await io.in(userId).fetchSockets();
       if (sockets.length === 0) {
-        if (cache.client && cache.client.isReady) {
-          await cache.client.hDel('active_users', userId);
-        }
+        await coordRedis.removeActiveUser(userId);
 
         try {
           await User.findByIdAndUpdate(userId, { lastActive: new Date() });
@@ -913,11 +911,7 @@ module.exports = (io) => {
 
         io.emit('user:offline', { userId, userName, timestamp: new Date() });
 
-        let onlineUsersList = [];
-        if (cache.client && cache.client.isReady) {
-          const usersHash = await cache.client.hGetAll('active_users');
-          onlineUsersList = Object.values(usersHash).map(u => JSON.parse(u));
-        }
+        const onlineUsersList = await coordRedis.getActiveUsers().catch(() => []);
         io.emit('users:online', onlineUsersList);
       }
     });
@@ -940,24 +934,8 @@ module.exports = (io) => {
     sendSystemMessage: (message) => {
       io.emit('system:message', { message, timestamp: new Date() });
     },
-    getOnlineUsersCount: async () => {
-      if (cache.client && cache.client.isReady) {
-        return await cache.client.hLen('active_users');
-      }
-      return 0;
-    },
-    getOnlineUsers: async () => {
-      if (cache.client && cache.client.isReady) {
-        const usersHash = await cache.client.hGetAll('active_users');
-        return Object.values(usersHash).map(u => JSON.parse(u));
-      }
-      return [];
-    },
-    isUserOnline: async (userId) => {
-      if (cache.client && cache.client.isReady) {
-        return await cache.client.hExists('active_users', userId);
-      }
-      return false;
-    }
+    getOnlineUsersCount: async () => coordRedis.getActiveUsersCount(),
+    getOnlineUsers: async () => coordRedis.getActiveUsers(),
+    isUserOnline: async (userId) => coordRedis.isUserActive(userId)
   };
 };

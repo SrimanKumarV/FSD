@@ -168,18 +168,26 @@ export const CallProvider = ({ children }) => {
   }, [cleanupMedia]);
 
   const fetchDynamicIceServers = async () => {
+    const forceRelay = typeof window !== 'undefined' && (
+      sessionStorage.getItem('alumnex_force_turn_relay') === '1' ||
+      new URLSearchParams(window.location.search).get('forceRelay') === '1'
+    );
     try {
       const res = await api.get('/calls/ice-config');
       const data = res.data || {};
       if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+        const useRelayOnly = forceRelay && Boolean(data.turnConfigured);
         setTurnMeta({
           turnConfigured: Boolean(data.turnConfigured),
-          turnProvider: data.turnProvider || 'stun-only'
+          turnProvider: data.turnProvider || 'stun-only',
+          candidateType: null,
+          rttMs: null,
+          iceTransportPolicy: useRelayOnly ? 'relay' : 'all'
         });
         return {
           iceServers: data.iceServers,
           iceCandidatePoolSize: 10,
-          iceTransportPolicy: 'all'
+          iceTransportPolicy: useRelayOnly ? 'relay' : 'all'
         };
       }
     } catch (err) {
@@ -228,12 +236,30 @@ export const CallProvider = ({ children }) => {
             if (!pcRef.current) return;
             try {
               const stats = await pcRef.current.getStats();
+              let selectedPair = null;
+              const localCandidates = new Map();
               stats.forEach((report) => {
-                if (report.type === 'candidate-pair' && report.state === 'succeeded' && typeof report.currentRoundTripTime === 'number') {
-                  const rttMs = report.currentRoundTripTime * 1000;
-                  setNetworkQuality(rttMs < 150 ? 'excellent' : rttMs < 400 ? 'good' : 'poor');
+                if (report.type === 'local-candidate') {
+                  localCandidates.set(report.id, report);
+                }
+                if (report.type === 'candidate-pair' && (report.state === 'succeeded' || report.nominated)) {
+                  selectedPair = report;
                 }
               });
+              if (selectedPair) {
+                const cand = localCandidates.get(selectedPair.localCandidateId);
+                const rttMs = typeof selectedPair.currentRoundTripTime === 'number'
+                  ? Math.round(selectedPair.currentRoundTripTime * 1000)
+                  : null;
+                if (rttMs !== null) {
+                  setNetworkQuality(rttMs < 150 ? 'excellent' : rttMs < 400 ? 'good' : 'poor');
+                }
+                setTurnMeta(prev => ({
+                  ...prev,
+                  candidateType: cand?.candidateType || prev.candidateType || null,
+                  rttMs
+                }));
+              }
             } catch (err) { /* ignore stats polling errors */ }
           }, 3000);
         }
@@ -250,6 +276,7 @@ export const CallProvider = ({ children }) => {
           }, 8000);
         }
       } else if (state === 'failed') {
+        api.post('/calls/telemetry', { event: 'ice_connection_failed' }).catch(() => {});
         notify.error('Media connection failed. A TURN relay may be required on restricted networks.');
         socket?.emit('call:end', { callId, targetId, reason: 'network_error' });
         resetCall('failed');

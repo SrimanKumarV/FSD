@@ -139,11 +139,43 @@ const mockCache = {
 // REAL REDIS CLIENT
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 const initRealRedis = () => {
+  const redisState = {
+    reconnecting: false,
+    reconnectAttempts: 0,
+    lastConnectedAt: null,
+    lastDisconnectedAt: null,
+    lastError: null
+  };
+
   const redisClient = createClient({
-    url: process.env.REDIS_URL || 'redis://127.0.0.1:6379'
+    url: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
+    socket: {
+      reconnectStrategy: (retries) => {
+        redisState.reconnecting = true;
+        redisState.reconnectAttempts = retries + 1;
+        return Math.min(5000, Math.max(250, retries * 400));
+      }
+    }
   });
 
-  redisClient.on('error', (err) => console.log('Redis Client Error', err.message));
+  redisClient.on('error', (err) => {
+    redisState.lastError = err?.message || 'Redis error';
+    console.log('Redis Client Error', redisState.lastError);
+  });
+  redisClient.on('reconnecting', () => {
+    redisState.reconnecting = true;
+    redisState.lastDisconnectedAt = redisState.lastDisconnectedAt || new Date().toISOString();
+  });
+  redisClient.on('ready', () => {
+    redisState.reconnecting = false;
+    redisState.reconnectAttempts = 0;
+    redisState.lastConnectedAt = new Date().toISOString();
+    redisState.lastError = null;
+  });
+  redisClient.on('end', () => {
+    redisState.reconnecting = false;
+    redisState.lastDisconnectedAt = new Date().toISOString();
+  });
   redisClient.on('connect', () => console.log('Connected to Redis'));
 
   if (process.env.NODE_ENV !== 'test') {
@@ -270,7 +302,7 @@ const initRealRedis = () => {
       let pingOk = false;
       let latencyMs = null;
       let keysCount = null;
-      let lastError = null;
+      let lastError = redisState.lastError;
 
       if (isOpen && typeof redisClient.ping === 'function') {
         try {
@@ -300,6 +332,10 @@ const initRealRedis = () => {
         sets: redisMetrics.sets,
         errors: redisMetrics.errors,
         hitRatePercent: totalLookups > 0 ? Math.round((redisMetrics.hits / totalLookups) * 100) : 100,
+        reconnecting: redisState.reconnecting,
+        reconnectAttempts: redisState.reconnectAttempts,
+        lastConnectedAt: redisState.lastConnectedAt,
+        lastDisconnectedAt: redisState.lastDisconnectedAt,
         lastError
       };
     },

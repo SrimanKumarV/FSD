@@ -26,6 +26,11 @@ import { initCsrfToken } from './utils/api';
 import Layout from './components/layout/Layout';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
+import BrandIntroAnimation, {
+  shouldPlayIntroOnBoot,
+  REPLAY_INTRO_EVENT,
+  INTRO_SEEN_STORAGE_KEY
+} from './components/BrandIntroAnimation';
 
 // Pages - Lazy Loaded for Performance
 const Home = lazy(() => import('./pages/Home'));
@@ -218,6 +223,36 @@ const AppStartupHandler = () => {
   return null;
 };
 
+const IntroSplashCoordinator = () => {
+  const { isLoading } = useAuth();
+  const location = useLocation();
+  const [introActive, setIntroActive] = useState(() => shouldPlayIntroOnBoot());
+
+  useEffect(() => {
+    const handleReplay = () => setIntroActive(true);
+    window.addEventListener(REPLAY_INTRO_EVENT, handleReplay);
+    return () => window.removeEventListener(REPLAY_INTRO_EVENT, handleReplay);
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('intro') === '1') {
+      try {
+        sessionStorage.removeItem(INTRO_SEEN_STORAGE_KEY);
+      } catch { /* ignore */ }
+      setIntroActive(true);
+    }
+  }, [location.search]);
+
+  return (
+    <BrandIntroAnimation
+      isActive={introActive}
+      appReady={!isLoading}
+      onComplete={() => setIntroActive(false)}
+    />
+  );
+};
+
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -232,6 +267,7 @@ function App() {
                 <AppStartupHandler />
                 <CallProvider>
                   <div className="App min-h-screen relative">
+                    <IntroSplashCoordinator />
                     <OfflineBanner />
                     <GlobalCallOverlay />
                     <FloatingAIAssistant />

@@ -9,6 +9,7 @@
     <link rel="icon" href="%PUBLIC_URL%/logo.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#2563eb" />
+    <link rel="preload" as="image" href="%PUBLIC_URL%/logo.png" />
     <meta
       name="description"
       content="Alumnex Connect is a student and alumni networking platform for mentorship, career opportunities, project collaboration, and developer growth."
@@ -40,6 +41,31 @@
     <script type="text/javascript" src="%PUBLIC_URL%/translate-init.js"></script>
     <script type="text/javascript" src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit" defer></script>
 
-    <div id="root"></div>
+    <div id="root">
+      <div
+        id="alumnex-prehydrate"
+        aria-hidden="true"
+        style="position:fixed;inset:0;z-index:99999;background:radial-gradient(circle at 50% 42%,rgba(255,255,255,0.98) 0%,#f7f7fc 55%,#eef2ff 100%);pointer-events:none;"
+      ></div>
+    </div>
+    <script>
+      (function () {
+        try {
+          var el = document.getElementById('alumnex-prehydrate');
+          if (!el) return;
+          var q = new URLSearchParams(window.location.search);
+          var p = (window.location.pathname || '').toLowerCase();
+          var isOAuth = p.indexOf('/oauth/') === 0 || p.indexOf('/auth/callback') === 0 || q.has('code') || q.has('oauth');
+          if (q.get('intro') === '0' || (q.get('intro') !== '1' && (isOAuth || sessionStorage.getItem('alumnex_intro_seen_v1') === '1'))) {
+            el.style.display = 'none';
+            return;
+          }
+          var t = localStorage.getItem('theme') || '';
+          if (t.indexOf('dark') !== -1 || t === 'stitch') {
+            el.style.background = 'radial-gradient(circle at 50% 42%,rgba(15,23,42,0.96) 0%,#090d1a 60%,#050814 100%)';
+          }
+        } catch (e) {}
+      })();
+    </script>
   </body>
 </html>

@@ -6,6 +6,7 @@ import { useCall } from '../../contexts/CallContext';
 const VideoCallOverlay = () => {
   const { 
     callStatus, 
+    iceState,
     incomingCall, 
     callInfo, 
     localStream,
@@ -27,16 +28,23 @@ const VideoCallOverlay = () => {
   const [callDuration, setCallDuration] = useState(0);
 
   useEffect(() => {
+    if (callStatus === 'idle') {
+      setIsMuted(false);
+      setIsVideoOff(false);
+    }
+  }, [callStatus]);
+
+  useEffect(() => {
     let interval;
-    if (callStatus === 'connected') {
+    if (callStatus === 'connected' && (iceState === 'connected' || iceState === 'completed')) {
       interval = setInterval(() => {
         setCallDuration(prev => prev + 1);
       }, 1000);
-    } else {
+    } else if (callStatus === 'idle') {
       setCallDuration(0);
     }
     return () => clearInterval(interval);
-  }, [callStatus]);
+  }, [callStatus, iceState]);
 
   const formatDuration = (seconds) => {
     const m = Math.floor(seconds / 60).toString().padStart(2, '0');
@@ -179,8 +187,15 @@ const VideoCallOverlay = () => {
               {formatDuration(callDuration)}
             </div>
 
-            {/* Hidden audio element ensures remote voice audio always plays for both voice and video calls */}
-            <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+            {/* Active audio element (never display:none so browsers/WebViews do not suspend remote audio) */}
+            {!callInfo?.isVideo && (
+              <audio
+                ref={remoteAudioRef}
+                autoPlay
+                playsInline
+                style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
+              />
+            )}
 
             {/* Main Remote Media */}
             <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
@@ -197,7 +212,11 @@ const VideoCallOverlay = () => {
                       {callInfo?.targetName || incomingCall?.callerName || 'Voice Call'}
                     </h3>
                     <p className="text-sm text-emerald-400 font-medium mt-1">
-                      {remoteStream ? 'Voice Call Connected' : 'Connecting Audio...'}
+                      {iceState === 'connected' || iceState === 'completed'
+                        ? 'Voice Call Connected'
+                        : iceState === 'disconnected'
+                          ? 'Reconnecting Audio...'
+                          : 'Connecting Audio (WebRTC)...'}
                     </p>
                   </div>
                 </div>
@@ -211,7 +230,6 @@ const VideoCallOverlay = () => {
                   ref={remoteVideoRef}
                   autoPlay
                   playsInline
-                  muted
                   className="w-full h-full object-cover"
                 />
               )}

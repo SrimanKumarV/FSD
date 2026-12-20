@@ -15,7 +15,7 @@ const ICE_SERVERS = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
     { urls: 'stun:stun.relay.metered.ca:80' },
     ...(process.env.REACT_APP_TURN_URL && process.env.REACT_APP_TURN_USERNAME && process.env.REACT_APP_TURN_PASSWORD
       ? [{
@@ -24,7 +24,8 @@ const ICE_SERVERS = {
           credential: process.env.REACT_APP_TURN_PASSWORD
         }]
       : [])
-  ]
+  ],
+  iceCandidatePoolSize: 10
 };
 
 export const CallProvider = ({ children }) => {
@@ -32,6 +33,7 @@ export const CallProvider = ({ children }) => {
   const { user } = useAuth();
   
   const [callStatus, setCallStatus] = useState('idle'); // idle | ringing | outgoing | connected
+  const [iceState, setIceState] = useState('new');
   const [incomingCall, setIncomingCall] = useState(null); 
   const [callInfo, setCallInfo] = useState(null); 
   
@@ -91,6 +93,7 @@ export const CallProvider = ({ children }) => {
     stopRingtone();
     cleanupMedia();
     setCallStatus('idle');
+    setIceState('new');
     setIncomingCall(null);
     setCallInfo(null);
   };
@@ -127,35 +130,43 @@ export const CallProvider = ({ children }) => {
 
       pc.onicecandidate = (e) => {
         if (e.candidate) {
-          socket.emit('call:signal', { targetId, signal: { type: 'ice', candidate: e.candidate } });
+          const candidatePayload = typeof e.candidate.toJSON === 'function' ? e.candidate.toJSON() : e.candidate;
+          socket.emit('call:signal', { targetId, signal: { type: 'ice', candidate: candidatePayload } });
         }
       };
 
       pc.ontrack = (e) => {
-        remoteStreamObjRef.current.addTrack(e.track);
-        // Create a new stream reference so React definitely re-renders the video tag
-        setRemoteStream(new MediaStream(remoteStreamObjRef.current.getTracks()));
+        if (e.streams && e.streams[0]) {
+          setRemoteStream(e.streams[0]);
+        } else {
+          remoteStreamObjRef.current.addTrack(e.track);
+          setRemoteStream(new MediaStream(remoteStreamObjRef.current.getTracks()));
+        }
       };
 
       pc.oniceconnectionstatechange = () => {
-        console.log('[WebRTC Initiator] ICE State:', pc.iceConnectionState);
-        if (pc.iceConnectionState === 'disconnected') {
+        const state = pc.iceConnectionState;
+        console.log('[WebRTC Initiator] ICE State:', state);
+        setIceState(state);
+        if (state === 'disconnected') {
           if (typeof pc.restartIce === 'function') pc.restartIce();
           setTimeout(() => {
             if (pcRef.current === pc && ['disconnected', 'failed'].includes(pc.iceConnectionState)) {
+              notify.error('Call connection lost.');
               endCall('network_error');
             }
-          }, 6000);
-        } else if (pc.iceConnectionState === 'failed') {
+          }, 8000);
+        } else if (state === 'failed') {
           console.error('[WebRTC] ICE Connection Failed');
+          notify.error('Unable to establish direct audio/video connection (NAT/firewall).');
           endCall('network_error');
         }
       };
 
       try {
-        const offer = await pc.createOffer();
+        const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: Boolean(callInfoRef.current?.isVideo) });
         await pc.setLocalDescription(offer);
-        socket.emit('call:signal', { targetId, signal: offer });
+        socket.emit('call:signal', { targetId, signal: { type: offer.type, sdp: offer.sdp } });
       } catch (err) {
         console.error('Error creating offer:', err);
       }
@@ -179,26 +190,35 @@ export const CallProvider = ({ children }) => {
 
             pc.onicecandidate = (e) => {
               if (e.candidate) {
-                socket.emit('call:signal', { targetId, signal: { type: 'ice', candidate: e.candidate } });
+                const candidatePayload = typeof e.candidate.toJSON === 'function' ? e.candidate.toJSON() : e.candidate;
+                socket.emit('call:signal', { targetId, signal: { type: 'ice', candidate: candidatePayload } });
               }
             };
 
             pc.ontrack = (e) => {
-              remoteStreamObjRef.current.addTrack(e.track);
-              setRemoteStream(new MediaStream(remoteStreamObjRef.current.getTracks()));
+              if (e.streams && e.streams[0]) {
+                setRemoteStream(e.streams[0]);
+              } else {
+                remoteStreamObjRef.current.addTrack(e.track);
+                setRemoteStream(new MediaStream(remoteStreamObjRef.current.getTracks()));
+              }
             };
 
             pc.oniceconnectionstatechange = () => {
-              console.log('[WebRTC Receiver] ICE State:', pc.iceConnectionState);
-              if (pc.iceConnectionState === 'disconnected') {
+              const state = pc.iceConnectionState;
+              console.log('[WebRTC Receiver] ICE State:', state);
+              setIceState(state);
+              if (state === 'disconnected') {
                 if (typeof pc.restartIce === 'function') pc.restartIce();
                 setTimeout(() => {
                   if (pcRef.current === pc && ['disconnected', 'failed'].includes(pc.iceConnectionState)) {
+                    notify.error('Call connection lost.');
                     endCall('network_error');
                   }
-                }, 6000);
-              } else if (pc.iceConnectionState === 'failed') {
+                }, 8000);
+              } else if (state === 'failed') {
                 console.error('[WebRTC] ICE Connection Failed');
+                notify.error('Unable to establish direct audio/video connection (NAT/firewall).');
                 endCall('network_error');
               }
             };
@@ -207,7 +227,7 @@ export const CallProvider = ({ children }) => {
           await pc.setRemoteDescription(new RTCSessionDescription(signal));
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          socket.emit('call:signal', { targetId, signal: answer });
+          socket.emit('call:signal', { targetId, signal: { type: answer.type, sdp: answer.sdp } });
 
           // Process queued ICE candidates
           pendingCandidatesRef.current.forEach(async (c) => {
@@ -281,18 +301,20 @@ export const CallProvider = ({ children }) => {
     }
     try {
       let stream;
+      const audioConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: isVideo, audio: true });
+        stream = await navigator.mediaDevices.getUserMedia({ video: isVideo, audio: audioConstraints });
       } catch (mediaErr) {
         console.warn('Failed to get requested media, trying audio only...', mediaErr);
         if (isVideo) {
-          stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+          stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: audioConstraints });
           isVideo = false;
           notify.warning('Camera unavailable. Starting audio call instead.');
         } else {
           throw mediaErr;
         }
       }
+      stream.getAudioTracks().forEach(t => { t.enabled = true; });
       
       setLocalStream(stream);
       localStreamRef.current = stream; 
@@ -317,18 +339,20 @@ export const CallProvider = ({ children }) => {
     try {
       stopRingtone();
       let stream;
+      const audioConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: incCall.isVideo, audio: true });
+        stream = await navigator.mediaDevices.getUserMedia({ video: incCall.isVideo, audio: audioConstraints });
       } catch (mediaErr) {
         console.warn('Failed to get requested media on answer, trying audio only...', mediaErr);
         if (incCall.isVideo) {
-          stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+          stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: audioConstraints });
           incCall.isVideo = false;
           notify.warning('Camera unavailable. Answering with audio only.');
         } else {
           throw mediaErr;
         }
       }
+      stream.getAudioTracks().forEach(t => { t.enabled = true; });
       
       setLocalStream(stream);
       localStreamRef.current = stream; 
@@ -385,6 +409,7 @@ export const CallProvider = ({ children }) => {
 
   const value = {
     callStatus,
+    iceState,
     isCalling: callStatus !== 'idle',
     incomingCall,
     callInfo,

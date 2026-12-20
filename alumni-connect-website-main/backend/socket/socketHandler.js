@@ -552,7 +552,12 @@ module.exports = (io) => {
     
     // Caller initiates a call (sends offer)
     socket.on('call:request', async (data) => {
-      const { receiverId, offer, callerName, isVideo } = data;
+      const receiverId = String(data?.receiverId || '');
+      const { offer, callerName, isVideo } = data || {};
+      if (!receiverId || receiverId === String(userId)) {
+        socket.emit('call:error', { message: 'Invalid call recipient' });
+        return;
+      }
       const { isBlocked } = await getBlockRelationship(userId, receiverId);
       if (isBlocked) {
         socket.emit('call:error', { message: 'Unable to place call to this user' });
@@ -561,11 +566,12 @@ module.exports = (io) => {
       const sockets = await io.in(receiverId).fetchSockets();
       if (sockets.length > 0) {
         io.to(receiverId).emit('call:incoming', {
-          callerId: userId,
+          callerId: String(userId),
           callerName: callerName || userName,
-          isVideo: isVideo,
-          offer: offer
+          isVideo: Boolean(isVideo),
+          offer
         });
+        socket.emit('call:ringing', { receiverId });
       } else {
         // If receiver is offline, immediately tell caller
         socket.emit('call:error', { message: 'User is offline' });
@@ -574,24 +580,27 @@ module.exports = (io) => {
 
     // Receiver answers the call (sends answer)
     socket.on('call:answer', (data) => {
-      const { callerId, answer } = data;
+      const callerId = String(data?.callerId || '');
+      if (!callerId) return;
       io.to(callerId).emit('call:accepted', {
-            answer: answer
-          });
+        answer: data?.answer
+      });
     });
 
-    // Exchange WebRTC Signaling (simple-peer)
+    // Exchange WebRTC Signaling (offer/answer/ICE)
     socket.on('call:signal', (data) => {
-      const { targetId, signal } = data;
+      const targetId = String(data?.targetId || '');
+      if (!targetId || !data?.signal) return;
       io.to(targetId).emit('call:signal', {
-            signal: signal
-          });
+        signal: data.signal
+      });
     });
 
     // End call or reject call
     socket.on('call:end', (data) => {
-      const { targetId, reason } = data;
-      io.to(targetId).emit('call:ended', { reason });
+      const targetId = String(data?.targetId || '');
+      if (!targetId) return;
+      io.to(targetId).emit('call:ended', { reason: data?.reason || 'ended' });
     });
 
     // Handle disconnect

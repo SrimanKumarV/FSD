@@ -256,13 +256,21 @@ const Settings = () => {
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [recoverySecurityCode, setRecoverySecurityCode] = useState('');
   const [otpVerificationStep, setOtpVerificationStep] = useState('idle');
+  const [isOtpVerifiedForPassword, setIsOtpVerifiedForPassword] = useState(false);
+  const [isVerifyingResetOtp, setIsVerifyingResetOtp] = useState(false);
   const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [isRequestingOtp, setIsRequestingOtp] = useState(false);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
 
   const requestPasswordOtp = async () => {
     if (isRequestingOtp) return;
     setSecurityModalError('');
+    setIsOtpVerifiedForPassword(false);
+    setRecoverySecurityCode('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setOtpVerificationStep('idle');
     try {
       setIsRequestingOtp(true);
       await api.post('/auth/forgot-password', { email: user.email });
@@ -275,36 +283,66 @@ const Settings = () => {
     }
   };
 
-  const confirmPasswordChange = async () => {
-    if (isChangingPassword) return;
+  const verifyPasswordResetOtp = async () => {
+    if (isVerifyingResetOtp) return;
     setSecurityModalError('');
     if (!recoverySecurityCode || recoverySecurityCode.length !== 6) {
       setSecurityModalError('Please enter the 6-digit security code.');
+      return;
+    }
+    try {
+      setIsVerifyingResetOtp(true);
+      setOtpVerificationStep('loading');
+      await api.post('/auth/verify-reset-otp', {
+        email: user.email,
+        otp: recoverySecurityCode
+      });
+      setIsOtpVerifiedForPassword(true);
+      setOtpVerificationStep('success');
+      notify.success('OTP verified. Enter your new password.');
+    } catch (error) {
+      setOtpVerificationStep('error');
+      setIsOtpVerifiedForPassword(false);
+      setSecurityModalError(error.response?.data?.message || 'Invalid or expired OTP.');
+    } finally {
+      setIsVerifyingResetOtp(false);
+    }
+  };
+
+  const confirmPasswordChange = async () => {
+    if (isChangingPassword) return;
+    setSecurityModalError('');
+    if (!isOtpVerifiedForPassword) {
+      setSecurityModalError('Please verify your 6-digit OTP first.');
       return;
     }
     if (!newPassword || newPassword.length < 6) {
       setSecurityModalError('New password must be at least 6 characters.');
       return;
     }
+    if (newPassword !== confirmNewPassword) {
+      setSecurityModalError('Passwords do not match. Please re-enter carefully.');
+      return;
+    }
 
     try {
       setIsChangingPassword(true);
-      setOtpVerificationStep('loading');
       await api.post('/auth/reset-password', {
         email: user.email,
         otp: recoverySecurityCode,
-        newPassword: newPassword
+        newPassword,
+        confirmPassword: confirmNewPassword
       });
       notify.success('Password updated successfully.');
-      setOtpVerificationStep('success');
       setTimeout(() => {
         setShowPasswordModal(false);
         setRecoverySecurityCode('');
         setNewPassword('');
+        setConfirmNewPassword('');
+        setIsOtpVerifiedForPassword(false);
         setOtpVerificationStep('idle');
-      }, 1000);
+      }, 900);
     } catch (error) {
-      setOtpVerificationStep('error');
       setSecurityModalError(error.response?.data?.message || 'Failed to change password.');
     } finally {
       setIsChangingPassword(false);
@@ -868,39 +906,72 @@ const Settings = () => {
             animate={{ opacity: 1, scale: 1 }}
             className="bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 dark:border-gray-700"
           >
-            <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">Verify Identity</h3>
+            <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">
+              {isOtpVerifiedForPassword ? 'Set New Password' : 'Verify Identity'}
+            </h3>
             <p className="text-gray-600 dark:text-gray-300 mb-6 text-sm">
-              We've sent a 6-digit security code to <strong>{user?.email}</strong>. Please enter it below along with your new password.
+              {isOtpVerifiedForPassword
+                ? 'OTP verified. Enter and re-enter your new password below.'
+                : <>We've sent a 6-digit security code to <strong>{user?.email}</strong>. Verify it first to unlock password update.</>}
             </p>
             
             <div className="space-y-4 mb-6">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3 text-center">Security Code (OTP)</label>
-                <AnimatedOTP 
-                  status={otpVerificationStep} 
-                  onChange={(val) => {
-                    setRecoverySecurityCode(val);
-                    if (otpVerificationStep === 'error') setOtpVerificationStep('idle');
-                    if (securityModalError) setSecurityModalError('');
-                  }}
-                  onClear={() => setRecoverySecurityCode('')}
-                />
-              </div>
-              
-              <div>
-                <label htmlFor="settings-new-password" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">New Password</label>
-                <input
-                  id="settings-new-password"
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => {
-                    setNewPassword(e.target.value);
-                    if (securityModalError) setSecurityModalError('');
-                  }}
-                  placeholder="Enter new password"
-                  className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white"
-                />
-              </div>
+              {!isOtpVerifiedForPassword ? (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3 text-center">Security Code (OTP)</label>
+                  <AnimatedOTP
+                    status={otpVerificationStep}
+                    onChange={(val) => {
+                      setRecoverySecurityCode(val);
+                      if (otpVerificationStep === 'error') setOtpVerificationStep('idle');
+                      if (securityModalError) setSecurityModalError('');
+                    }}
+                    onClear={() => setRecoverySecurityCode('')}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label htmlFor="settings-new-password" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">New Password</label>
+                    <input
+                      id="settings-new-password"
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => {
+                        setNewPassword(e.target.value);
+                        if (securityModalError) setSecurityModalError('');
+                      }}
+                      placeholder="Enter new password (min 6 chars)"
+                      className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="settings-confirm-password" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Re-enter New Password</label>
+                    <input
+                      id="settings-confirm-password"
+                      type="password"
+                      value={confirmNewPassword}
+                      onChange={(e) => {
+                        setConfirmNewPassword(e.target.value);
+                        if (securityModalError) setSecurityModalError('');
+                      }}
+                      placeholder="Re-enter new password"
+                      className={`w-full px-4 py-3 border rounded-xl focus:ring-2 focus:ring-primary-500 focus:border-transparent bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white ${
+                        confirmNewPassword && confirmNewPassword !== newPassword
+                          ? 'border-red-500 dark:border-red-500'
+                          : confirmNewPassword && confirmNewPassword === newPassword && newPassword.length >= 6
+                            ? 'border-emerald-500 dark:border-emerald-500'
+                            : 'border-gray-300 dark:border-gray-600'
+                      }`}
+                    />
+                    {confirmNewPassword && (
+                      <p className={`text-xs mt-1.5 font-medium ${confirmNewPassword === newPassword ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
+                        {confirmNewPassword === newPassword ? 'Passwords match' : 'Passwords do not match'}
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
               <FormError error={securityModalError} />
             </div>
 
@@ -911,20 +982,34 @@ const Settings = () => {
                   setShowPasswordModal(false);
                   setRecoverySecurityCode('');
                   setNewPassword('');
+                  setConfirmNewPassword('');
+                  setIsOtpVerifiedForPassword(false);
+                  setOtpVerificationStep('idle');
                 }}
-                disabled={isChangingPassword}
+                disabled={isChangingPassword || isVerifyingResetOtp}
                 className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-xl transition-colors"
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                onClick={confirmPasswordChange}
-                disabled={isChangingPassword || recoverySecurityCode.length !== 6 || newPassword.length < 6}
-                className="px-5 py-2.5 bg-primary-600 text-white text-sm font-medium rounded-xl hover:bg-primary-700 transition-colors disabled:opacity-50 flex items-center shadow-sm"
-              >
-                {isChangingPassword ? 'Updating...' : 'Change Password'}
-              </button>
+              {!isOtpVerifiedForPassword ? (
+                <button
+                  type="button"
+                  onClick={verifyPasswordResetOtp}
+                  disabled={isVerifyingResetOtp || recoverySecurityCode.length !== 6}
+                  className="px-5 py-2.5 bg-primary-600 text-white text-sm font-medium rounded-xl hover:bg-primary-700 transition-colors disabled:opacity-50 flex items-center shadow-sm"
+                >
+                  {isVerifyingResetOtp ? 'Verifying...' : 'Verify OTP'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={confirmPasswordChange}
+                  disabled={isChangingPassword || newPassword.length < 6 || newPassword !== confirmNewPassword}
+                  className="px-5 py-2.5 bg-primary-600 text-white text-sm font-medium rounded-xl hover:bg-primary-700 transition-colors disabled:opacity-50 flex items-center shadow-sm"
+                >
+                  {isChangingPassword ? 'Updating...' : 'Change Password'}
+                </button>
+              )}
             </div>
           </motion.div>
         </div>

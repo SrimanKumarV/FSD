@@ -600,9 +600,43 @@ class AuthService {
     }
   }
 
-  async resetPassword(email, otp, newPassword) {
+  async verifyResetOtp(email, otp) {
+    if (!email || !otp) {
+      throw { status: 400, message: 'Email and OTP are required' };
+    }
+    const user = await User.findOne({ email }).select('+resetPasswordOtp +resetPasswordExpires +resetPasswordOtpAttempts');
+
+    if (!user || !user.resetPasswordOtp || !user.resetPasswordExpires || new Date(user.resetPasswordExpires).getTime() < Date.now()) {
+      throw { status: 400, message: 'Invalid or expired OTP' };
+    }
+
+    if ((user.resetPasswordOtpAttempts || 0) >= 5) {
+      user.resetPasswordOtp = undefined;
+      user.resetPasswordExpires = undefined;
+      user.resetPasswordOtpAttempts = 0;
+      await user.save();
+      throw { status: 400, message: 'Maximum failed verification attempts exceeded. Please request a new password reset.' };
+    }
+
+    if (String(user.resetPasswordOtp).trim() !== String(otp).trim()) {
+      user.resetPasswordOtpAttempts = (user.resetPasswordOtpAttempts || 0) + 1;
+      await user.save();
+      const remaining = 5 - user.resetPasswordOtpAttempts;
+      throw { status: 400, message: `Invalid OTP. ${remaining} attempt(s) remaining.` };
+    }
+
+    return {
+      verified: true,
+      message: 'OTP verified successfully. You may now set your new password.'
+    };
+  }
+
+  async resetPassword(email, otp, newPassword, confirmPassword) {
     if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
       throw { status: 400, message: 'Password must be at least 6 characters long' };
+    }
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+      throw { status: 400, message: 'Passwords do not match' };
     }
     const user = await User.findOne({ email }).select('+password +resetPasswordOtp +resetPasswordExpires +resetPasswordOtpAttempts');
 

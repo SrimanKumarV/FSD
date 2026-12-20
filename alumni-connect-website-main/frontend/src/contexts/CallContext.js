@@ -15,12 +15,15 @@ const ICE_SERVERS = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:global.stun.twilio.com:3478' },
-    { 
-      urls: process.env.REACT_APP_TURN_URL || 'turn:global.turn.twilio.com:3478?transport=udp',
-      username: process.env.REACT_APP_TURN_USERNAME || 'guest',
-      credential: process.env.REACT_APP_TURN_PASSWORD || 'guest'
-    }
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.relay.metered.ca:80' },
+    ...(process.env.REACT_APP_TURN_URL && process.env.REACT_APP_TURN_USERNAME && process.env.REACT_APP_TURN_PASSWORD
+      ? [{
+          urls: process.env.REACT_APP_TURN_URL,
+          username: process.env.REACT_APP_TURN_USERNAME,
+          credential: process.env.REACT_APP_TURN_PASSWORD
+        }]
+      : [])
   ]
 };
 
@@ -136,7 +139,14 @@ export const CallProvider = ({ children }) => {
 
       pc.oniceconnectionstatechange = () => {
         console.log('[WebRTC Initiator] ICE State:', pc.iceConnectionState);
-        if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+        if (pc.iceConnectionState === 'disconnected') {
+          if (typeof pc.restartIce === 'function') pc.restartIce();
+          setTimeout(() => {
+            if (pcRef.current === pc && ['disconnected', 'failed'].includes(pc.iceConnectionState)) {
+              endCall('network_error');
+            }
+          }, 6000);
+        } else if (pc.iceConnectionState === 'failed') {
           console.error('[WebRTC] ICE Connection Failed');
           endCall('network_error');
         }
@@ -180,7 +190,14 @@ export const CallProvider = ({ children }) => {
 
             pc.oniceconnectionstatechange = () => {
               console.log('[WebRTC Receiver] ICE State:', pc.iceConnectionState);
-              if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+              if (pc.iceConnectionState === 'disconnected') {
+                if (typeof pc.restartIce === 'function') pc.restartIce();
+                setTimeout(() => {
+                  if (pcRef.current === pc && ['disconnected', 'failed'].includes(pc.iceConnectionState)) {
+                    endCall('network_error');
+                  }
+                }, 6000);
+              } else if (pc.iceConnectionState === 'failed') {
                 console.error('[WebRTC] ICE Connection Failed');
                 endCall('network_error');
               }
@@ -256,8 +273,12 @@ export const CallProvider = ({ children }) => {
     };
   }, [socket, isConnected]);
 
-  const startCall = async (targetId, isVideo = true) => {
-    if (!socket || !targetId || callStatusRef.current !== 'idle') return;
+  const startCall = async (targetId, isVideo = true, targetName = 'User') => {
+    if (!targetId || callStatusRef.current !== 'idle') return;
+    if (!socket || !isConnected) {
+      notify.error('Call server is connecting. Please wait a moment and try again.');
+      return;
+    }
     try {
       let stream;
       try {
@@ -275,12 +296,12 @@ export const CallProvider = ({ children }) => {
       
       setLocalStream(stream);
       localStreamRef.current = stream; 
-      setCallInfo({ targetId, isVideo, isInitiator: true });
+      setCallInfo({ targetId: String(targetId), targetName, isVideo, isInitiator: true });
       setCallStatus('outgoing');
       playRingtone();
       
       socket.emit('call:request', {
-        receiverId: targetId,
+        receiverId: String(targetId),
         callerName: user?.name || 'Unknown',
         isVideo
       });

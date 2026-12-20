@@ -19,6 +19,7 @@ const VideoCallOverlay = () => {
 
   const localVideoRef = useRef(null);
   const remoteVideoRef = useRef(null);
+  const remoteAudioRef = useRef(null);
   
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(false);
@@ -53,7 +54,13 @@ const VideoCallOverlay = () => {
     if (remoteVideoRef.current && remoteStream) {
       remoteVideoRef.current.srcObject = remoteStream;
       remoteVideoRef.current.play().catch(err => {
-        console.warn('Browser blocked autoplay of remote stream:', err);
+        console.warn('Browser blocked autoplay of remote video stream:', err);
+      });
+    }
+    if (remoteAudioRef.current && remoteStream) {
+      remoteAudioRef.current.srcObject = remoteStream;
+      remoteAudioRef.current.play().catch(err => {
+        console.warn('Browser blocked autoplay of remote audio stream:', err);
       });
     }
   }, [remoteStream, callStatus]);
@@ -146,8 +153,12 @@ const VideoCallOverlay = () => {
             </div>
             
             <div className="text-center space-y-2">
-              <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Calling...</h2>
-              <p className="text-gray-500 dark:text-gray-400 font-medium">Waiting for answer</p>
+              <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
+                Calling {callInfo.targetName || '...'}
+              </h2>
+              <p className="text-gray-500 dark:text-gray-400 font-medium">
+                {callInfo.isVideo ? 'Video Call' : 'Voice Call'} · Waiting for answer
+              </p>
             </div>
 
             <button
@@ -168,9 +179,29 @@ const VideoCallOverlay = () => {
               {formatDuration(callDuration)}
             </div>
 
-            {/* Main Remote Video */}
+            {/* Hidden audio element ensures remote voice audio always plays for both voice and video calls */}
+            <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+
+            {/* Main Remote Media */}
             <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
-              {!remoteStream ? (
+              {!callInfo?.isVideo ? (
+                <div className="flex flex-col items-center justify-center text-center px-6 space-y-5">
+                  <div className="relative">
+                    <div className="w-28 h-28 rounded-full bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center shadow-2xl">
+                      <User className="w-14 h-14 text-white" />
+                    </div>
+                    <span className="absolute -inset-2 rounded-full border-2 border-emerald-400/40 animate-ping" />
+                  </div>
+                  <div>
+                    <h3 className="text-2xl font-bold text-white">
+                      {callInfo?.targetName || incomingCall?.callerName || 'Voice Call'}
+                    </h3>
+                    <p className="text-sm text-emerald-400 font-medium mt-1">
+                      {remoteStream ? 'Voice Call Connected' : 'Connecting Audio...'}
+                    </p>
+                  </div>
+                </div>
+              ) : !remoteStream ? (
                 <div className="flex flex-col items-center text-gray-500">
                   <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-white mb-4"></div>
                   <p>Connecting P2P Video...</p>
@@ -180,11 +211,13 @@ const VideoCallOverlay = () => {
                   ref={remoteVideoRef}
                   autoPlay
                   playsInline
+                  muted
                   className="w-full h-full object-cover"
                 />
               )}
 
-              {/* Floating Local Video */}
+              {/* Floating Local Video (only for video calls) */}
+              {callInfo?.isVideo && (
               <div className={`absolute ${isFullscreen ? 'bottom-24 right-4' : 'top-4 right-4'} w-32 md:w-48 aspect-[3/4] bg-gray-800 rounded-xl overflow-hidden shadow-2xl border-2 border-gray-700 transition-all duration-300 z-10`}>
                 <video
                   ref={localVideoRef}
@@ -199,6 +232,7 @@ const VideoCallOverlay = () => {
                   </div>
                 )}
               </div>
+              )}
             </div>
 
             {/* Controls */}

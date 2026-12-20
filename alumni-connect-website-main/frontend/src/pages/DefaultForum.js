@@ -56,6 +56,12 @@ const DefaultForum = () => {
   const queryClient = useQueryClient();
   const location = useLocation();
   const [showCreateModal, setShowCreateModal] = useState(false);
+
+  useEffect(() => {
+    if (location.state?.openCreatePost) {
+      setShowCreateModal(true);
+    }
+  }, [location.state]);
   const [showFilters, setShowFilters] = useState(false);
   const [selectedPost, setSelectedPost] = useState(null);
   const [editingPost, setEditingPost] = useState(null);

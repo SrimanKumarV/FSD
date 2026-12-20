@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -16,7 +17,14 @@ const ProjectShowcase = () => {
   const { user } = useAuth();
   const confirm = useConfirm();
   const queryClient = useQueryClient();
+  const location = useLocation();
   const [formModalState, setFormModalState] = useState({ isOpen: false, mode: 'add', project: null });
+
+  useEffect(() => {
+    if (location.state?.openCreateProject) {
+      setFormModalState({ isOpen: true, mode: 'add', project: null });
+    }
+  }, [location.state]);
   const [selectedProject, setSelectedProject] = useState(null);
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState('my-projects');

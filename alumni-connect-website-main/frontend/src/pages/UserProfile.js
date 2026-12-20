@@ -953,7 +953,7 @@ const UserProfile = () => {
 
       {/* ── Network Tab ── */}
       {activeTab === 'network' && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="grid grid-cols-2 gap-3 sm:gap-6">
           {[
             { label: 'Followers', data: connData?.data?.followers },
             { label: 'Following', data: connData?.data?.following },

@@ -24,7 +24,12 @@ import {
   ArrowLeft,
   Ban,
   ShieldOff,
-  UserMinus
+  UserMinus,
+  Users,
+  UserPlus,
+  Pencil,
+  CornerUpLeft,
+  Shield
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
@@ -57,6 +62,9 @@ const Chat = () => {
   const [replyingTo, setReplyingTo] = useState(null);
   const [showChatMenu, setShowChatMenu] = useState(false);
   const [showBlockModal, setShowBlockModal] = useState(false);
+  const [editingMessage, setEditingMessage] = useState(null);
+  const [showGroupModal, setShowGroupModal] = useState(false);
+  const [addParticipantEmails, setAddParticipantEmails] = useState('');
   const typingTimeoutRef = useRef(null);
   
   const emojis = ['😀', '😂', '🥰', '😎', '😭', '🥺', '😡', '👍', '❤️', '🔥', '✨', '🎉', '💡', '🚀', '👀', '💯'];
@@ -318,6 +326,10 @@ const Chat = () => {
     };
 
     const handleMessageUnsent = (data) => {
+      const currentUserId = String(user?._id || user?.id || '');
+      if (data.deletedBy && String(data.deletedBy) !== currentUserId) {
+        toast('A message was deleted', { icon: '🗑️' });
+      }
       queryClient.setQueryData(['chat-messages', otherParticipantId], (oldData) => {
         if (!oldData || !oldData.data) return oldData;
         const messages = oldData.data.messages.map(msg => 
@@ -325,6 +337,40 @@ const Chat = () => {
         );
         return { ...oldData, data: { ...oldData.data, messages } };
       });
+      queryClient.invalidateQueries(['user-chats']);
+    };
+
+    const handleMessageEdited = (data) => {
+      const currentUserId = String(user?._id || user?.id || '');
+      if (data.senderId && String(data.senderId) !== currentUserId) {
+        toast('A message was edited', { icon: '✏️' });
+      }
+      queryClient.setQueryData(['chat-messages', otherParticipantId], (oldData) => {
+        if (!oldData || !oldData.data) return oldData;
+        const messages = oldData.data.messages.map(msg =>
+          msg._id === data.messageId
+            ? { ...msg, content: data.content, metadata: { ...msg.metadata, ...data.metadata, isEdited: true } }
+            : msg
+        );
+        return { ...oldData, data: { ...oldData.data, messages } };
+      });
+      queryClient.invalidateQueries(['user-chats']);
+    };
+
+    const handleGroupUpdated = (data) => {
+      if (data?.group && selectedChat?.isGroup && String(selectedChat.group?._id) === String(data.group._id)) {
+        setSelectedChat(prev => prev ? { ...prev, group: data.group } : prev);
+      }
+      queryClient.invalidateQueries(['user-chats']);
+    };
+
+    const handleGroupRemoved = (data) => {
+      if (selectedChat?.isGroup && String(selectedChat.group?._id) === String(data?.groupId)) {
+        setSelectedChat(null);
+        setShowGroupModal(false);
+        toast('You were removed from the group');
+      }
+      queryClient.invalidateQueries(['user-chats']);
     };
 
     socket.on('message:received', handleMessageReceived);
@@ -333,6 +379,9 @@ const Chat = () => {
     socket.on('typing:stop', handleTypingStop);
     socket.on('message:reacted', handleMessageReacted);
     socket.on('message:unsent', handleMessageUnsent);
+    socket.on('message:edited', handleMessageEdited);
+    socket.on('group:updated', handleGroupUpdated);
+    socket.on('group:removed', handleGroupRemoved);
 
     return () => {
       socket.off('message:received', handleMessageReceived);
@@ -341,8 +390,11 @@ const Chat = () => {
       socket.off('typing:stop', handleTypingStop);
       socket.off('message:reacted', handleMessageReacted);
       socket.off('message:unsent', handleMessageUnsent);
+      socket.off('message:edited', handleMessageEdited);
+      socket.off('group:updated', handleGroupUpdated);
+      socket.off('group:removed', handleGroupRemoved);
     };
-  }, [socket, isConnected, otherParticipantId, queryClient]);
+  }, [socket, isConnected, otherParticipantId, queryClient, selectedChat, user]);
 
   // Auto-scroll to bottom when new messages arrive
   useEffect(() => {
@@ -353,6 +405,30 @@ const Chat = () => {
 
   const handleSendMessage = (e) => {
     e.preventDefault();
+    if (editingMessage) {
+      const trimmed = message.trim();
+      if (!trimmed) return;
+      api.put(`/messages/${editingMessage._id}`, { content: trimmed })
+        .then((res) => {
+          const updated = res.data?.message;
+          queryClient.setQueryData(['chat-messages', otherParticipantId], (oldData) => {
+            if (!oldData || !oldData.data) return oldData;
+            const messages = (oldData.data.messages || []).map(msg =>
+              msg._id === editingMessage._id
+                ? { ...msg, content: updated?.content || trimmed, metadata: { ...msg.metadata, ...(updated?.metadata || {}), isEdited: true } }
+                : msg
+            );
+            return { ...oldData, data: { ...oldData.data, messages } };
+          });
+          setEditingMessage(null);
+          setMessage('');
+          toast.success('Message edited');
+        })
+        .catch((err) => {
+          toast.error(err.response?.data?.message || 'Could not edit message');
+        });
+      return;
+    }
     if ((!message.trim() && !attachment) || !selectedChat || !otherParticipantId) return;
 
     const payload = {
@@ -712,10 +788,10 @@ const Chat = () => {
               </div>
               
               <div className="flex items-center space-x-2 relative">
-                {!selectedChat.isGlobal && !isChatBlocked && (
+                {!selectedChat.isGlobal && !selectedChat.isGroup && !isChatBlocked && (
                   <>
                     <button 
-                      onClick={() => startCall(otherParticipantId, false)}
+                      onClick={() => startCall(otherParticipantId, false, otherParticipant?.name)}
                       disabled={isCalling || callStatus !== 'idle'}
                       className="p-2 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 rounded-xl transition-all disabled:opacity-50"
                       title="Start Voice Call"
@@ -723,7 +799,7 @@ const Chat = () => {
                       <Phone className="w-5 h-5" />
                     </button>
                     <button 
-                      onClick={() => startCall(otherParticipantId, true)}
+                      onClick={() => startCall(otherParticipantId, true, otherParticipant?.name)}
                       disabled={isCalling || callStatus !== 'idle'}
                       className="p-2 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 rounded-xl transition-all disabled:opacity-50"
                       title="Start Video Call"
@@ -731,6 +807,17 @@ const Chat = () => {
                       <Video className="w-5 h-5" />
                     </button>
                   </>
+                )}
+                {selectedChat.isGroup && selectedChat.group && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGroupModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-800 hover:bg-primary-50 hover:text-primary-600 dark:hover:bg-primary-900/20 rounded-xl transition-all"
+                    title="Group Participants & Admin Controls"
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>{selectedChat.group.members?.length || 0}</span>
+                  </button>
                 )}
                 {!selectedChat.isGlobal && !selectedChat.isGroup && otherParticipant && (
                   <div className="relative">
@@ -828,9 +915,30 @@ const Chat = () => {
                         isOwn={isOwn}
                         user={user}
                         isLastMessage={isLastMessage}
-                        onReply={() => setReplyingTo(msg)}
-                        onReact={(emoji) => socket.emit('message:react', { messageId: msg._id, emoji })}
-                        onUnsend={() => socket.emit('message:unsend', { messageId: msg._id })}
+                        onReply={() => {
+                          setEditingMessage(null);
+                          setReplyingTo(msg);
+                        }}
+                        onEdit={() => {
+                          setReplyingTo(null);
+                          setEditingMessage(msg);
+                          setMessage(msg.content || '');
+                        }}
+                        onReact={(emoji) => socket?.emit('message:react', { messageId: msg._id, emoji })}
+                        onUnsend={() => {
+                          api.delete(`/messages/${msg._id}`)
+                            .then(() => {
+                              queryClient.setQueryData(['chat-messages', otherParticipantId], (oldData) => {
+                                if (!oldData || !oldData.data) return oldData;
+                                const messages = (oldData.data.messages || []).map(m =>
+                                  m._id === msg._id ? { ...m, metadata: { ...m.metadata, isDeleted: true } } : m
+                                );
+                                return { ...oldData, data: { ...oldData.data, messages } };
+                              });
+                              toast.success('Message deleted');
+                            })
+                            .catch((err) => toast.error(err.response?.data?.message || 'Failed to delete message'));
+                        }}
                       />
                     </React.Fragment>
                   );
@@ -932,6 +1040,26 @@ const Chat = () => {
                   </div>
                 </div>
               )}
+              {/* Editing Banner */}
+              {editingMessage && (
+                <div className="mb-2 p-2.5 bg-amber-50 dark:bg-amber-900/20 border-l-4 border-amber-500 rounded-lg flex justify-between items-center text-sm">
+                  <div className="truncate pr-4">
+                    <span className="font-bold text-amber-700 dark:text-amber-400 mr-2">Editing message:</span>
+                    <span className="text-gray-700 dark:text-gray-300 truncate">{editingMessage.content}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMessage(null);
+                      setMessage('');
+                    }}
+                    className="p-1 hover:bg-amber-100 dark:hover:bg-amber-900/40 rounded-full text-gray-500"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
               <form onSubmit={handleSendMessage} className="flex items-center space-x-2">
                 <input 
                   type="file" 
@@ -1025,14 +1153,133 @@ const Chat = () => {
         onClose={() => setShowBlockModal(false)}
         onConfirm={() => otherParticipant && blockUserMutation.mutate(otherParticipant._id || otherParticipant.id)}
       />
+
+      {/* WhatsApp-Style Group Info & Admin Participant Modal */}
+      {showGroupModal && selectedChat?.isGroup && selectedChat?.group && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 dark:border-gray-700 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                  <Users className="w-5 h-5 text-primary-500" />
+                  {selectedChat.group.name}
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  {selectedChat.group.members?.length || 0} participants
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGroupModal(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {String(selectedChat.group.admin?._id || selectedChat.group.admin) === String(user?._id || user?.id) && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const emails = addParticipantEmails.split(',').map(s => s.trim()).filter(Boolean);
+                  if (!emails.length) return;
+                  api.post(`/messages/group/${selectedChat.group._id}/participants`, { emails })
+                    .then((res) => {
+                      if (res.data?.group) {
+                        setSelectedChat(prev => prev ? { ...prev, group: res.data.group } : prev);
+                      }
+                      setAddParticipantEmails('');
+                      queryClient.invalidateQueries(['user-chats']);
+                      toast.success('Participant(s) added to group');
+                    })
+                    .catch((err) => toast.error(err.response?.data?.message || 'Failed to add participant'));
+                }}
+                className="mb-4 pb-4 border-b border-gray-200 dark:border-gray-700"
+              >
+                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
+                  Add Participants (Group Admin)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={addParticipantEmails}
+                    onChange={(e) => setAddParticipantEmails(e.target.value)}
+                    placeholder="user1@college.edu, user2@..."
+                    className="flex-1 px-3 py-2 text-sm rounded-xl border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1"
+                  >
+                    <UserPlus className="w-4 h-4" /> Add
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+              {(selectedChat.group.members || []).map((member) => {
+                const memberId = String(member._id || member);
+                const adminId = String(selectedChat.group.admin?._id || selectedChat.group.admin);
+                const isGroupAdmin = memberId === adminId;
+                const amIGroupAdmin = adminId === String(user?._id || user?.id);
+                return (
+                  <div key={memberId} className="flex items-center justify-between p-2.5 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-100 dark:border-gray-700">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <UserAvatar src={member.photo} name={member.name || 'Member'} className="w-9 h-9 flex-shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">
+                          {member.name || member.email || 'Member'}
+                        </p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 truncate capitalize">
+                          {member.role || 'member'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      {isGroupAdmin ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                          <Shield className="w-3 h-3" /> Admin
+                        </span>
+                      ) : amIGroupAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            api.delete(`/messages/group/${selectedChat.group._id}/participants/${memberId}`)
+                              .then((res) => {
+                                if (res.data?.group) {
+                                  setSelectedChat(prev => prev ? { ...prev, group: res.data.group } : prev);
+                                }
+                                queryClient.invalidateQueries(['user-chats']);
+                                toast.success('Participant removed');
+                              })
+                              .catch((err) => toast.error(err.response?.data?.message || 'Failed to remove participant'));
+                          }}
+                          className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors"
+                        >
+                          Remove
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
 
 // Message Bubble Component (Instagram Style)
-const MessageBubble = ({ message, isOwn, user, isLastMessage, onReply, onReact, onUnsend }) => {
+const MessageBubble = ({ message, isOwn, user, isLastMessage, onReply, onEdit, onReact, onUnsend }) => {
   const [showOptions, setShowOptions] = useState(false);
   const [lastTap, setLastTap] = useState(0);
+  const canEditWithinWindow = isOwn &&
+    !message.metadata?.isDeleted &&
+    message.messageType !== 'call-log' &&
+    (Date.now() - new Date(message.createdAt).getTime() <= 15 * 60 * 1000);
 
   const getMessageTime = (timestamp) => {
     const messageTime = new Date(timestamp);
@@ -1054,9 +1301,9 @@ const MessageBubble = ({ message, isOwn, user, isLastMessage, onReply, onReact, 
 
   if (message.metadata?.isDeleted) {
     return (
-      <div className={`flex ${isOwn ? 'justify-end' : 'justify-start'}`}>
-        <div className="px-4 py-2 rounded-2xl border border-gray-200 dark:border-gray-700 bg-transparent text-gray-500 dark:text-gray-500 italic text-sm">
-          This message was unsent.
+      <div className={`flex ${isOwn ? 'justify-end' : 'justify-start'} mb-3`}>
+        <div className="px-4 py-2 rounded-2xl border border-gray-200 dark:border-gray-700 bg-transparent text-gray-500 dark:text-gray-400 italic text-sm">
+          This message was deleted.
         </div>
       </div>
     );
@@ -1086,13 +1333,22 @@ const MessageBubble = ({ message, isOwn, user, isLastMessage, onReply, onReact, 
               className="p-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-full text-gray-500 transition-colors shadow-sm"
               title="Reply"
             >
-              <Edit className="w-4 h-4" />
+              <CornerUpLeft className="w-4 h-4" />
             </button>
+            {canEditWithinWindow && (
+              <button
+                onClick={onEdit}
+                className="p-2 bg-gray-100 dark:bg-gray-800 hover:bg-amber-100 dark:hover:bg-amber-900/30 rounded-full text-gray-500 hover:text-amber-600 transition-colors shadow-sm"
+                title="Edit (within 15 min)"
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
+            )}
             {isOwn && (
               <button 
                 onClick={onUnsend}
                 className="p-2 bg-gray-100 dark:bg-gray-800 hover:bg-red-100 dark:hover:bg-red-900/30 rounded-full text-gray-500 hover:text-red-500 transition-colors shadow-sm"
-                title="Unsend"
+                title="Delete message"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -1187,7 +1443,10 @@ const MessageBubble = ({ message, isOwn, user, isLastMessage, onReply, onReact, 
           )}
 
           {/* Timestamp - float right bottom */}
-          <div className={`float-right -mt-2 -mr-1 ml-2 text-[10px] flex items-center space-x-0.5 ${isOwn ? 'text-primary-100/80' : 'text-gray-500/80 dark:text-gray-400/80'}`}>
+          <div className={`float-right -mt-2 -mr-1 ml-2 text-[10px] flex items-center space-x-1 ${isOwn ? 'text-primary-100/80' : 'text-gray-500/80 dark:text-gray-400/80'}`}>
+            {message.metadata?.isEdited && (
+              <span className="mt-2 italic opacity-85">(edited)</span>
+            )}
             <span className="mt-2">{getMessageTime(message.createdAt)}</span>
             {isOwn && !message._id.toString().startsWith('temp_') && (
               <span className="ml-0.5 mt-2">

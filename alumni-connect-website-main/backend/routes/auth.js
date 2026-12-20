@@ -217,17 +217,35 @@ router.post('/forgot-password', passwordResetLimiter, [
   }
 });
 
-router.post('/reset-password', otpVerifyLimiter, [
+router.post('/verify-reset-otp', otpVerifyLimiter, [
   body('email', 'Valid email is required').isEmail().normalizeEmail(),
-  body('otp', 'OTP is required').exists(),
-  body('newPassword', 'New password must be at least 6 characters').isLength({ min: 6 })
+  body('otp', 'OTP is required').isLength({ min: 6, max: 6 })
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
-    const { email, otp, newPassword } = req.body;
-    const result = await authService.resetPassword(email, otp, newPassword);
+    const { email, otp } = req.body;
+    const result = await authService.verifyResetOtp(email, otp);
+    res.json({ success: true, ...result });
+  } catch (error) {
+    console.error('Verify reset OTP error:', error);
+    res.status(error.status || 500).json({ message: error.message || 'Server error' });
+  }
+});
+
+router.post('/reset-password', otpVerifyLimiter, [
+  body('email', 'Valid email is required').isEmail().normalizeEmail(),
+  body('otp', 'OTP is required').exists(),
+  body('newPassword', 'New password must be at least 6 characters').isLength({ min: 6 }),
+  body('confirmPassword').optional().isString()
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+    const { email, otp, newPassword, confirmPassword } = req.body;
+    const result = await authService.resetPassword(email, otp, newPassword, confirmPassword);
     res.json({ success: true, ...result });
   } catch (error) {
     console.error('Reset password error:', error);

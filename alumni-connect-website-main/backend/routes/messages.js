@@ -21,6 +21,27 @@ const canAccessMessage = async (userId, message) => {
   return String(message.sender) === String(userId) || String(message.receiver) === String(userId);
 };
 
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
+
+const emitToMessageParticipants = async (req, message, event, payload) => {
+  const io = req.app.get('io');
+  if (!io || !message) return;
+  if (message.isGlobal) {
+    io.emit(event, payload);
+    return;
+  }
+  if (message.groupId) {
+    const group = await ChatGroupModel.findById(message.groupId).select('admin members');
+    if (group) {
+      const targets = new Set([String(group.admin), ...group.members.map((m) => String(m))]);
+      targets.forEach((uid) => io.to(uid).emit(event, payload));
+    }
+    return;
+  }
+  if (message.receiver) io.to(String(message.receiver)).emit(event, payload);
+  if (message.sender) io.to(String(message.sender)).emit(event, payload);
+};
+
 router.get('/global', protect, async (req, res) => {
   try {
     const { page = 1, limit = 50 } = req.query;
@@ -171,6 +192,109 @@ router.post('/group', protect, [
     res.status(201).json({ group });
   } catch (error) {
     console.error('Error creating group:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @desc    Add participants to a group (Group Admin only)
+// @route   POST /api/messages/group/:groupId/participants
+// @access  Private (Group Admin)
+router.post('/group/:groupId/participants', protect, async (req, res) => {
+  try {
+    const groupId = String(req.params.groupId);
+    const group = await ChatGroup.findById(groupId);
+    if (!group) {
+      return res.status(404).json({ message: 'Group not found' });
+    }
+    if (String(group.admin) !== String(req.user.id)) {
+      return res.status(403).json({ message: 'Only the group admin can add participants' });
+    }
+
+    const emails = Array.isArray(req.body.emails)
+      ? req.body.emails.map((e) => String(e).trim().toLowerCase()).filter(Boolean)
+      : [];
+    const userIds = Array.isArray(req.body.userIds)
+      ? req.body.userIds.map((id) => String(id).trim()).filter(Boolean)
+      : [];
+
+    if (emails.length === 0 && userIds.length === 0) {
+      return res.status(400).json({ message: 'Provide at least one email or user ID' });
+    }
+
+    const usersToAdd = await User.find({
+      $or: [
+        ...(emails.length > 0 ? [{ email: { $in: emails } }] : []),
+        ...(userIds.length > 0 ? [{ _id: { $in: userIds } }] : [])
+      ]
+    }).select('_id');
+
+    if (usersToAdd.length === 0) {
+      return res.status(404).json({ message: 'No matching users found' });
+    }
+
+    const existingIds = new Set(group.members.map((m) => String(m)));
+    usersToAdd.forEach((u) => {
+      if (!existingIds.has(String(u._id))) {
+        group.members.push(u._id);
+        existingIds.add(String(u._id));
+      }
+    });
+
+    await group.save();
+    await group.populate('members', 'name photo email role');
+    await group.populate('admin', 'name photo email role');
+
+    const io = req.app.get('io');
+    if (io) {
+      group.members.forEach((m) => {
+        io.to(String(m._id || m)).emit('group:updated', { group });
+      });
+    }
+
+    res.json({ group });
+  } catch (error) {
+    console.error('Error adding group participants:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @desc    Remove a participant from a group (Group Admin or self leave)
+// @route   DELETE /api/messages/group/:groupId/participants/:memberId
+// @access  Private (Group Admin or self)
+router.delete('/group/:groupId/participants/:memberId', protect, async (req, res) => {
+  try {
+    const groupId = String(req.params.groupId);
+    const memberId = String(req.params.memberId);
+    const group = await ChatGroup.findById(groupId);
+    if (!group) {
+      return res.status(404).json({ message: 'Group not found' });
+    }
+
+    const isAdmin = String(group.admin) === String(req.user.id);
+    const isSelfLeave = String(req.user.id) === memberId;
+    if (!isAdmin && !isSelfLeave) {
+      return res.status(403).json({ message: 'Only the group admin can remove participants' });
+    }
+    if (String(group.admin) === memberId) {
+      return res.status(400).json({ message: 'Group admin cannot be removed from the group' });
+    }
+
+    group.members = group.members.filter((m) => String(m) !== memberId);
+    await group.save();
+    await group.populate('members', 'name photo email role');
+    await group.populate('admin', 'name photo email role');
+
+    const io = req.app.get('io');
+    if (io) {
+      group.members.forEach((m) => {
+        io.to(String(m._id || m)).emit('group:updated', { group });
+      });
+      io.to(memberId).emit('group:removed', { groupId: group._id });
+    }
+
+    res.json({ group });
+  } catch (error) {
+    console.error('Error removing group participant:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -329,10 +453,15 @@ router.get('/conversations', protect, async (req, res) => {
       
       // If it's a group message, handle it
       if (msg.groupId) {
-        const group = await ChatGroup.findById(msg.groupId).select('name avatar members admin');
+        const group = await ChatGroup.findById(msg.groupId)
+          .select('name avatar members admin')
+          .populate('members', 'name photo email role')
+          .populate('admin', 'name photo email role');
         if (!group) return null;
         // Verify user is in group
-        if (!group.members.includes(req.user.id) && group.admin.toString() !== req.user.id) return null;
+        const isMember = group.members.some(m => String(m._id || m) === String(req.user.id)) ||
+          String(group.admin?._id || group.admin) === String(req.user.id);
+        if (!isMember) return null;
         
         return {
           _id: `group_${group._id}`,
@@ -379,9 +508,12 @@ router.get('/conversations', protect, async (req, res) => {
     
     // Also fetch groups that have NO messages yet, and add them
     const emptyGroups = await ChatGroup.find({
-      members: req.user.id,
+      $or: [{ members: req.user.id }, { admin: req.user.id }],
       _id: { $nin: chats.filter(Boolean).filter(c => c.isGroup).map(c => c.group._id) }
-    }).select('name avatar members admin');
+    })
+      .select('name avatar members admin')
+      .populate('members', 'name photo email role')
+      .populate('admin', 'name photo email role');
     
     const emptyChats = emptyGroups.map(group => ({
       _id: `group_${group._id}`,
@@ -484,13 +616,30 @@ router.put('/:id', protect, [
       return res.status(400).json({ message: 'Cannot edit deleted message' });
     }
 
-    await message.editMessage(req.body.content);
+    if (Date.now() - new Date(message.createdAt).getTime() > EDIT_WINDOW_MS) {
+      return res.status(400).json({ message: 'Messages can only be edited within 15 minutes of sending.' });
+    }
+
+    await message.editMessage(req.body.content, req.user.id);
 
     // Populate for response
     await message.populate('sender', 'name photo role');
     await message.populate('receiver', 'name photo role');
 
-    res.json({ message });
+    const msgObj = message.toObject();
+    msgObj.content = Message.decryptMessage(msgObj.content);
+
+    await emitToMessageParticipants(req, message, 'message:edited', {
+      messageId: message._id,
+      content: msgObj.content,
+      metadata: msgObj.metadata,
+      senderId: String(message.sender?._id || message.sender),
+      receiverId: message.receiver ? String(message.receiver._id || message.receiver) : null,
+      groupId: message.groupId ? String(message.groupId) : null,
+      isGlobal: Boolean(message.isGlobal)
+    });
+
+    res.json({ message: msgObj });
   } catch (error) {
     console.error('Error editing message:', error);
     res.status(500).json({ message: 'Server error' });
@@ -515,6 +664,16 @@ router.delete('/:id', protect, async (req, res) => {
     }
 
     await message.deleteMessage(req.user.id);
+
+    await emitToMessageParticipants(req, message, 'message:unsent', {
+      messageId: message._id,
+      senderId: String(message.sender),
+      receiverId: message.receiver ? String(message.receiver) : null,
+      groupId: message.groupId ? String(message.groupId) : null,
+      isGlobal: Boolean(message.isGlobal),
+      deletedBy: String(req.user.id)
+    });
+
     res.json({ message: 'Message deleted successfully' });
   } catch (error) {
     console.error('Error deleting message:', error);

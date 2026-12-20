@@ -785,33 +785,33 @@ const Profile = () => {
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            className="grid grid-cols-1 md:grid-cols-2 gap-8"
+            className="grid grid-cols-2 gap-3 sm:gap-6"
           >
             {/* Followers */}
-            <div>
-              <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-6 flex items-center">
-                <Users className="w-5 h-5 mr-2 text-primary" />
-                Followers ({network.followers.length})
+            <div className="bg-white dark:bg-gray-800/70 rounded-2xl border border-gray-200 dark:border-gray-700 p-3.5 sm:p-5 min-w-0">
+              <h3 className="text-base sm:text-xl font-bold text-gray-900 dark:text-white mb-4 flex items-center">
+                <Users className="w-4 h-4 sm:w-5 sm:h-5 mr-2 text-primary flex-shrink-0" />
+                <span className="truncate">Followers ({network.followers.length})</span>
               </h3>
-              <div className="space-y-4">
+              <div className="space-y-3">
                 {network.followers.length === 0 ? (
-                  <p className="text-gray-500 dark:text-gray-400 italic">No followers yet.</p>
+                  <p className="text-gray-500 dark:text-gray-400 italic text-sm">No followers yet.</p>
                 ) : (
                   network.followers.map(follower => (
-                    <div key={follower._id} className="bg-white dark:bg-gray-800 p-4 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700 flex items-center justify-between">
+                    <div key={follower._id} className="bg-gray-50 dark:bg-gray-800 p-3 rounded-xl border border-gray-100 dark:border-gray-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div
-                        className="flex items-center space-x-4 cursor-pointer hover:opacity-80 transition-opacity flex-1"
+                        className="flex items-center space-x-3 cursor-pointer hover:opacity-80 transition-opacity min-w-0 flex-1"
                         onClick={() => navigate(`/users/${follower._id}`)}
                       >
-                        <UserAvatar src={follower.photo} name={follower.name} className="w-12 h-12 flex-shrink-0" />
-                        <div>
-                          <h4 className="font-semibold text-gray-900 dark:text-white">{follower.name}</h4>
-                          <p className="text-xs text-gray-500 dark:text-gray-400">
+                        <UserAvatar src={follower.photo} name={follower.name} className="w-10 h-10 flex-shrink-0" />
+                        <div className="min-w-0">
+                          <h4 className="font-semibold text-sm text-gray-900 dark:text-white truncate">{follower.name}</h4>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
                             {follower.role === 'student' ? (follower.studentInfo?.course || 'Student') : (follower.alumniInfo?.company || 'Alumni')}
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 flex-shrink-0">
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
                         <button
                           onClick={() => navigate('/chat', { state: { startChatWith: follower.email } })}
                           title="Message"
@@ -821,7 +821,7 @@ const Profile = () => {
                         </button>
                         <button
                           onClick={() => handleRemoveFollower(follower)}
-                          className="px-2.5 py-1.5 text-xs font-semibold bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400 rounded-lg transition-colors"
+                          className="px-2 py-1.5 text-xs font-semibold bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400 rounded-lg transition-colors"
                           title="Remove follower"
                         >
                           Remove
@@ -841,30 +841,30 @@ const Profile = () => {
             </div>
 
             {/* Following */}
-            <div>
-              <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-6 flex items-center">
-                <Users className="w-5 h-5 mr-2 text-primary" />
-                Following ({network.following.length})
+            <div className="bg-white dark:bg-gray-800/70 rounded-2xl border border-gray-200 dark:border-gray-700 p-3.5 sm:p-5 min-w-0">
+              <h3 className="text-base sm:text-xl font-bold text-gray-900 dark:text-white mb-4 flex items-center">
+                <Users className="w-4 h-4 sm:w-5 sm:h-5 mr-2 text-primary flex-shrink-0" />
+                <span className="truncate">Following ({network.following.length})</span>
               </h3>
-              <div className="space-y-4">
+              <div className="space-y-3">
                 {network.following.length === 0 ? (
-                  <p className="text-gray-500 dark:text-gray-400 italic">Not following anyone yet.</p>
+                  <p className="text-gray-500 dark:text-gray-400 italic text-sm">Not following anyone yet.</p>
                 ) : (
                   network.following.map(followingUser => (
-                    <div key={followingUser._id} className="bg-white dark:bg-gray-800 p-4 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700 flex items-center justify-between">
+                    <div key={followingUser._id} className="bg-gray-50 dark:bg-gray-800 p-3 rounded-xl border border-gray-100 dark:border-gray-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div
-                        className="flex items-center space-x-4 cursor-pointer hover:opacity-80 transition-opacity flex-1"
+                        className="flex items-center space-x-3 cursor-pointer hover:opacity-80 transition-opacity min-w-0 flex-1"
                         onClick={() => navigate(`/users/${followingUser._id}`)}
                       >
-                        <UserAvatar src={followingUser.photo} name={followingUser.name} className="w-12 h-12 flex-shrink-0" />
-                        <div>
-                          <h4 className="font-semibold text-gray-900 dark:text-white">{followingUser.name}</h4>
-                          <p className="text-xs text-gray-500 dark:text-gray-400">
+                        <UserAvatar src={followingUser.photo} name={followingUser.name} className="w-10 h-10 flex-shrink-0" />
+                        <div className="min-w-0">
+                          <h4 className="font-semibold text-sm text-gray-900 dark:text-white truncate">{followingUser.name}</h4>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
                             {followingUser.role === 'student' ? (followingUser.studentInfo?.course || 'Student') : (followingUser.alumniInfo?.company || 'Alumni')}
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 flex-shrink-0">
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
                         <button
                           onClick={() => navigate('/chat', { state: { startChatWith: followingUser.email } })}
                           title="Message"
@@ -874,7 +874,7 @@ const Profile = () => {
                         </button>
                         <button
                           onClick={() => handleUnfollowFromProfile(followingUser)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400 rounded-lg transition-colors"
+                          className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-semibold bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400 rounded-lg transition-colors"
                           title="Unfollow user"
                         >
                           <UserMinus className="w-3.5 h-3.5" /> Unfollow
@@ -902,10 +902,19 @@ const Profile = () => {
             animate={{ opacity: 1, y: 0 }}
             className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-6"
           >
-            <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-6 flex items-center">
-              <FileText className="w-5 h-5 mr-2 text-primary" />
-              My Posts
-            </h3>
+            <div className="flex justify-between items-center mb-6">
+              <h3 className="text-xl font-bold text-gray-900 dark:text-white flex items-center">
+                <FileText className="w-5 h-5 mr-2 text-primary" />
+                My Posts
+              </h3>
+              <button
+                type="button"
+                onClick={() => navigate('/forum', { state: { openCreatePost: true } })}
+                className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary-dark transition-colors text-sm font-medium"
+              >
+                Create Post
+              </button>
+            </div>
             
             {loadingPosts ? (
               <div className="flex justify-center py-8">
@@ -931,7 +940,16 @@ const Profile = () => {
                 ))}
               </div>
             ) : (
-              <p className="text-gray-500 dark:text-gray-400 italic text-center py-8">You haven't created any posts yet.</p>
+              <div className="text-center py-8">
+                <p className="text-gray-500 dark:text-gray-400 italic mb-4">You haven't created any posts yet.</p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/forum', { state: { openCreatePost: true } })}
+                  className="px-6 py-2 bg-primary/10 text-primary rounded-lg font-medium hover:bg-primary hover:text-white transition-colors"
+                >
+                  Create Post
+                </button>
+              </div>
             )}
           </motion.div>
         )}
@@ -949,10 +967,11 @@ const Profile = () => {
                 My Projects
               </h3>
               <button
-                onClick={() => navigate('/projects')}
+                type="button"
+                onClick={() => navigate('/projects', { state: { openCreateProject: true } })}
                 className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary-dark transition-colors text-sm font-medium"
               >
-                Add Project
+                Create Project
               </button>
             </div>
             
@@ -986,10 +1005,11 @@ const Profile = () => {
                 <FolderGit2 className="w-12 h-12 text-gray-500 mx-auto mb-4" />
                 <p className="text-gray-500 italic mb-4">You haven't added any projects yet.</p>
                 <button
-                  onClick={() => navigate('/projects')}
+                  type="button"
+                  onClick={() => navigate('/projects', { state: { openCreateProject: true } })}
                   className="px-6 py-2 bg-primary/10 text-primary rounded-lg font-medium hover:bg-primary hover:text-white transition-colors"
                 >
-                  Go to Project Dashboard
+                  Create Project
                 </button>
               </div>
             )}

@@ -473,7 +473,7 @@ const DevPulse = () => {
             {/* Platform Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
               <PlatformSummaryCard 
-                platformKey="github" label="GitHub" icon={GitCommit} color="#e2e8f0" 
+                platformKey="github" label="GitHub" icon={GitCommit} color="#475569"
                 value={stats?.github?.publicRepos ?? '—'} subtitle="Public Repos"
                 isLinked={!!usernames?.github?.username} hasError={stats?.github?.fetchError}
                 onClick={() => setActiveTab('github')}
@@ -1508,18 +1508,21 @@ const DevPulse = () => {
           {PLATFORMS.map(({ key, label, icon: Icon, color }) => {
             const isActive = activeTab === key;
             const hasError = key !== 'overview' && stats?.[key]?.fetchError;
+            const isGithubTab = key === 'github';
             return (
               <button
                 key={key}
                 onClick={() => setActiveTab(key)}
                 className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all border whitespace-nowrap
                   ${isActive
-                    ? 'text-gray-900 dark:text-white border-transparent shadow-lg'
-                    : 'text-gray-500 dark:text-slate-400 border-gray-200 dark:border-slate-700/50 bg-white dark:bg-slate-800/40 hover:text-gray-900 dark:text-white hover:border-slate-600'
+                    ? isGithubTab
+                      ? 'bg-slate-900/10 dark:bg-slate-200/15 border-slate-900/30 dark:border-slate-200/35 text-slate-900 dark:text-slate-100 shadow-lg'
+                      : 'text-gray-900 dark:text-white border-transparent shadow-lg'
+                    : 'text-gray-600 dark:text-slate-400 border-gray-200 dark:border-slate-700/50 bg-white dark:bg-slate-800/40 hover:text-gray-900 dark:hover:text-white hover:border-slate-600'
                   }`}
-                style={isActive ? { background: `${color}25`, borderColor: `${color}50`, color } : {}}
+                style={isActive && !isGithubTab ? { background: `${color}18`, borderColor: `${color}45`, color } : {}}
               >
-                <Icon className="w-4 h-4" style={isActive ? { color } : {}} />
+                <Icon className="w-4 h-4" style={isActive && !isGithubTab ? { color } : {}} />
                 {label}
                 {hasError && <AlertCircle className="w-3 h-3 text-red-400" />}
               </button>

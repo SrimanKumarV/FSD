@@ -16,13 +16,11 @@
 
 ---
 
-## 2. MongoDB Atlas One-Time Index Verification
-- [ ] Inspect `messages` and `chatgroups` indexes in MongoDB Atlas.
-- [ ] If legacy `sender_1_idempotencyKey_1` or `inviteCode_1` were previously created with `sparse: true`, drop them once so Mongoose creates the updated `partialFilterExpression: { <field>: { $type: 'string' } }` indexes:
-  ```js
-  db.messages.dropIndex("sender_1_idempotencyKey_1");
-  db.chatgroups.dropIndex("inviteCode_1");
-  ```
+## 2. MongoDB Atlas One-Time Index Verification — COMPLETE
+- [x] Inspected `messages` and `chatgroups` indexes on MongoDB Atlas database `alumnex-connect` (`SRIMANcluster`).
+- [x] Verified both indexes already exist, are **READY**, and match the Mongoose schemas (`partialFilterExpression: { <field>: { $type: 'string' } }`, `unique: true` — no drop/recreate required):
+  - `messages.sender_1_idempotencyKey_1` (`UNIQUE`, `PARTIAL`, `COMPOUND`, `READY`) matching `backend/models/Message.js`
+  - `chatgroups.inviteCode_1` (`UNIQUE`, `PARTIAL`, `READY`) matching `backend/models/ChatGroup.js`
 
 ---
 

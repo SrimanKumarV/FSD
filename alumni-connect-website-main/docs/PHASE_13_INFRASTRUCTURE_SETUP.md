@@ -84,3 +84,12 @@
    ```
 4. Verify CSP in `render.yaml` and `frontend/public/index.html` already includes `https://*.livekit.cloud` and `wss://*.livekit.cloud` (`connect-src`).
 5. Confirm `GET /api/health` shows `dependencies.livekitSfu.configured === true` and `status === "healthy"`.
+
+---
+
+## 4. MongoDB Atlas Index Verification — COMPLETE (`alumnex-connect` / `SRIMANcluster`)
+
+- **Status:** Verified **COMPLETE** on `alumnex-connect` (`SRIMANcluster`) with **no database changes required**.
+- Both partial unique indexes already exist, are **`READY`**, and match the Mongoose schema definitions:
+  1. `messages.sender_1_idempotencyKey_1` (`UNIQUE`, `PARTIAL`, `COMPOUND`, `READY`) — matches `backend/models/Message.js`: `{ sender: 1, idempotencyKey: 1 }`, `{ unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }`.
+  2. `chatgroups.inviteCode_1` (`UNIQUE`, `PARTIAL`, `READY`) — matches `backend/models/ChatGroup.js`: `{ inviteCode: 1 }`, `{ unique: true, partialFilterExpression: { inviteCode: { $type: 'string' } } }`.

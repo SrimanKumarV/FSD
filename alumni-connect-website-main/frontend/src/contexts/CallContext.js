@@ -12,6 +12,8 @@ export const useCall = () => {
   return ctx;
 };
 
+export const useOptionalCall = () => useContext(CallContext) || {};
+
 const FALLBACK_ICE_SERVERS = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -54,6 +56,14 @@ export const CallProvider = ({ children }) => {
   const [iceState, setIceState] = useState('new');
   const [networkQuality, setNetworkQuality] = useState('good'); // excellent | good | poor
   const [turnMeta, setTurnMeta] = useState({ turnConfigured: false, turnProvider: 'stun-only' });
+  const [callDiagnostics, setCallDiagnostics] = useState({
+    lastCallId: null,
+    lastErrorCode: null,
+    lastErrorMessage: null,
+    lastInitiatedAt: null,
+    lastEndedAt: null,
+    ackTimeoutCount: 0,
+  });
   const [incomingCall, setIncomingCall] = useState(null);
   const [callInfo, setCallInfo] = useState(null);
 
@@ -73,8 +83,10 @@ export const CallProvider = ({ children }) => {
   const wakeLockRef = useRef(null);
   const ringtoneRef = useRef(null);
   const ringTimeoutRef = useRef(null);
+  const callRequestTimeoutRef = useRef(null);
   const disconnectGraceRef = useRef(null);
   const statsIntervalRef = useRef(null);
+  const lastHandledErrorCallIdRef = useRef(null);
 
   const callInfoRef = useRef(null);
   const incomingCallRef = useRef(null);
@@ -95,6 +107,7 @@ export const CallProvider = ({ children }) => {
 
   const clearTimers = () => {
     if (ringTimeoutRef.current) { clearTimeout(ringTimeoutRef.current); ringTimeoutRef.current = null; }
+    if (callRequestTimeoutRef.current) { clearTimeout(callRequestTimeoutRef.current); callRequestTimeoutRef.current = null; }
     if (disconnectGraceRef.current) { clearTimeout(disconnectGraceRef.current); disconnectGraceRef.current = null; }
     if (statsIntervalRef.current) { clearInterval(statsIntervalRef.current); statsIntervalRef.current = null; }
   };
@@ -144,11 +157,15 @@ export const CallProvider = ({ children }) => {
     setIceState('new');
     setNetworkQuality('good');
     setIncomingCall(null);
+    incomingCallRef.current = null;
     setCallInfo(null);
+    callInfoRef.current = null;
     if (terminalState === 'idle') {
       setCallState('idle');
+      callStateRef.current = 'idle';
     } else {
       setCallState(terminalState);
+      callStateRef.current = terminalState;
       setTimeout(() => {
         setCallState(prev => (['ended', 'rejected', 'missed', 'busy', 'failed'].includes(prev) ? 'idle' : prev));
       }, 600);
@@ -591,8 +608,27 @@ export const CallProvider = ({ children }) => {
     };
 
     const handleError = (data) => {
-      notify.error(data.message || 'Call could not be completed.');
-      resetCall('failed');
+      if (data?.callId && lastHandledErrorCallIdRef.current === data.callId) {
+        return;
+      }
+      if (data?.callId) {
+        lastHandledErrorCallIdRef.current = data.callId;
+      }
+      const code = data?.code || null;
+      const msg = data?.message || 'Call could not be completed.';
+      setCallDiagnostics((prev) => ({
+        ...prev,
+        lastErrorCode: code,
+        lastErrorMessage: msg,
+        lastEndedAt: new Date().toISOString(),
+      }));
+      if (code === 'CALL_RECIPIENT_BUSY') {
+        notify.info(msg);
+        resetCall('busy');
+      } else {
+        notify.error(msg);
+        resetCall('failed');
+      }
     };
 
     const handleGroupCallStarted = (data) => {
@@ -737,9 +773,38 @@ export const CallProvider = ({ children }) => {
 
       setLocalStream(stream);
       localStreamRef.current = stream;
-      setCallInfo({ callId, targetId: String(targetId), targetName, targetPhoto, isVideo: resolvedVideo, isInitiator: true });
+      const nextCallInfo = { callId, targetId: String(targetId), targetName, targetPhoto, isVideo: resolvedVideo, isInitiator: true };
+      setCallInfo(nextCallInfo);
+      callInfoRef.current = nextCallInfo;
+      setCallDiagnostics((prev) => ({
+        ...prev,
+        lastCallId: callId,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        lastInitiatedAt: new Date().toISOString(),
+      }));
       setCallState('initiating');
+      callStateRef.current = 'initiating';
       playRingtone();
+
+      let ackSettled = false;
+      callRequestTimeoutRef.current = setTimeout(() => {
+        if (ackSettled) return;
+        ackSettled = true;
+        if (callInfoRef.current?.callId === callId && callStateRef.current === 'initiating') {
+          lastHandledErrorCallIdRef.current = callId;
+          setCallDiagnostics((prev) => ({
+            ...prev,
+            lastErrorCode: 'CALL_ACK_TIMEOUT',
+            lastErrorMessage: 'Call request timed out waiting for signaling acknowledgement.',
+            lastEndedAt: new Date().toISOString(),
+            ackTimeoutCount: (prev.ackTimeoutCount || 0) + 1,
+          }));
+          socket.emit('call:end', { callId, targetId: String(targetId), reason: 'network_error' });
+          notify.error('Call server did not respond in time. Please try again.');
+          resetCall('failed');
+        }
+      }, 10000);
 
       socket.emit('call:request', {
         callId,
@@ -747,8 +812,38 @@ export const CallProvider = ({ children }) => {
         callerName: user?.name || 'Unknown',
         isVideo: resolvedVideo
       }, (ack) => {
-        if (ack && !ack.ok && ack.reason !== 'busy') {
-          // error handler or notification already covers it
+        if (ackSettled) return;
+        ackSettled = true;
+        if (callRequestTimeoutRef.current) {
+          clearTimeout(callRequestTimeoutRef.current);
+          callRequestTimeoutRef.current = null;
+        }
+        if (callInfoRef.current?.callId !== callId) return;
+
+        if (!ack || !ack.ok) {
+          lastHandledErrorCallIdRef.current = callId;
+          const code = ack?.code || null;
+          const reason = ack?.reason || null;
+          const errMessage = ack?.message || (
+            reason === 'busy'
+              ? 'User is currently in another call.'
+              : reason === 'offline'
+                ? 'User is currently offline.'
+                : 'Failed to initiate call.'
+          );
+          setCallDiagnostics((prev) => ({
+            ...prev,
+            lastErrorCode: code || reason || 'CALL_INITIATION_FAILED',
+            lastErrorMessage: errMessage,
+            lastEndedAt: new Date().toISOString(),
+          }));
+          if (reason === 'busy' || code === 'CALL_RECIPIENT_BUSY') {
+            notify.info(errMessage);
+            resetCall('busy');
+          } else {
+            notify.error(errMessage);
+            resetCall('failed');
+          }
         }
       });
 
@@ -1006,6 +1101,7 @@ export const CallProvider = ({ children }) => {
     iceState,
     networkQuality,
     turnMeta,
+    callDiagnostics,
     isCalling: callState !== 'idle',
     incomingCall,
     incomingGroupCall,

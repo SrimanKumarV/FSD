@@ -68,6 +68,7 @@ function createCoordinationManager(options = {}) {
     : (hasLocalRedis ? 'local-redis-fallback' : 'memory-fallback');
 
   const localPresenceFallback = new Map();
+  const localSessions = new Map(); // `${uid}::${sessionId}` -> payload
   const localClaimFallback = new Map();
   let adapterAttached = false;
   let presenceHeartbeatTimer = null;
@@ -76,26 +77,34 @@ function createCoordinationManager(options = {}) {
     connected: false,
     reconnecting: false,
     reconnectAttempts: 0,
+    writeHealthy: null,
+    permissionDenied: false,
     lastConnectedAt: null,
     lastDisconnectedAt: null,
     lastError: parsedUrl.error || (parsedUrl.readOnlyUser
-      ? 'Configured Redis user appears read-only (_ro); Socket.IO pub/sub and locks require read-write credentials'
+      ? 'NOPERM: Configured Redis user appears read-only (_ro); Socket.IO pub/sub and presence writes require read-write credentials'
       : null),
     metrics: {
       locksAcquired: 0,
       locksRejected: 0,
       dedupClaims: 0,
       dedupHits: 0,
-      errors: 0
+      errors: 0,
+      permissionErrors: 0
     },
     adapter: {
       mode: 'in-memory-fallback',
       connected: false,
+      writable: false,
       reconnecting: false,
       lastConnectedAt: null,
       lastError: null
     }
   };
+  if (parsedUrl.readOnlyUser) {
+    state.writeHealthy = false;
+    state.permissionDenied = true;
+  }
 
   let coordClient = null;
   let pubClient = null;
@@ -184,12 +193,52 @@ function createCoordinationManager(options = {}) {
     state.adapter = { ...state.adapter, ...partial };
   }
 
+  function recordRedisWriteError(err, contextLabel = 'Redis write') {
+    const msg = err?.message || `${contextLabel} failed`;
+    state.metrics.errors++;
+    state.lastError = msg;
+    if (/NOPERM|READONLY/i.test(msg)) {
+      state.writeHealthy = false;
+      state.permissionDenied = true;
+      state.metrics.permissionErrors++;
+      state.adapter.writable = false;
+      state.adapter.lastError = msg;
+    }
+  }
+
+  async function verifyWriteCapability() {
+    const client = getActiveRedisClient();
+    if (!sharedConfigured || !isClientReady(client)) {
+      return { ok: false, writable: false, reason: 'client_not_ready' };
+    }
+    if (typeof client.set !== 'function') {
+      return { ok: true, writable: true };
+    }
+    const probeKey = `coord:probe:${instanceId}`;
+    try {
+      await client.set(probeKey, String(Date.now()), { EX: 20 });
+      if (pubClient && isClientReady(pubClient) && typeof pubClient.publish === 'function') {
+        await pubClient.publish(`coord:probe-ch:${instanceId}`, '1');
+        state.adapter.writable = true;
+      } else if (!pubClient) {
+        state.adapter.writable = true;
+      }
+      state.writeHealthy = true;
+      state.permissionDenied = false;
+      return { ok: true, writable: true };
+    } catch (err) {
+      recordRedisWriteError(err, 'verifyWriteCapability');
+      return { ok: false, writable: false, reason: err?.message || 'write_failed' };
+    }
+  }
+
   async function initSocketAdapter(io, createAdapterFn) {
     if (adapterAttached) {
       return {
         connected: Boolean(state.adapter.connected),
+        writable: Boolean(state.adapter.writable && !state.permissionDenied),
         mode: state.adapter.mode,
-        crossInstanceCoordinated: Boolean(sharedConfigured && state.adapter.connected)
+        crossInstanceCoordinated: Boolean(sharedConfigured && state.adapter.connected && state.writeHealthy !== false && !state.permissionDenied)
       };
     }
 
@@ -201,9 +250,10 @@ function createCoordinationManager(options = {}) {
       setAdapterStatus({
         mode: 'in-memory-fallback',
         connected: false,
+        writable: false,
         reconnecting: false
       });
-      return { connected: false, mode: 'in-memory-fallback', crossInstanceCoordinated: false };
+      return { connected: false, writable: false, mode: 'in-memory-fallback', crossInstanceCoordinated: false };
     }
 
     try {
@@ -213,6 +263,11 @@ function createCoordinationManager(options = {}) {
       const markPubSubError = (role) => (err) => {
         const msg = err?.message || `${role} Redis error`;
         state.adapter.connected = false;
+        if (/NOPERM|READONLY/i.test(msg)) {
+          state.writeHealthy = false;
+          state.permissionDenied = true;
+          state.adapter.writable = false;
+        }
         state.adapter.lastError = msg;
         console.warn(`[SocketAdapter:${role}]`, msg);
       };
@@ -224,9 +279,10 @@ function createCoordinationManager(options = {}) {
         if (isClientReady(pubClient) && isClientReady(subClient)) {
           state.adapter.mode = 'redis-adapter';
           state.adapter.connected = true;
+          state.adapter.writable = !state.permissionDenied && state.writeHealthy !== false;
           state.adapter.reconnecting = false;
           state.adapter.lastConnectedAt = new Date().toISOString();
-          state.adapter.lastError = null;
+          if (!state.permissionDenied) state.adapter.lastError = null;
         }
       };
 
@@ -248,49 +304,111 @@ function createCoordinationManager(options = {}) {
 
       io.adapter(createAdapterFn(pubClient, subClient));
       adapterAttached = true;
+
+      let writableOk = !state.permissionDenied;
+      if (sharedConfigured && process.env.NODE_ENV !== 'test') {
+        const probe = await verifyWriteCapability();
+        writableOk = probe.writable;
+      }
+
       setAdapterStatus({
         mode: 'redis-adapter',
         connected: true,
+        writable: writableOk,
         reconnecting: false,
         lastConnectedAt: new Date().toISOString(),
-        lastError: null
+        lastError: writableOk ? null : (state.lastError || 'Redis adapter write/publish unverified')
       });
       console.log(
-        `[SocketAdapter] Connected via ${sharedConfigured ? 'shared SOCKET_REDIS_URL' : 'local REDIS_URL (single-node only)'}`
+        `[SocketAdapter] Attached via ${sharedConfigured ? 'shared SOCKET_REDIS_URL' : 'local REDIS_URL (single-node only)'} | writable=${writableOk}`
       );
       return {
         connected: true,
+        writable: writableOk,
         mode: 'redis-adapter',
-        crossInstanceCoordinated: sharedConfigured
+        crossInstanceCoordinated: Boolean(sharedConfigured && writableOk)
       };
     } catch (err) {
       setAdapterStatus({
         mode: 'in-memory-fallback',
         connected: false,
+        writable: false,
         reconnecting: false,
         lastError: err?.message || 'Redis adapter connection error'
       });
       console.warn('[SocketAdapter] Falling back to in-memory adapter:', err?.message);
-      return { connected: false, mode: 'in-memory-fallback', crossInstanceCoordinated: false, error: err?.message };
+      return { connected: false, writable: false, mode: 'in-memory-fallback', crossInstanceCoordinated: false, error: err?.message };
     }
+  }
+
+  function rankAvailability(status) {
+    if (status === 'in_call') return 3;
+    if (status === 'online') return 2;
+    if (status === 'away') return 1;
+    return 0;
+  }
+
+  function aggregatePresenceEntries(entries) {
+    const now = Date.now();
+    const byUser = new Map();
+
+    for (const parsed of entries) {
+      if (!parsed?.userId) continue;
+      if (parsed.expiresAtMs && parsed.expiresAtMs <= now) continue;
+      const uid = String(parsed.userId);
+      const status = parsed.availability || parsed.status || 'online';
+      const existing = byUser.get(uid);
+      if (!existing) {
+        byUser.set(uid, {
+          userId: uid,
+          userName: parsed.userName,
+          role: parsed.role,
+          status,
+          availability: status,
+          lastSeen: parsed.lastSeen || new Date().toISOString(),
+          activeSessions: 1,
+          expiresAtMs: parsed.expiresAtMs || (now + presenceTtlSeconds * 1000)
+        });
+      } else {
+        existing.activeSessions += 1;
+        if (rankAvailability(status) > rankAvailability(existing.status)) {
+          existing.status = status;
+          existing.availability = status;
+        }
+        if (parsed.lastSeen && (!existing.lastSeen || parsed.lastSeen > existing.lastSeen)) {
+          existing.lastSeen = parsed.lastSeen;
+        }
+        if ((parsed.expiresAtMs || 0) > (existing.expiresAtMs || 0)) {
+          existing.expiresAtMs = parsed.expiresAtMs;
+        }
+      }
+    }
+
+    return Array.from(byUser.values());
   }
 
   function ensurePresenceHeartbeat() {
     if (presenceHeartbeatTimer || skipAutoConnect) return;
     const intervalMs = Math.max(5000, Math.floor((presenceTtlSeconds * 1000) / 3));
     presenceHeartbeatTimer = setInterval(async () => {
-      if (localPresenceFallback.size === 0) return;
+      if (localSessions.size === 0) return;
       const client = getActiveRedisClient();
       if (!isClientReady(client) || typeof client.hSet !== 'function') return;
       const expiresAtMs = Date.now() + presenceTtlSeconds * 1000;
-      for (const [uid, data] of localPresenceFallback.entries()) {
+      for (const [sessionKey, data] of localSessions.entries()) {
+        const refreshed = { ...data, expiresAtMs };
+        localSessions.set(sessionKey, refreshed);
         try {
           await client.hSet(
             INSTANCE_PRESENCE_HASH,
-            `${uid}::${instanceId}`,
-            JSON.stringify({ ...data, instanceId, expiresAtMs })
+            `${data.userId}::${instanceId}::${data.sessionId}`,
+            JSON.stringify(refreshed)
           );
-        } catch { /* ignore transient heartbeat errors */ }
+          if (state.writeHealthy === null) state.writeHealthy = true;
+        } catch (err) {
+          recordRedisWriteError(err, 'presence heartbeat');
+          break;
+        }
       }
     }, intervalMs);
     if (typeof presenceHeartbeatTimer.unref === 'function') {
@@ -298,33 +416,171 @@ function createCoordinationManager(options = {}) {
     }
   }
 
-  async function setActiveUser(userId, userData) {
+  async function setActiveSession(userId, sessionId = 'default', userData = {}) {
     const uid = String(userId);
+    const sid = String(sessionId || 'default');
     const expiresAtMs = Date.now() + presenceTtlSeconds * 1000;
-    const payload = { ...userData, userId: uid, instanceId, expiresAtMs };
+    const availability = userData.availability || userData.status || 'online';
+    const payload = {
+      ...userData,
+      userId: uid,
+      sessionId: sid,
+      instanceId,
+      availability,
+      lastSeen: userData.lastSeen || new Date().toISOString(),
+      expiresAtMs
+    };
+
+    const hadLocalForUser = Array.from(localSessions.values()).some(s => s.userId === uid);
+    localSessions.set(`${uid}::${sid}`, payload);
     localPresenceFallback.set(uid, payload);
     ensurePresenceHeartbeat();
 
     const client = getActiveRedisClient();
+    let hadRemoteForUser = false;
     if (isClientReady(client) && typeof client.hSet === 'function') {
       try {
-        await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}`, JSON.stringify(payload));
-        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...userData, userId: uid }));
+        if (typeof client.hGetAll === 'function') {
+          const all = await client.hGetAll(INSTANCE_PRESENCE_HASH);
+          const now = Date.now();
+          hadRemoteForUser = Object.entries(all || {}).some(([k, raw]) => {
+            if (!k.startsWith(`${uid}::`)) return false;
+            try {
+              const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              return Boolean(p?.expiresAtMs > now);
+            } catch {
+              return false;
+            }
+          });
+        }
+        await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${sid}`, JSON.stringify(payload));
+        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...userData, userId: uid, availability }));
+        state.writeHealthy = true;
       } catch (err) {
-        state.metrics.errors++;
-        state.lastError = err?.message;
+        recordRedisWriteError(err, 'setActiveSession');
       }
     }
+
+    const userPresence = await getUserPresence(uid);
+    return {
+      becameOnline: !hadLocalForUser && !hadRemoteForUser,
+      presence: userPresence || {
+        userId: uid,
+        status: availability,
+        availability,
+        lastSeen: payload.lastSeen,
+        activeSessions: 1
+      }
+    };
   }
 
-  async function removeActiveUser(userId) {
+  async function setActiveUser(userId, userData = {}) {
+    return setActiveSession(userId, userData.sessionId || 'default', userData);
+  }
+
+  async function updateSessionAvailability(userId, sessionId = null, availability = 'online') {
     const uid = String(userId);
-    localPresenceFallback.delete(uid);
+    const explicitSid = sessionId && sessionId !== 'default' ? String(sessionId) : null;
     const client = getActiveRedisClient();
+    const nowIso = new Date().toISOString();
+    const nextExpiry = Date.now() + presenceTtlSeconds * 1000;
+
+    if (!explicitSid) {
+      // Update all existing active sessions for this user without ever creating a phantom 'default' session
+      let updatedAny = false;
+      for (const [key, entry] of localSessions.entries()) {
+        if (entry.userId !== uid) continue;
+        const updated = { ...entry, availability, lastSeen: nowIso, expiresAtMs: nextExpiry };
+        localSessions.set(key, updated);
+        localPresenceFallback.set(uid, updated);
+        updatedAny = true;
+        if (isClientReady(client) && typeof client.hSet === 'function') {
+          try {
+            await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${entry.sessionId}`, JSON.stringify(updated));
+            state.writeHealthy = true;
+          } catch (err) {
+            recordRedisWriteError(err, 'updateSessionAvailability');
+          }
+        }
+      }
+      if (isClientReady(client) && typeof client.hGetAll === 'function' && typeof client.hSet === 'function') {
+        try {
+          const allSessions = await client.hGetAll(INSTANCE_PRESENCE_HASH);
+          const nowMs = Date.now();
+          for (const [field, raw] of Object.entries(allSessions || {})) {
+            if (!field.startsWith(`${uid}::`)) continue;
+            try {
+              const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              if (!parsed || (parsed.expiresAtMs && parsed.expiresAtMs <= nowMs)) continue;
+              const nextParsed = { ...parsed, availability, lastSeen: nowIso, expiresAtMs: nextExpiry };
+              await client.hSet(INSTANCE_PRESENCE_HASH, field, JSON.stringify(nextParsed));
+              updatedAny = true;
+            } catch { /* skip malformed entry */ }
+          }
+          if (updatedAny) state.writeHealthy = true;
+        } catch (err) {
+          recordRedisWriteError(err, 'updateSessionAvailability');
+        }
+      }
+      if (updatedAny && isClientReady(client) && typeof client.hSet === 'function') {
+        const sample = localPresenceFallback.get(uid) || { userId: uid, lastSeen: nowIso };
+        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...sample, status: availability })).catch((err) => {
+          recordRedisWriteError(err, 'updateSessionAvailability');
+        });
+      }
+      return getUserPresence(uid);
+    }
+
+    const sessionKey = `${uid}::${explicitSid}`;
+    const existing = localSessions.get(sessionKey);
+    if (!existing) {
+      // Do not recreate a session after the socket already disconnected
+      return getUserPresence(uid);
+    }
+
+    const updated = {
+      ...existing,
+      userId: uid,
+      sessionId: explicitSid,
+      instanceId,
+      availability,
+      lastSeen: nowIso,
+      expiresAtMs: nextExpiry
+    };
+    localSessions.set(sessionKey, updated);
+    localPresenceFallback.set(uid, updated);
+
+    if (isClientReady(client) && typeof client.hSet === 'function') {
+      try {
+        await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${explicitSid}`, JSON.stringify(updated));
+        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...updated, status: availability }));
+        state.writeHealthy = true;
+      } catch (err) {
+        recordRedisWriteError(err, 'updateSessionAvailability');
+      }
+    }
+    return getUserPresence(uid);
+  }
+
+  async function removeActiveSession(userId, sessionId = 'default') {
+    const uid = String(userId);
+    const sid = String(sessionId || 'default');
+    localSessions.delete(`${uid}::${sid}`);
+
+    const remainingLocal = Array.from(localSessions.values()).filter(s => s.userId === uid);
+    if (remainingLocal.length > 0) {
+      localPresenceFallback.set(uid, remainingLocal[0]);
+    } else {
+      localPresenceFallback.delete(uid);
+    }
+
+    const client = getActiveRedisClient();
+    let remainingRemoteCount = 0;
     if (isClientReady(client) && typeof client.hDel === 'function') {
       try {
-        await client.hDel(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}`);
-        let remainingLiveForUser = false;
+        await client.hDel(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${sid}`);
+        // Also clean any legacy 2-part field format `${uid}::${instanceId}` if present
+        await client.hDel(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}`).catch(() => {});
         if (typeof client.hGetAll === 'function') {
           const allSessions = await client.hGetAll(INSTANCE_PRESENCE_HASH);
           const now = Date.now();
@@ -333,70 +589,97 @@ function createCoordinationManager(options = {}) {
             try {
               const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
               if (parsed?.expiresAtMs && parsed.expiresAtMs > now) {
-                remainingLiveForUser = true;
-                break;
+                remainingRemoteCount++;
+              } else {
+                await client.hDel(INSTANCE_PRESENCE_HASH, field);
               }
-              await client.hDel(INSTANCE_PRESENCE_HASH, field);
             } catch {
               await client.hDel(INSTANCE_PRESENCE_HASH, field);
             }
           }
         }
-        if (!remainingLiveForUser) {
+        if (remainingRemoteCount === 0 && remainingLocal.length === 0) {
           await client.hDel(LEGACY_PRESENCE_HASH, uid);
         }
       } catch (err) {
-        state.metrics.errors++;
-        state.lastError = err?.message;
+        recordRedisWriteError(err, 'removeActiveSession');
       }
     }
+
+    const presence = await getUserPresence(uid);
+    const stillOnline = Boolean(presence) || remainingLocal.length > 0 || remainingRemoteCount > 0;
+    return {
+      stillOnline,
+      remainingSessions: presence?.activeSessions || remainingLocal.length || remainingRemoteCount,
+      presence,
+      lastSeen: new Date().toISOString()
+    };
+  }
+
+  async function removeActiveUser(userId) {
+    return removeActiveSession(userId, 'default');
   }
 
   async function getActiveUsers() {
     const client = getActiveRedisClient();
+    const collected = [];
+    const seenSessionKeys = new Set();
+    let redisReadOk = false;
+
     if (isClientReady(client) && typeof client.hGetAll === 'function') {
       try {
         const instanceSessions = await client.hGetAll(INSTANCE_PRESENCE_HASH);
+        redisReadOk = true;
         const now = Date.now();
-        const deduped = new Map();
 
         for (const [field, raw] of Object.entries(instanceSessions || {})) {
           try {
             const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
             if (!parsed?.userId) continue;
             if (parsed.expiresAtMs && parsed.expiresAtMs <= now) {
-              if (typeof client.hDel === 'function') {
+              if (typeof client.hDel === 'function' && !state.permissionDenied) {
                 client.hDel(INSTANCE_PRESENCE_HASH, field).catch(() => {});
               }
               continue;
             }
-            const uid = String(parsed.userId);
-            const prev = deduped.get(uid);
-            if (!prev || (parsed.expiresAtMs || 0) > (prev.expiresAtMs || 0)) {
-              deduped.set(uid, parsed);
-            }
+            seenSessionKeys.add(`${parsed.userId}::${parsed.sessionId || field}`);
+            collected.push(parsed);
           } catch { /* skip corrupt entry */ }
         }
 
-        if (deduped.size > 0) {
-          return Array.from(deduped.values());
+        if (collected.length === 0 && !state.permissionDenied && state.writeHealthy !== false) {
+          const usersHash = await client.hGetAll(LEGACY_PRESENCE_HASH);
+          Object.values(usersHash || {}).forEach((raw) => {
+            try {
+              const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              if (parsed?.userId) collected.push(parsed);
+            } catch { /* ignore */ }
+          });
         }
-
-        const usersHash = await client.hGetAll(LEGACY_PRESENCE_HASH);
-        return Object.values(usersHash || {}).map((raw) => {
-          try {
-            return typeof raw === 'string' ? JSON.parse(raw) : raw;
-          } catch {
-            return null;
-          }
-        }).filter(Boolean);
       } catch (err) {
-        state.metrics.errors++;
-        state.lastError = err?.message;
+        recordRedisWriteError(err, 'getActiveUsers');
       }
     }
-    const now = Date.now();
-    return Array.from(localPresenceFallback.values()).filter(u => !u.expiresAtMs || u.expiresAtMs > now);
+
+    // If Redis read failed or Redis writes are denied (NOPERM read-only token), include live localSessions
+    if (!redisReadOk || state.writeHealthy === false || state.permissionDenied) {
+      const now = Date.now();
+      for (const s of localSessions.values()) {
+        if (s.expiresAtMs && s.expiresAtMs <= now) continue;
+        const k = `${s.userId}::${s.sessionId || 'default'}`;
+        if (!seenSessionKeys.has(k)) {
+          collected.push(s);
+        }
+      }
+    }
+
+    return aggregatePresenceEntries(collected);
+  }
+
+  async function getUserPresence(userId) {
+    const uid = String(userId);
+    const list = await getActiveUsers();
+    return list.find(u => String(u.userId) === uid) || null;
   }
 
   async function getActiveUsersCount() {
@@ -405,9 +688,8 @@ function createCoordinationManager(options = {}) {
   }
 
   async function isUserActive(userId) {
-    const uid = String(userId);
-    const list = await getActiveUsers();
-    return list.some(u => String(u.userId) === uid);
+    const p = await getUserPresence(userId);
+    return Boolean(p);
   }
 
   function localSetNX(key, value, ttlSeconds) {
@@ -510,18 +792,28 @@ function createCoordinationManager(options = {}) {
         : null;
       return {
         mode,
+        instanceId,
         sharedConfigured: false,
         crossInstanceCoordinated: false,
+        writable: false,
+        permissionDenied: false,
         connected: Boolean(localDiag?.connected),
         status: hasLocalRedis ? (localDiag?.status === 'failing' ? 'degraded' : 'single-node-only') : 'memory-fallback',
         reconnecting: false,
         reconnectAttempts: 0,
         latencyMs: localDiag?.latencyMs ?? null,
         activeUsersCount: localPresenceFallback.size,
+        activeSessionsCount: localSessions.size,
         lastConnectedAt: null,
         lastDisconnectedAt: null,
         lastError: state.lastError,
         metrics: { ...state.metrics },
+        presence: {
+          status: hasLocalRedis ? 'single-node-only' : 'memory-fallback',
+          writable: false,
+          activeUsersCount: localPresenceFallback.size,
+          activeSessionsCount: localSessions.size
+        },
         adapter: {
           ...state.adapter,
           crossInstanceCoordinated: false
@@ -541,7 +833,11 @@ function createCoordinationManager(options = {}) {
         const pong = await coordClient.ping();
         latencyMs = Date.now() - started;
         pingOk = pong === 'PONG' || Boolean(pong);
+        if (pingOk && state.writeHealthy === null && !state.permissionDenied && process.env.NODE_ENV !== 'test') {
+          await verifyWriteCapability();
+        }
         activeUsersCount = await getActiveUsersCount();
+        lastError = state.lastError;
       } catch (err) {
         latencyMs = Date.now() - started;
         lastError = err?.message || 'Coordination Redis ping failed';
@@ -549,25 +845,44 @@ function createCoordinationManager(options = {}) {
       }
     }
 
-    const adapterConnected = Boolean(state.adapter.connected && pingOk);
+    const writable = !state.permissionDenied && state.writeHealthy !== false;
+    const adapterConnected = Boolean(state.adapter.connected && pingOk && writable);
+    const crossInstanceCoordinated = Boolean(pingOk && adapterConnected && writable);
+    const computedStatus = !pingOk
+      ? 'failing'
+      : (state.permissionDenied || !writable
+          ? 'failing'
+          : (adapterConnected ? 'healthy' : 'degraded'));
+
     return {
       mode: 'shared-redis',
+      instanceId,
       sharedConfigured: true,
-      crossInstanceCoordinated: pingOk && adapterConnected,
+      crossInstanceCoordinated,
+      writable,
+      permissionDenied: state.permissionDenied,
       connected: pingOk,
-      status: pingOk ? (adapterConnected ? 'healthy' : 'degraded') : 'failing',
+      status: computedStatus,
       reconnecting: state.reconnecting,
       reconnectAttempts: state.reconnectAttempts,
       latencyMs,
       activeUsersCount,
+      activeSessionsCount: localSessions.size,
       lastConnectedAt: state.lastConnectedAt,
       lastDisconnectedAt: state.lastDisconnectedAt,
       lastError,
       metrics: { ...state.metrics },
+      presence: {
+        status: computedStatus,
+        writable,
+        activeUsersCount,
+        activeSessionsCount: localSessions.size
+      },
       adapter: {
         ...state.adapter,
         connected: adapterConnected,
-        crossInstanceCoordinated: adapterConnected
+        writable,
+        crossInstanceCoordinated
       }
     };
   }
@@ -590,14 +905,21 @@ function createCoordinationManager(options = {}) {
 
   return {
     mode,
+    instanceId,
     sharedConfigured,
-    isCrossInstanceCoordinated: () => Boolean(sharedConfigured && isClientReady(coordClient) && state.adapter.connected),
+    isWritable: () => !state.permissionDenied && state.writeHealthy !== false,
+    isCrossInstanceCoordinated: () => Boolean(sharedConfigured && isClientReady(coordClient) && state.adapter.connected && state.writeHealthy !== false && !state.permissionDenied),
     isReady: () => isClientReady(getActiveRedisClient()),
     getClient: getActiveRedisClient,
+    verifyWriteCapability,
     initSocketAdapter,
     setAdapterStatus,
+    setActiveSession,
     setActiveUser,
+    updateSessionAvailability,
+    removeActiveSession,
     removeActiveUser,
+    getUserPresence,
     getActiveUsers,
     getActiveUsersCount,
     isUserActive,

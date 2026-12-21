@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '../../utils/api';
+import { useSocket } from '../../contexts/SocketContext';
+import { resolvePresenceInfo, getPresenceMeta } from '../../utils/presence';
 import UserAvatar from '../UserAvatar';
 import { getSafeExternalUrl } from '../../utils/safeUrl';
 
@@ -18,6 +20,7 @@ export const GroupAdminDrawerModal = ({
   onGroupUpdated,
   onStartGroupCall
 }) => {
+  const { onlineUsersMap, getUserPresence } = useSocket();
   const [tab, setTab] = useState('members'); // members | settings | media
   const [addEmails, setAddEmails] = useState('');
   const [editName, setEditName] = useState(group?.name || '');
@@ -180,14 +183,26 @@ export const GroupAdminDrawerModal = ({
               const isCreator = memberId === primaryAdminId;
               const isCoAdmin = coAdminIds.has(memberId);
               const isMemberAdmin = isCreator || isCoAdmin;
+              const memberPresence = getPresenceMeta(resolvePresenceInfo(member, { getUserPresence, onlineUsersMap }));
 
               return (
                 <div key={memberId} className="flex items-center justify-between p-2.5 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-100 dark:border-gray-700 gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <UserAvatar src={member.photo} name={member.name || 'Member'} className="w-9 h-9 flex-shrink-0" />
+                    <div className="relative flex-shrink-0">
+                      <UserAvatar src={member.photo} name={member.name || 'Member'} className="w-9 h-9 flex-shrink-0" />
+                      {memberPresence.isOnline && (
+                        <span
+                          className={`absolute bottom-0 right-0 w-2.5 h-2.5 ${memberPresence.dotClass} border-2 border-white dark:border-gray-900 rounded-full`}
+                          title={memberPresence.label}
+                        />
+                      )}
+                    </div>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">
                         {member.name || member.email || 'Member'}
+                      </p>
+                      <p className={`text-[11px] font-medium ${memberPresence.textClass}`}>
+                        {memberPresence.label}
                       </p>
                       <p className="text-xs text-gray-500 dark:text-gray-400 truncate capitalize">
                         {member.role || 'member'}

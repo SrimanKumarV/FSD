@@ -5,12 +5,13 @@ import { toast } from 'react-hot-toast';
 import { api } from '../../utils/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSocket } from '../../contexts/SocketContext';
+import { resolvePresenceInfo, getPresenceMeta } from '../../utils/presence';
 import UserAvatar from '../../components/UserAvatar';
 import BlockUserModal from '../../components/BlockUserModal';
 
 const StitchNetwork = () => {
   const { user: currentUser } = useAuth();
-  const { onlineUsersMap } = useSocket();
+  const { onlineUsersMap, getUserPresence } = useSocket();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchQuery, setSearchQuery] = useState('');
@@ -197,9 +198,15 @@ const StitchNetwork = () => {
                 <div className="flex items-start justify-between mb-4">
                   <div className="relative">
                     <UserAvatar src={user.photo} name={user.name} className="w-16 h-16 rounded-full object-cover border-2 border-surface" />
-                    {onlineUsersMap?.has(user._id) && (
-                      <div className="absolute bottom-0 right-0 w-4 h-4 bg-green-500 border-2 border-surface rounded-full"></div>
-                    )}
+                    {(() => {
+                      const meta = getPresenceMeta(resolvePresenceInfo(user, { getUserPresence, onlineUsersMap }));
+                      return meta.isOnline ? (
+                        <div
+                          className={`absolute bottom-0 right-0 w-4 h-4 ${meta.dotClass} border-2 border-surface rounded-full`}
+                          title={meta.label}
+                        />
+                      ) : null;
+                    })()}
                   </div>
                   <div className="flex gap-1">
                     {user.role === 'alumni' && (

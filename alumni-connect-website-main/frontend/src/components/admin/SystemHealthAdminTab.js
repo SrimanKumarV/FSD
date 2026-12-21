@@ -43,10 +43,14 @@ import {
   Briefcase,
   Building2,
   LayoutGrid,
-  List
+  List,
+  Radio,
+  PhoneCall
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../utils/api';
+import { useOptionalSocket } from '../../contexts/SocketContext';
+import { useOptionalCall } from '../../contexts/CallContext';
 import { formatDistanceToNow, format } from 'date-fns';
 
 const STATUS_META = {
@@ -227,6 +231,15 @@ export const SystemHealthAdminTab = () => {
       }
     }
   );
+
+  const { data: commDiagData, refetch: refetchCommDiag } = useQuery(
+    ['admin-communication-diagnostics'],
+    () => api.get('/admin/communication-diagnostics').then(res => res.data),
+    { refetchInterval: 20000 }
+  );
+
+  const { isConnected: socketConnected, socketDiagnostics } = useOptionalSocket();
+  const { callState, turnMeta, callDiagnostics } = useOptionalCall();
 
   const handleCopy = (text, key) => {
     if (navigator?.clipboard?.writeText) {
@@ -1309,6 +1322,100 @@ export const SystemHealthAdminTab = () => {
           )}
         </AnimatePresence>
       </div>
+
+      {/* ── Communication, Presence & Call Diagnostics (Admin-Only) ───────── */}
+      {commDiagData && (
+        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b101b] p-5 sm:p-6 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Radio className="w-5 h-5 text-indigo-500" />
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Real-Time Communication, Calling &amp; Presence Diagnostics
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Live backend coordination Redis writability, presence registry, WebRTC TURN readiness, and client signaling diagnostics.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => refetchCommDiag()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh Diagnostics
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4">
+              <p className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">
+                Shared Coordination Redis
+              </p>
+              <p className="text-sm font-bold text-slate-900 dark:text-white mt-1 capitalize">
+                {commDiagData.coordinationRedis?.status || 'unknown'}
+                {commDiagData.coordinationRedis?.permissionDenied ? ' (NOPERM Read-Only)' : ''}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Writable: {String(Boolean(commDiagData.coordinationRedis?.writable))} · Adapter: {commDiagData.coordinationRedis?.adapter?.mode || 'unknown'}
+              </p>
+              {commDiagData.coordinationRedis?.lastError && (
+                <p className="text-[11px] text-rose-500 mt-1 truncate" title={commDiagData.coordinationRedis.lastError}>
+                  {commDiagData.coordinationRedis.lastError}
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4">
+              <p className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">
+                Presence Registry
+              </p>
+              <p className="text-sm font-bold text-slate-900 dark:text-white mt-1">
+                {commDiagData.presence?.activeUsersCount ?? commDiagData.coordinationRedis?.activeUsersCount ?? 0} online users
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Local sockets: {commDiagData.callFlowTelemetry?.connectedLocalSockets ?? 0} · Sessions: {commDiagData.coordinationRedis?.activeSessionsCount ?? 0}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                Cross-instance: {commDiagData.coordinationRedis?.crossInstanceCoordinated ? 'Active' : 'Degraded / Local'}
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4">
+              <p className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">
+                WebRTC TURN &amp; LiveKit SFU
+              </p>
+              <p className="text-sm font-bold text-slate-900 dark:text-white mt-1 flex items-center gap-1.5">
+                <PhoneCall className="w-3.5 h-3.5 text-emerald-500" />
+                TURN: {commDiagData.webrtc?.turn?.configured ? commDiagData.webrtc?.turn?.provider : 'STUN-only'}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Group SFU: {commDiagData.webrtc?.livekit?.configured ? 'Configured' : 'Disabled'}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                Call Attempts: {commDiagData.callFlowTelemetry?.callAttempts ?? 0} (Delivered: {commDiagData.callFlowTelemetry?.callDelivered ?? 0})
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4">
+              <p className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">
+                Client Socket &amp; Call Session
+              </p>
+              <p className="text-sm font-bold text-slate-900 dark:text-white mt-1">
+                {socketConnected ? `Connected (${socketDiagnostics?.transport || 'ws'})` : (socketDiagnostics?.status || 'Disconnected')}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Call state: {callState || 'idle'} · TURN: {turnMeta?.turnConfigured ? turnMeta.turnProvider : 'stun-only'}
+              </p>
+              {callDiagnostics?.lastErrorCode && (
+                <p className="text-[11px] text-rose-500 mt-1 truncate" title={callDiagnostics.lastErrorMessage || ''}>
+                  Last error: {callDiagnostics.lastErrorCode}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Error Incidents Section ───────────────────────────────────────── */}
       <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b101b] p-5 sm:p-6 shadow-sm">

@@ -272,10 +272,15 @@ app.get('/api/health', async (req, res) => {
   const callsModule = require('./routes/calls');
   const webrtc = typeof callsModule.getWebRtcReadiness === 'function' ? callsModule.getWebRtcReadiness() : null;
 
-  const multiInstanceCoordinated = Boolean(coordStats?.sharedConfigured && coordStats?.crossInstanceCoordinated);
+  const multiInstanceCoordinated = Boolean(
+    coordStats?.sharedConfigured &&
+    coordStats?.crossInstanceCoordinated &&
+    coordStats?.writable !== false &&
+    !coordStats?.permissionDenied
+  );
   const coordinationDegraded = !mongoHealthy
     || redisStats?.status === 'failing'
-    || (coordStats?.sharedConfigured && coordStats?.status === 'failing')
+    || (coordStats?.sharedConfigured && (coordStats?.status === 'failing' || coordStats?.status === 'degraded' || coordStats?.permissionDenied || coordStats?.writable === false))
     || (process.env.NODE_ENV === 'production' && !multiInstanceCoordinated);
 
   const mem = process.memoryUsage();
@@ -304,6 +309,7 @@ app.get('/api/health', async (req, res) => {
       redis: redisStats,
       coordinationRedis: coordStats,
       socketioAdapter: coordStats?.adapter || null,
+      presence: coordStats?.presence || null,
       webrtcTurn: webrtc?.turn || null,
       livekitSfu: webrtc?.livekit || null,
       webrtcTelemetry: webrtc?.telemetry || null

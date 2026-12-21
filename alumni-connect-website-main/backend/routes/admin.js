@@ -926,6 +926,50 @@ router.post('/fleet-health/probe', [protect, admin], async (req, res) => {
 });
 
 /**
+ * @desc    Get live communication, calling, presence, TURN & LiveKit diagnostics
+ * @route   GET /api/admin/communication-diagnostics
+ * @access  Private (Admin only)
+ */
+router.get('/communication-diagnostics', [protect, admin], async (req, res) => {
+  try {
+    const coordinationRedis = require('../utils/coordinationRedis');
+    const callsModule = require('./calls');
+    const os = require('os');
+
+    const [coordDiag, activeUsers] = await Promise.all([
+      coordinationRedis.getDiagnostics().catch(err => ({ status: 'failing', lastError: err.message })),
+      coordinationRedis.getActiveUsers().catch(() => [])
+    ]);
+
+    const webrtc = typeof callsModule.getWebRtcReadiness === 'function'
+      ? callsModule.getWebRtcReadiness()
+      : null;
+    const io = req.app.get('io');
+    const commStats = typeof io?._getCommunicationStats === 'function' ? io._getCommunicationStats() : null;
+
+    res.json({
+      success: true,
+      timestamp: new Date().toISOString(),
+      instance: process.env.RENDER_SERVICE_NAME || process.env.RENDER_EXTERNAL_URL || os.hostname(),
+      coordinationRedis: coordDiag,
+      presence: {
+        activeUsersCount: activeUsers.length,
+        statuses: activeUsers.reduce((acc, u) => {
+          const st = u.status || u.availability || 'online';
+          acc[st] = (acc[st] || 0) + 1;
+          return acc;
+        }, {})
+      },
+      webrtc,
+      callFlowTelemetry: commStats
+    });
+  } catch (error) {
+    console.error('[Admin] Error fetching communication diagnostics:', error);
+    res.status(500).json({ success: false, message: 'Failed to retrieve communication diagnostics' });
+  }
+});
+
+/**
  * @desc    Get overall System Health and status across all external integrations
  * @route   GET /api/admin/system-health
  * @access  Private (Admin only)

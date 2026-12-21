@@ -474,6 +474,13 @@ api.interceptors.response.use(
               localStorage.setItem('alumnex_auth_user', JSON.stringify(refreshRes.data.user));
             } catch (e) {}
           }
+          try {
+            window.dispatchEvent(
+              new CustomEvent('auth:token-refreshed', {
+                detail: { token: newToken, user: refreshRes.data.user || null },
+              })
+            );
+          } catch (e) {}
           originalRequest.headers = originalRequest.headers || {};
           originalRequest.headers.Authorization = `Bearer ${newToken}`;
         }

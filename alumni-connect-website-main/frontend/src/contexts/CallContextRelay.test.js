@@ -342,4 +342,65 @@ describe('CallContext — Twilio TURN Relay-Only Enforcement & Fail-Closed Behav
     });
     expect(mockSocket.emit).toHaveBeenCalledWith('call:end', { callId: 'c-dup-1', targetId: 'u2', reason: 'ended' });
   });
+
+  test('cleans up media/ringtone and resets callState immediately when call:request ACK returns structured error', async () => {
+    mockSocket.emit.mockImplementation((event, payload, ack) => {
+      if (event === 'call:request' && typeof ack === 'function') {
+        ack({
+          ok: false,
+          code: 'CALL_RECIPIENT_OFFLINE',
+          reason: 'offline',
+          message: 'Recipient is currently offline.',
+        });
+      }
+    });
+
+    render(
+      <CallProvider>
+        <TestHarness onReady={(ctx) => { latestCtx = ctx; }} />
+      </CallProvider>
+    );
+
+    await act(async () => {
+      await latestCtx.startCall('u2', false, 'Bob');
+    });
+
+    expect(notify.error).toHaveBeenCalledWith('Recipient is currently offline.');
+    expect(latestCtx.callDiagnostics?.lastErrorCode).toBe('CALL_RECIPIENT_OFFLINE');
+    expect(latestCtx.localStream).toBeNull();
+    expect(latestCtx.callState).toBe('failed');
+  });
+
+  test('triggers 10s ACK timeout on stalled call:request, emits call:end, and resets call cleanly', async () => {
+    jest.useFakeTimers();
+    try {
+      mockSocket.emit.mockImplementation(() => {});
+
+      render(
+        <CallProvider>
+          <TestHarness onReady={(ctx) => { latestCtx = ctx; }} />
+        </CallProvider>
+      );
+
+      await act(async () => {
+        await latestCtx.startCall('u2', false, 'Bob');
+      });
+      expect(latestCtx.callState).toBe('initiating');
+
+      act(() => {
+        jest.advanceTimersByTime(10050);
+      });
+
+      expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/did not respond in time/i));
+      expect(latestCtx.callDiagnostics?.lastErrorCode).toBe('CALL_ACK_TIMEOUT');
+      expect(latestCtx.callDiagnostics?.ackTimeoutCount).toBe(1);
+      expect(mockSocket.emit).toHaveBeenCalledWith(
+        'call:end',
+        expect.objectContaining({ targetId: 'u2', reason: 'network_error' })
+      );
+      expect(latestCtx.localStream).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

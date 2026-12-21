@@ -116,11 +116,23 @@ export const AuthProvider = ({ children }) => {
     const handleForceLogout = () => {
       dispatch({ type: AUTH_ACTIONS.LOGOUT });
     };
+    const handleTokenRefreshed = (e) => {
+      const nextToken = e?.detail?.token || mobileTokenStore.get();
+      if (!nextToken) return;
+      const nextUser = e?.detail?.user || getSavedUser();
+      dispatch({
+        type: AUTH_ACTIONS.LOGIN_SUCCESS,
+        payload: { user: nextUser, token: nextToken },
+      });
+    };
+
     window.addEventListener('auth:logout', handleForceLogout);
+    window.addEventListener('auth:token-refreshed', handleTokenRefreshed);
 
     return () => {
       controller.abort();
       window.removeEventListener('auth:logout', handleForceLogout);
+      window.removeEventListener('auth:token-refreshed', handleTokenRefreshed);
     };
   }, []);
 

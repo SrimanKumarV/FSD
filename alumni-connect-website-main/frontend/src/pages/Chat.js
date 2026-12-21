@@ -47,6 +47,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { getSafeExternalUrl } from '../utils/safeUrl';
 import { useSocket } from '../contexts/SocketContext';
 import { api } from '../utils/api';
+import { resolvePresenceInfo, getPresenceMeta } from '../utils/presence';
 import { useCall } from '../contexts/CallContext';
 import UserAvatar from '../components/UserAvatar';
 import BlockUserModal from '../components/BlockUserModal';
@@ -95,7 +96,7 @@ const EMOJI_GRID = ['😀', '😂', '🥰', '😎', '😭', '🥺', '😡', '�
 
 const Chat = () => {
   const { user } = useAuth();
-  const { socket, isConnected, onlineUsersMap = new Map(), emitWithAck } = useSocket();
+  const { socket, isConnected, onlineUsersMap = new Map(), getUserPresence, emitWithAck } = useSocket();
   const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
@@ -1041,6 +1042,9 @@ const Chat = () => {
           {filteredChats.length > 0 ? (
             filteredChats.map((chat) => {
               const otherP = chat.participants?.find(p => String(p._id || p.id) !== myId);
+              const otherPresenceMeta = !chat.isGroup
+                ? getPresenceMeta(resolvePresenceInfo(otherP, { getUserPresence, onlineUsersMap }))
+                : null;
               const lastMsg = chat.lastMessage;
               const isUnread = (chat.unreadCount || 0) > 0;
               const isSelected = selectedChat?._id === chat._id;
@@ -1066,8 +1070,11 @@ const Chat = () => {
                       ) : (
                         <UserAvatar src={otherP?.photo} name={otherP?.name} className="w-12 h-12" />
                       )}
-                      {!chat.isGroup && (onlineUsersMap.has(String(otherP?._id || otherP?.id)) || otherP?.isOnline) && (
-                        <div className="absolute bottom-0 right-0 w-3.5 h-3.5 bg-green-500 border-2 border-white dark:border-gray-900 rounded-full"></div>
+                      {!chat.isGroup && otherPresenceMeta?.isOnline && (
+                        <div
+                          className={`absolute bottom-0 right-0 w-3.5 h-3.5 ${otherPresenceMeta.dotClass} border-2 border-white dark:border-gray-900 rounded-full`}
+                          title={otherPresenceMeta.label}
+                        />
                       )}
                     </div>
 
@@ -1139,9 +1146,15 @@ const Chat = () => {
                   ) : (
                     <UserAvatar src={otherParticipant?.photo} name={otherParticipant?.name} className="w-10 h-10" />
                   )}
-                  {!selectedChat.isGroup && (onlineUsersMap.has(otherParticipantId) || otherParticipant?.isOnline) && (
-                    <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-white dark:border-gray-900 rounded-full"></div>
-                  )}
+                  {!selectedChat.isGroup && (() => {
+                    const headerMeta = getPresenceMeta(resolvePresenceInfo(otherParticipant || otherParticipantId, { getUserPresence, onlineUsersMap }));
+                    return headerMeta.isOnline ? (
+                      <div
+                        className={`absolute bottom-0 right-0 w-3 h-3 ${headerMeta.dotClass} border-2 border-white dark:border-gray-900 rounded-full`}
+                        title={headerMeta.label}
+                      />
+                    ) : null;
+                  })()}
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-base sm:text-lg font-bold text-gray-900 dark:text-white truncate">
@@ -1154,11 +1167,10 @@ const Chat = () => {
                       <span className="text-primary-500 font-semibold">Typing...</span>
                     ) : selectedChat.isGroup ? (
                       <span>{activeGroupObj?.members?.length || 0} members</span>
-                    ) : (onlineUsersMap.has(otherParticipantId) || otherParticipant?.isOnline) ? (
-                      <span className="text-green-500">Active now</span>
-                    ) : otherParticipant?.lastSeen ? (
-                      `Last seen ${new Date(otherParticipant.lastSeen).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                    ) : 'Offline'}
+                    ) : (() => {
+                      const headerMeta = getPresenceMeta(resolvePresenceInfo(otherParticipant || otherParticipantId, { getUserPresence, onlineUsersMap }));
+                      return <span className={headerMeta.textClass}>{headerMeta.label}</span>;
+                    })()}
                   </p>
                 </div>
               </div>

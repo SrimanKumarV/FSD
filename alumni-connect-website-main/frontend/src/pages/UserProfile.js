@@ -14,7 +14,9 @@ import {
 import { api } from '../utils/api';
 import { getSafeExternalUrl } from '../utils/safeUrl';
 import { useAuth } from '../contexts/AuthContext';
+import { useOptionalSocket } from '../contexts/SocketContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { resolvePresenceInfo, getPresenceMeta } from '../utils/presence';
 import DefaultAvatar from '../components/DefaultAvatar';
 import BlockUserModal from '../components/BlockUserModal';
 import {
@@ -94,6 +96,7 @@ const ScoreRing = ({ score, max = 1000, isDark = false }) => {
 const UserProfile = () => {
   const { id } = useParams();
   const { user: me } = useAuth();
+  const { onlineUsersMap, getUserPresence } = useOptionalSocket();
   const { isDark } = useTheme();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -370,6 +373,15 @@ const UserProfile = () => {
                   <DefaultAvatar className="w-full h-full" />
                 )}
               </div>
+              {(() => {
+                const profilePresence = getPresenceMeta(resolvePresenceInfo(targetUser, { getUserPresence, onlineUsersMap }));
+                return profilePresence.isOnline ? (
+                  <span
+                    className={`absolute -top-1.5 -right-1.5 w-4 h-4 ${profilePresence.dotClass} border-2 border-white dark:border-slate-900 rounded-full shadow`}
+                    title={profilePresence.label}
+                  />
+                ) : null;
+              })()}
               {hasDevProfile && (
                 <div className="absolute -bottom-2 -right-2 bg-indigo-500 rounded-lg px-2 py-0.5 text-xs font-bold text-white shadow">
                   {alumnexScore}pts
@@ -379,7 +391,18 @@ const UserProfile = () => {
 
             {/* Info */}
             <div className="flex-1 text-center sm:text-left">
-              <h1 className="text-2xl font-black text-slate-900 dark:text-white mb-1">{targetUser.name}</h1>
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-1">
+                <h1 className="text-2xl font-black text-slate-900 dark:text-white">{targetUser.name}</h1>
+                {(() => {
+                  const profilePresence = getPresenceMeta(resolvePresenceInfo(targetUser, { getUserPresence, onlineUsersMap }));
+                  return (
+                    <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full border ${profilePresence.pillClass}`}>
+                      <span className={`w-2 h-2 rounded-full ${profilePresence.dotClass}`} />
+                      {profilePresence.label}
+                    </span>
+                  );
+                })()}
+              </div>
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 text-sm text-slate-500 dark:text-slate-400 mb-3">
                 <span className="capitalize bg-slate-100 dark:bg-white/5 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-white/10">{targetUser.role}</span>
                 

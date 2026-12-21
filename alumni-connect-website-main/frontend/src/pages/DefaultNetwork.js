@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { api } from '../utils/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useSocket } from '../contexts/SocketContext';
+import { resolvePresenceInfo, getPresenceMeta } from '../utils/presence';
 import DefaultAvatar from '../components/DefaultAvatar';
 import UserAvatar from '../components/UserAvatar';
 import BlockUserModal from '../components/BlockUserModal';
@@ -17,7 +18,7 @@ import Tabs from '../components/ui/data-display/Tabs';
 
 const DefaultNetwork = () => {
   const { user: currentUser } = useAuth();
-  const { onlineUsersMap } = useSocket();
+  const { onlineUsersMap, getUserPresence } = useSocket();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchQuery, setSearchQuery] = useState('');
@@ -330,9 +331,15 @@ const DefaultNetwork = () => {
                   <div className="flex items-center space-x-3">
                     <div className="relative">
                       <UserAvatar src={reqUser.photo} name={reqUser.name} className="w-10 h-10 flex-shrink-0" />
-                      {onlineUsersMap?.has(reqUser._id) && (
-                        <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-white rounded-full"></div>
-                      )}
+                      {(() => {
+                        const meta = getPresenceMeta(resolvePresenceInfo(reqUser, { getUserPresence, onlineUsersMap }));
+                        return meta.isOnline ? (
+                          <div
+                            className={`absolute bottom-0 right-0 w-3 h-3 ${meta.dotClass} border-2 border-white rounded-full`}
+                            title={meta.label}
+                          />
+                        ) : null;
+                      })()}
                     </div>
                     <div>
                       <h4 className="font-semibold text-gray-900 dark:text-white truncate max-w-[120px]">{reqUser.name}</h4>
@@ -473,9 +480,15 @@ const DefaultNetwork = () => {
                   <div className="flex items-start space-x-4 mb-4 relative z-10">
                     <div className="relative">
                       <UserAvatar src={user.photo} name={user.name} className="w-16 h-16 flex-shrink-0" />
-                      {onlineUsersMap?.has(user._id) && (
-                        <div className="absolute bottom-0 right-0 w-4 h-4 bg-green-500 border-2 border-white rounded-full"></div>
-                      )}
+                      {(() => {
+                        const meta = getPresenceMeta(resolvePresenceInfo(user, { getUserPresence, onlineUsersMap }));
+                        return meta.isOnline ? (
+                          <div
+                            className={`absolute bottom-0 right-0 w-4 h-4 ${meta.dotClass} border-2 border-white rounded-full`}
+                            title={meta.label}
+                          />
+                        ) : null;
+                      })()}
                     </div>
                     <div className="flex-1 min-w-0">
                       <h3 className="text-lg font-bold text-gray-900 dark:text-white truncate">

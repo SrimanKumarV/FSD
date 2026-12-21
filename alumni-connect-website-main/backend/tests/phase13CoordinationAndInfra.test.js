@@ -440,6 +440,26 @@ describe('Phase 13 — Multi-Instance Redis Coordination, Twilio NTS TURN & Heal
       expect(recoveredDiag.crossInstanceCoordinated).toBe(true);
       expect(recoveredDiag.status).toBe('healthy');
     });
+
+    it('sanitizes wrapped Redis env assignments and prevents startup crash on invalid SOCKET_REDIS_URL', async () => {
+      const { normalizeRedisUrl } = require('../utils/coordinationRedis');
+      const wrapped = normalizeRedisUrl('REDIS_URL="rediss://default_ro:mockpass@example.upstash.io:6379"');
+      expect(wrapped.valid).toBe(true);
+      expect(wrapped.url).toBe('rediss://default_ro:mockpass@example.upstash.io:6379');
+      expect(wrapped.readOnlyUser).toBe(true);
+
+      // Malformed URL must NOT throw during initialization; must report failing state safely
+      const brokenCoord = createCoordinationManager({
+        url: 'not-a-valid-redis-url',
+        skipAutoConnect: true
+      });
+      const diag = await brokenCoord.getDiagnostics();
+      expect(diag.sharedConfigured).toBe(true);
+      expect(diag.connected).toBe(false);
+      expect(diag.crossInstanceCoordinated).toBe(false);
+      expect(diag.status).toBe('failing');
+      expect(diag.lastError).toMatch(/Invalid Redis URL format/i);
+    });
   });
 
   describe('Twilio NTS TURN Integration, Retry/Timeout, Secrecy & Health Diagnostics', () => {

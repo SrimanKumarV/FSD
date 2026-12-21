@@ -10,14 +10,53 @@ const RELEASE_LOCK_LUA = `
   end
 `;
 
+function normalizeRedisUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') {
+    return { url: '', valid: false, readOnlyUser: false, error: null };
+  }
+  let cleaned = rawUrl.trim();
+  if (!cleaned) {
+    return { url: '', valid: false, readOnlyUser: false, error: null };
+  }
+
+  // Strip accidental copy-pasted env assignment wrappers (e.g., REDIS_URL="rediss://...")
+  cleaned = cleaned.replace(/^(?:SOCKET_REDIS_URL|REDIS_URL)\s*=\s*/i, '').trim();
+  if ((cleaned.startsWith('"') && cleaned.endsWith('"')) || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+
+  try {
+    const parsed = new URL(cleaned);
+    if (!['redis:', 'rediss:'].includes(parsed.protocol)) {
+      return {
+        url: '',
+        valid: false,
+        readOnlyUser: false,
+        error: 'Invalid Redis URL protocol (expected redis:// or rediss://)'
+      };
+    }
+    const readOnlyUser = Boolean(parsed.username && parsed.username.toLowerCase().endsWith('_ro'));
+    return { url: cleaned, valid: true, readOnlyUser, error: null };
+  } catch {
+    return {
+      url: '',
+      valid: false,
+      readOnlyUser: false,
+      error: 'Invalid Redis URL format (expected redis:// or rediss:// without wrapping assignment or quotes)'
+    };
+  }
+}
+
 function createCoordinationManager(options = {}) {
-  const configuredUrl = typeof options.url === 'string'
+  const rawConfiguredUrl = typeof options.url === 'string'
     ? options.url.trim()
     : (process.env.SOCKET_REDIS_URL ? process.env.SOCKET_REDIS_URL.trim() : '');
+  const parsedUrl = normalizeRedisUrl(rawConfiguredUrl);
+  const configuredUrl = parsedUrl.valid ? parsedUrl.url : '';
   const fallbackCache = options.fallbackCache || cache;
   const skipAutoConnect = Boolean(options.skipAutoConnect ?? (process.env.NODE_ENV === 'test' && !options.url));
 
-  const sharedConfigured = Boolean(configuredUrl);
+  const sharedConfigured = Boolean(rawConfiguredUrl);
   const hasLocalRedis = Boolean(process.env.NODE_ENV === 'production' || process.env.REDIS_URL);
   const mode = sharedConfigured
     ? 'shared-redis'
@@ -32,7 +71,9 @@ function createCoordinationManager(options = {}) {
     reconnectAttempts: 0,
     lastConnectedAt: null,
     lastDisconnectedAt: null,
-    lastError: null,
+    lastError: parsedUrl.error || (parsedUrl.readOnlyUser
+      ? 'Configured Redis user appears read-only (_ro); Socket.IO pub/sub and locks require read-write credentials'
+      : null),
     metrics: {
       locksAcquired: 0,
       locksRejected: 0,
@@ -53,52 +94,64 @@ function createCoordinationManager(options = {}) {
   let pubClient = null;
   let subClient = null;
 
-  if (sharedConfigured) {
-    coordClient = options.injectedClient || createClient({
-      url: configuredUrl,
-      socket: {
-        reconnectStrategy: (retries) => {
-          state.reconnecting = true;
-          state.reconnectAttempts = retries + 1;
-          return Math.min(5000, Math.max(250, retries * 400));
+  if (sharedConfigured && !parsedUrl.valid && !options.injectedClient) {
+    console.warn(`[CoordinationRedis] Invalid SOCKET_REDIS_URL ignored (safe fallback active): ${parsedUrl.error}`);
+  } else if (sharedConfigured) {
+    if (parsedUrl.readOnlyUser) {
+      console.warn('[CoordinationRedis] WARNING: SOCKET_REDIS_URL uses a read-only (_ro) credential; pub/sub, presence writes, and distributed locks will fail with NOPERM. Use the standard read-write Upstash/Redis URL.');
+    }
+    try {
+      coordClient = options.injectedClient || createClient({
+        url: configuredUrl,
+        socket: {
+          reconnectStrategy: (retries) => {
+            state.reconnecting = true;
+            state.reconnectAttempts = retries + 1;
+            return Math.min(5000, Math.max(250, retries * 400));
+          }
         }
-      }
-    });
-
-    coordClient.on?.('connect', () => {
-      state.reconnecting = false;
-    });
-    coordClient.on?.('ready', () => {
-      state.connected = true;
-      state.reconnecting = false;
-      state.reconnectAttempts = 0;
-      state.lastConnectedAt = new Date().toISOString();
-      state.lastError = null;
-      console.log('[CoordinationRedis] Shared coordination Redis ready');
-    });
-    coordClient.on?.('reconnecting', () => {
-      state.connected = false;
-      state.reconnecting = true;
-      state.lastDisconnectedAt = state.lastDisconnectedAt || new Date().toISOString();
-    });
-    coordClient.on?.('end', () => {
-      state.connected = false;
-      state.reconnecting = false;
-      state.lastDisconnectedAt = new Date().toISOString();
-    });
-    coordClient.on?.('error', (err) => {
-      state.connected = false;
-      state.lastError = err?.message || 'Coordination Redis error';
-      state.metrics.errors++;
-      console.warn('[CoordinationRedis] Client error:', state.lastError);
-    });
-
-    if (!skipAutoConnect && typeof coordClient.connect === 'function' && !coordClient.isOpen && !coordClient.isReady) {
-      coordClient.connect().catch((err) => {
-        state.connected = false;
-        state.lastError = err?.message || 'Initial coordination Redis connect failed';
-        console.warn('[CoordinationRedis] Initial connect failed (using safe local fallback until recovery):', state.lastError);
       });
+
+      coordClient.on?.('connect', () => {
+        state.reconnecting = false;
+      });
+      coordClient.on?.('ready', () => {
+        state.connected = true;
+        state.reconnecting = false;
+        state.reconnectAttempts = 0;
+        state.lastConnectedAt = new Date().toISOString();
+        if (!parsedUrl.readOnlyUser) state.lastError = null;
+        console.log('[CoordinationRedis] Shared coordination Redis ready');
+      });
+      coordClient.on?.('reconnecting', () => {
+        state.connected = false;
+        state.reconnecting = true;
+        state.lastDisconnectedAt = state.lastDisconnectedAt || new Date().toISOString();
+      });
+      coordClient.on?.('end', () => {
+        state.connected = false;
+        state.reconnecting = false;
+        state.lastDisconnectedAt = new Date().toISOString();
+      });
+      coordClient.on?.('error', (err) => {
+        state.connected = false;
+        state.lastError = err?.message || 'Coordination Redis error';
+        state.metrics.errors++;
+        console.warn('[CoordinationRedis] Client error:', state.lastError);
+      });
+
+      if (!skipAutoConnect && typeof coordClient.connect === 'function' && !coordClient.isOpen && !coordClient.isReady) {
+        coordClient.connect().catch((err) => {
+          state.connected = false;
+          state.lastError = err?.message || 'Initial coordination Redis connect failed';
+          console.warn('[CoordinationRedis] Initial connect failed (using safe local fallback until recovery):', state.lastError);
+        });
+      }
+    } catch (initErr) {
+      coordClient = null;
+      state.connected = false;
+      state.lastError = 'Failed to initialize SOCKET_REDIS_URL client safely';
+      console.warn('[CoordinationRedis] Client initialization error (safe fallback active):', initErr?.message || initErr);
     }
   } else {
     console.warn(
@@ -479,3 +532,4 @@ const defaultManager = createCoordinationManager();
 
 module.exports = defaultManager;
 module.exports.createCoordinationManager = createCoordinationManager;
+module.exports.normalizeRedisUrl = normalizeRedisUrl;

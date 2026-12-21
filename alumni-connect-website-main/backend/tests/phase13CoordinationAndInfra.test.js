@@ -2,11 +2,20 @@ const http = require('http');
 const { EventEmitter } = require('events');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
-const axios = require('axios');
+
+const mockTokensCreate = jest.fn();
+const mockTwilioClientFactory = jest.fn(() => ({
+  tokens: {
+    create: mockTokensCreate
+  }
+}));
+jest.mock('twilio', () => mockTwilioClientFactory);
+
 const { Server } = require('socket.io');
 const { createAdapter } = require('@socket.io/redis-adapter');
 const { io: ioClient } = require('../../frontend/node_modules/socket.io-client');
 const { app } = require('../server');
+const callsRouter = require('../routes/calls');
 const socketHandler = require('../socket/socketHandler');
 const { createCoordinationManager } = require('../utils/coordinationRedis');
 const cache = require('../utils/cache');
@@ -159,7 +168,7 @@ function createSharedRedisBroker() {
   return { makeClient, kv, hashes };
 }
 
-describe('Phase 13 — Multi-Instance Redis Coordination, Metered TURN & Health Diagnostics', () => {
+describe('Phase 13 — Multi-Instance Redis Coordination, Twilio NTS TURN & Health Diagnostics', () => {
   let alice;
   let bob;
   let charlie;
@@ -433,32 +442,48 @@ describe('Phase 13 — Multi-Instance Redis Coordination, Metered TURN & Health 
     });
   });
 
-  describe('Metered TURN Integration, Safe Telemetry & Health Diagnostics', () => {
+  describe('Twilio NTS TURN Integration, Retry/Timeout, Secrecy & Health Diagnostics', () => {
     const savedEnv = { ...process.env };
-    let axiosGetSpy;
 
-    afterEach(() => {
-      process.env = { ...savedEnv };
-      if (axiosGetSpy) {
-        axiosGetSpy.mockRestore();
-        axiosGetSpy = null;
-      }
+    beforeEach(async () => {
+      mockTokensCreate.mockReset();
+      mockTwilioClientFactory.mockClear();
+      callsRouter.resetRuntimeCallDiagnostics();
+      await callsRouter.clearIceCache();
+      delete process.env.TURN_SHARED_SECRET;
+      delete process.env.TURN_URLS;
+      delete process.env.TURN_URL;
+      delete process.env.TWILIO_ACCOUNT_SID;
+      delete process.env.TWILIO_API_KEY;
+      delete process.env.TWILIO_API_SECRET;
+      delete process.env.TWILIO_TURN_TTL_SECONDS;
+      delete process.env.TWILIO_TIMEOUT_MS;
+      delete process.env.ICE_CONFIG_RATE_LIMIT_MAX;
     });
 
-    it('enforces auth on /api/calls/ice-config, caches Metered ephemeral credentials without exposing API keys, and handles Metered failures safely', async () => {
+    afterEach(async () => {
+      process.env = { ...savedEnv };
+      callsRouter.resetRuntimeCallDiagnostics();
+      await callsRouter.clearIceCache();
+    });
+
+    it('enforces auth, mints Twilio NTS ephemeral ICE servers with default 1800s TTL, caches strictly below expiry, and never exposes secrets', async () => {
       const unauth = await request(app).get('/api/calls/ice-config');
       expect(unauth.status).toBe(401);
 
-      process.env.METERED_DOMAIN = 'alumnex.metered.live';
-      process.env.METERED_API_KEY = 'metered-secret-key-xyz-999';
-      delete process.env.TURN_SHARED_SECRET;
-      delete process.env.TURN_URLS;
+      const testAcctSid = 'AC11112222333344445555666677778888';
+      const testApiKey = 'SKaaaabbbbccccddddeeeeffff11112222';
+      const testApiSecret = 'twilio-super-secret-mock-value-999';
+      process.env.TWILIO_ACCOUNT_SID = testAcctSid;
+      process.env.TWILIO_API_KEY = testApiKey;
+      process.env.TWILIO_API_SECRET = testApiSecret;
 
-      axiosGetSpy = jest.spyOn(axios, 'get').mockResolvedValueOnce({
-        data: [
-          { urls: 'stun:stun.relay.metered.ca:80' },
-          { urls: 'turn:global.relay.metered.ca:80', username: 'ephemeral-u1', credential: 'ephemeral-c1' },
-          { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username: 'ephemeral-u1', credential: 'ephemeral-c1' }
+      mockTokensCreate.mockResolvedValueOnce({
+        ttl: '1800',
+        iceServers: [
+          { url: 'stun:global.stun.twilio.com:3478', urls: 'stun:global.stun.twilio.com:3478' },
+          { url: 'turn:global.turn.twilio.com:3478?transport=udp', urls: 'turn:global.turn.twilio.com:3478?transport=udp', username: 'twilio-u1', credential: 'twilio-temp-cred-1' },
+          { url: 'turns:global.turn.twilio.com:443?transport=tcp', urls: 'turns:global.turn.twilio.com:443?transport=tcp', username: 'twilio-u1', credential: 'twilio-temp-cred-1' }
         ]
       });
 
@@ -468,31 +493,141 @@ describe('Phase 13 — Multi-Instance Redis Coordination, Metered TURN & Health 
       expect(firstRes.status).toBe(200);
       expect(firstRes.headers['cache-control']).toMatch(/no-store/i);
       expect(firstRes.body.turnConfigured).toBe(true);
-      expect(firstRes.body.turnProvider).toBe('metered-ephemeral-api');
-      expect(firstRes.body.ttlSeconds).toBe(3600);
-      expect(firstRes.body.iceServers.some(s => String(s.urls).startsWith('turns:'))).toBe(true);
-      expect(JSON.stringify(firstRes.body)).not.toContain('metered-secret-key-xyz-999');
+      expect(firstRes.body.turnProvider).toBe('twilio');
+      expect(firstRes.body.turnStatus).toBe('healthy');
+      expect(firstRes.body.ttlSeconds).toBeGreaterThan(1700);
+      expect(firstRes.body.ttlSeconds).toBeLessThanOrEqual(1800);
+      expect(firstRes.body.iceServers.some(s => String(s.urls).startsWith('turn:global.turn.twilio.com'))).toBe(true);
+      expect(firstRes.body.iceServers.some(s => String(s.urls).startsWith('turns:global.turn.twilio.com'))).toBe(true);
 
-      // Second request should hit local cache rather than external Metered API
+      // Verify Twilio SDK initialization arguments & default TTL 1800
+      expect(mockTwilioClientFactory).toHaveBeenCalledWith(
+        testApiKey,
+        testApiSecret,
+        expect.objectContaining({ accountSid: testAcctSid })
+      );
+      expect(mockTokensCreate).toHaveBeenCalledWith({ ttl: 1800 });
+
+      // Credentials and secrets must never appear in response or health diagnostics
+      const rawBody = JSON.stringify(firstRes.body);
+      expect(rawBody).not.toContain(testAcctSid);
+      expect(rawBody).not.toContain(testApiKey);
+      expect(rawBody).not.toContain(testApiSecret);
+
+      // Second request within cache validity should hit cache without calling Twilio again
       const secondRes = await request(app)
         .get('/api/calls/ice-config')
         .set('Authorization', `Bearer ${tokenBob}`);
       expect(secondRes.status).toBe(200);
-      expect(axiosGetSpy).toHaveBeenCalledTimes(1);
+      expect(secondRes.body.turnProvider).toBe('twilio');
+      expect(mockTokensCreate).toHaveBeenCalledTimes(1);
 
-      // Clear cache and test safe fail-closed STUN fallback if Metered API rejects
-      await cache.del('turn:metered:ephemeral');
-      axiosGetSpy.mockRejectedValueOnce(new Error('503 Upstream timeout'));
-
-      const failRes = await request(app)
-        .get('/api/calls/ice-config')
-        .set('Authorization', `Bearer ${tokenAlice}`);
-      expect(failRes.status).toBe(200);
-      expect(failRes.body.turnConfigured).toBe(false);
-      expect(failRes.body.turnProvider).toBe('stun-only');
+      // Short TTL (<= 60s) must never be cached beyond its expiry
+      process.env.TWILIO_TURN_TTL_SECONDS = '60';
+      mockTokensCreate.mockResolvedValue({
+        ttl: '60',
+        iceServers: [
+          { urls: 'turn:global.turn.twilio.com:3478?transport=udp', username: 'short-u', credential: 'short-c' }
+        ]
+      });
+      await request(app).get('/api/calls/ice-config').set('Authorization', `Bearer ${tokenAlice}`);
+      await request(app).get('/api/calls/ice-config').set('Authorization', `Bearer ${tokenBob}`);
+      expect(mockTokensCreate).toHaveBeenCalledTimes(3); // fresh call each time for <=60s TTL
     });
 
-    it('reports real Redis/Coordination/TURN/LiveKit state in /api/health and incidentService, and validates /api/calls/telemetry', async () => {
+    it('rejects malformed SK* Account SID configuration and handles 401 fail-fast without retry', async () => {
+      // Simulate user pasting SK* API Key into TWILIO_ACCOUNT_SID
+      process.env.TWILIO_ACCOUNT_SID = 'SKwrongprefix000000000000000000000';
+      process.env.TWILIO_API_KEY = 'SKaaaabbbbccccddddeeeeffff11112222';
+      process.env.TWILIO_API_SECRET = 'twilio-super-secret-mock-value-999';
+
+      const badCfgRes = await request(app)
+        .get('/api/calls/ice-config')
+        .set('Authorization', `Bearer ${tokenAlice}`);
+      expect(badCfgRes.status).toBe(200);
+      expect(badCfgRes.body.turnConfigured).toBe(false);
+      expect(badCfgRes.body.degraded).toBe(true);
+      expect(badCfgRes.body.turnStatus).toBe('configuration_error');
+      expect(mockTokensCreate).not.toHaveBeenCalled();
+
+      const badReadiness = callsRouter.getWebRtcReadiness();
+      expect(badReadiness.turn.provider).toBe('twilio');
+      expect(badReadiness.turn.status).toBe('configuration_error');
+      expect(badReadiness.turn.credentialServiceReady).toBe(false);
+
+      // Valid SIDs, but Twilio rejects with 401 Unauthorized -> must NOT retry transient loop
+      process.env.TWILIO_ACCOUNT_SID = 'AC11112222333344445555666677778888';
+      const err401 = new Error('Authenticate');
+      err401.status = 401;
+      err401.code = 20003;
+      mockTokensCreate.mockRejectedValueOnce(err401);
+
+      const unauthRes = await request(app)
+        .get('/api/calls/ice-config')
+        .set('Authorization', `Bearer ${tokenAlice}`);
+      expect(unauthRes.status).toBe(200);
+      expect(unauthRes.body.turnConfigured).toBe(false);
+      expect(unauthRes.body.degraded).toBe(true);
+      expect(unauthRes.body.turnStatus).toBe('degraded');
+      expect(unauthRes.body.turnError).toBe('Twilio NTS authentication failed (401/403)');
+      expect(mockTokensCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries transient Twilio 503 outages up to bound, enforces timeouts cleanly, and rate-limits /ice-config', async () => {
+      process.env.TWILIO_ACCOUNT_SID = 'AC11112222333344445555666677778888';
+      process.env.TWILIO_API_KEY = 'SKaaaabbbbccccddddeeeeffff11112222';
+      process.env.TWILIO_API_SECRET = 'twilio-super-secret-mock-value-999';
+
+      // Transient 503 followed by recovery on retry #2
+      const err503 = new Error('Service Unavailable');
+      err503.status = 503;
+      mockTokensCreate
+        .mockRejectedValueOnce(err503)
+        .mockResolvedValueOnce({
+          ttl: '1800',
+          iceServers: [{ urls: 'turn:global.turn.twilio.com:3478?transport=udp', username: 'u-rec', credential: 'c-rec' }]
+        });
+
+      const recovered = await request(app)
+        .get('/api/calls/ice-config')
+        .set('Authorization', `Bearer ${tokenAlice}`);
+      expect(recovered.status).toBe(200);
+      expect(recovered.body.turnConfigured).toBe(true);
+      expect(recovered.body.turnProvider).toBe('twilio');
+      expect(mockTokensCreate).toHaveBeenCalledTimes(2);
+
+      // Timeout handling across bounded retries
+      await callsRouter.clearIceCache();
+      mockTokensCreate.mockReset();
+      process.env.TWILIO_TIMEOUT_MS = '50';
+      process.env.TWILIO_TURN_TTL_SECONDS = '1805'; // unique cache key
+      mockTokensCreate.mockImplementation(() => new Promise(() => {})); // never resolves
+
+      const timedOut = await request(app)
+        .get('/api/calls/ice-config')
+        .set('Authorization', `Bearer ${tokenAlice}`);
+      expect(timedOut.status).toBe(200);
+      expect(timedOut.body.turnConfigured).toBe(false);
+      expect(timedOut.body.degraded).toBe(true);
+      expect(timedOut.body.turnError).toBe('Twilio NTS request timed out');
+      expect(mockTokensCreate).toHaveBeenCalledTimes(3); // initial + 2 retries
+
+      // Rate-limit enforcement on /api/calls/ice-config
+      process.env.ICE_CONFIG_RATE_LIMIT_MAX = '2';
+      delete process.env.TWILIO_TIMEOUT_MS;
+      delete process.env.TWILIO_ACCOUNT_SID;
+      delete process.env.TWILIO_API_KEY;
+      delete process.env.TWILIO_API_SECRET;
+      const rl1 = await request(app).get('/api/calls/ice-config').set('Authorization', `Bearer ${tokenCharlie}`);
+      const rl2 = await request(app).get('/api/calls/ice-config').set('Authorization', `Bearer ${tokenCharlie}`);
+      const rl3 = await request(app).get('/api/calls/ice-config').set('Authorization', `Bearer ${tokenCharlie}`);
+      expect(rl1.status).toBe(200);
+      expect(rl2.status).toBe(200);
+      expect(rl3.status).toBe(429);
+      expect(rl3.body.code).toBe('RATE_LIMIT_ICE_CONFIG');
+    });
+
+    it('reports real Redis/Coordination/Twilio TURN/LiveKit readiness in /api/health and incidentService without leaking credentials', async () => {
       const telInvalid = await request(app)
         .post('/api/calls/telemetry')
         .set('Authorization', `Bearer ${tokenAlice}`)
@@ -505,19 +640,35 @@ describe('Phase 13 — Multi-Instance Redis Coordination, Metered TURN & Health 
         .send({ event: 'call_setup_measured', setupTimeMs: 920 });
       expect(telOk.status).toBe(202);
 
+      // Simulate active healthy Twilio token issuance
+      process.env.TWILIO_ACCOUNT_SID = 'AC11112222333344445555666677778888';
+      process.env.TWILIO_API_KEY = 'SKaaaabbbbccccddddeeeeffff11112222';
+      process.env.TWILIO_API_SECRET = 'twilio-super-secret-mock-value-999';
+      mockTokensCreate.mockResolvedValueOnce({
+        ttl: '1800',
+        iceServers: [{ urls: 'turn:global.turn.twilio.com:3478?transport=udp', username: 'u-h', credential: 'p-h' }]
+      });
+      await request(app).get('/api/calls/ice-config').set('Authorization', `Bearer ${tokenAlice}`);
+
       const healthRes = await request(app).get('/api/health');
       expect(healthRes.status).toBe(200);
       expect(healthRes.body.dependencies.coordinationRedis).toBeDefined();
       expect(healthRes.body.dependencies.coordinationRedis.crossInstanceCoordinated).toBe(false);
-      expect(healthRes.body.dependencies.webrtcTurn).toBeDefined();
+      expect(healthRes.body.dependencies.webrtcTurn.provider).toBe('twilio');
+      expect(healthRes.body.dependencies.webrtcTurn.credentialServiceReady).toBe(true);
+      expect(healthRes.body.dependencies.webrtcTurn.lastSuccessAt).toBeTruthy();
+      expect(healthRes.body.dependencies.webrtcTurn.status).toBe('healthy');
       expect(healthRes.body.dependencies.livekitSfu).toBeDefined();
       expect(healthRes.body.dependencies.webrtcTelemetry.avgSetupTimeMs).toBe(920);
+      expect(JSON.stringify(healthRes.body)).not.toContain('twilio-super-secret-mock-value-999');
+      expect(JSON.stringify(healthRes.body)).not.toContain('p-h');
 
       const integrationHealth = await incidentService.getIntegrationHealth();
       expect(integrationHealth.integrations.redis).toBeDefined();
-      expect(integrationHealth.integrations.coordinationRedis).toBeDefined();
       expect(integrationHealth.integrations.coordinationRedis.status).toBe('unconfigured');
-      expect(integrationHealth.integrations.webrtcTurn.status).toBe('unconfigured');
+      expect(integrationHealth.integrations.webrtcTurn.relayProvider).toBe('twilio');
+      expect(integrationHealth.integrations.webrtcTurn.credentialServiceReady).toBe(true);
+      expect(integrationHealth.integrations.webrtcTurn.status).toBe('healthy');
       expect(integrationHealth.integrations.livekitSfu.status).toBe('unconfigured');
     });
   });

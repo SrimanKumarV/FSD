@@ -33,7 +33,7 @@ True Signal-style E2EE requires per-device X3DH identity keys in IndexedDB/Keyst
 - Any third party attempting to inject forged SDP offers/ICE candidates into an ongoing call receives `call:error` (`Unauthorized or expired call signalling session`), verified by automated tests in `backend/tests/communicationSystem.test.js`.
 
 ### Ephemeral Relay & SFU Credentials (`backend/routes/calls.js`)
-- `GET /api/calls/ice-config` returns `Cache-Control: no-store` and computes HMAC-SHA1 time-limited Coturn credentials (`username = "${unixExpiry}:${userId}"`) or cached Metered API credentials server-side. Permanent secrets (`TURN_SHARED_SECRET`, `METERED_API_KEY`, `LIVEKIT_API_SECRET`) never leave the backend.
+- `GET /api/calls/ice-config` enforces JWT auth (`protect`), per-user/IP rate limiting (`iceConfigLimiter`), and `Cache-Control: no-store`, generating short-lived Twilio Network Traversal Service (NTS) tokens via `twilio(TWILIO_API_KEY, TWILIO_API_SECRET, { accountSid: TWILIO_ACCOUNT_SID }).tokens.create({ ttl })` (defaulting to `1800s`) or HMAC-SHA1 Coturn credentials server-side. Cache entries never outlive token expiry (`ttl - 60s`), permanent credentials (`TWILIO_API_KEY`, `TWILIO_API_SECRET`, `TWILIO_ACCOUNT_SID`, `TURN_SHARED_SECRET`, `LIVEKIT_API_SECRET`) never leave the backend or leak into health diagnostics/logs, and relay-only calls (`?forceRelay=1`) fail closed when TURN credentials are unavailable instead of falling back silently to STUN.
 - `POST /api/calls/sfu-token` checks `ChatGroup.isGroupMember()` (`403` for non-members) and derives LiveKit `roomAdmin` directly from `group.isGroupAdmin(req.user.id)`.
 
 ### Messaging, Groups & Uploads (`backend/routes/messages.js`, `backend/config/cloudinary.js`)

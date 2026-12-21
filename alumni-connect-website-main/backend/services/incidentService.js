@@ -376,10 +376,15 @@ class IncidentService {
           ...getProviderStatus('ai-service')
         },
         webrtcTurn: {
-          name: 'WebRTC TURN NAT Traversal Relay',
+          name: 'WebRTC TURN NAT Traversal Relay (Twilio NTS)',
           provider: 'webrtc-turn',
           relayProvider: webrtcReadiness.turn.provider,
           configured: webrtcReadiness.turn.configured,
+          credentialServiceReady: Boolean(webrtcReadiness.turn.credentialServiceReady),
+          lastSuccessAt: webrtcReadiness.turn.lastSuccessAt || null,
+          lastFailureAt: webrtcReadiness.turn.lastFailureAt || null,
+          lastError: webrtcReadiness.turn.lastError || null,
+          failures: webrtcReadiness.turn.failures || 0,
           status: turnBaseStatus.issues.length > 0 ? turnBaseStatus.status : webrtcReadiness.turn.status,
           issues: turnBaseStatus.issues.length > 0
             ? turnBaseStatus.issues

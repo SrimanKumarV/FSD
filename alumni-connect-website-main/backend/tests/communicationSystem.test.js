@@ -362,8 +362,9 @@ describe('WhatsApp-Level Communication & WebRTC Calling System', () => {
     it('returns STUN fallback by default and mints time-limited HMAC Coturn credentials when configured', async () => {
       delete process.env.TURN_SHARED_SECRET;
       delete process.env.TURN_URLS;
-      delete process.env.METERED_DOMAIN;
-      delete process.env.METERED_API_KEY;
+      delete process.env.TWILIO_ACCOUNT_SID;
+      delete process.env.TWILIO_API_KEY;
+      delete process.env.TWILIO_API_SECRET;
       delete process.env.TURN_URL;
 
       const stunRes = await request(app)

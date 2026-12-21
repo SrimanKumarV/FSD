@@ -49,7 +49,11 @@ function validateEnv() {
     mailer: Boolean((process.env.BREVO_API_KEY || process.env.BREVO_SMTP_KEY) || (process.env.EMAIL_USER && process.env.EMAIL_PASS)),
     redis: Boolean(process.env.REDIS_URL),
     socketRedis: Boolean(process.env.SOCKET_REDIS_URL),
-    turn: Boolean((process.env.TURN_SHARED_SECRET && process.env.TURN_URLS) || (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) || process.env.TURN_URL),
+    turn: Boolean(
+      (process.env.TURN_SHARED_SECRET && process.env.TURN_URLS) ||
+      (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_API_KEY && process.env.TWILIO_API_SECRET) ||
+      process.env.TURN_URL
+    ),
     livekit: Boolean(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET)
   };
 
@@ -62,7 +66,7 @@ function validateEnv() {
   console.log(`  Mailer: ${servicesStatus.mailer ? 'Configured' : 'Optional / Simulated'}`);
   console.log(`  Redis Cache: ${servicesStatus.redis ? 'Configured' : 'Disabled (Local Memory)'}`);
   console.log(`  Shared Socket Redis (SOCKET_REDIS_URL): ${servicesStatus.socketRedis ? 'Configured' : 'Unset (Single-node fallback only)'}`);
-  console.log(`  WebRTC TURN Relay: ${servicesStatus.turn ? 'Configured' : 'Unset (STUN-only fallback)'}`);
+  console.log(`  WebRTC TURN Relay (Twilio NTS / Coturn): ${servicesStatus.turn ? 'Configured' : 'Unset (STUN-only fallback)'}`);
   console.log(`  LiveKit Group SFU: ${servicesStatus.livekit ? 'Configured' : 'Unset (Group SFU disabled)'}`);
 
   for (const warning of warnings) {

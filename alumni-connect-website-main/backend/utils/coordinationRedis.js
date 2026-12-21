@@ -47,6 +47,9 @@ function normalizeRedisUrl(rawUrl) {
   }
 }
 
+const INSTANCE_PRESENCE_HASH = 'active_users_instances';
+const LEGACY_PRESENCE_HASH = 'active_users';
+
 function createCoordinationManager(options = {}) {
   const rawConfiguredUrl = typeof options.url === 'string'
     ? options.url.trim()
@@ -55,6 +58,8 @@ function createCoordinationManager(options = {}) {
   const configuredUrl = parsedUrl.valid ? parsedUrl.url : '';
   const fallbackCache = options.fallbackCache || cache;
   const skipAutoConnect = Boolean(options.skipAutoConnect ?? (process.env.NODE_ENV === 'test' && !options.url));
+  const instanceId = String(options.instanceId || process.env.RENDER_INSTANCE_ID || process.env.RENDER_SERVICE_NAME || crypto.randomBytes(6).toString('hex'));
+  const presenceTtlSeconds = Math.max(15, Math.min(3600, Number(options.presenceTtlSeconds) || 120));
 
   const sharedConfigured = Boolean(rawConfiguredUrl);
   const hasLocalRedis = Boolean(process.env.NODE_ENV === 'production' || process.env.REDIS_URL);
@@ -64,6 +69,8 @@ function createCoordinationManager(options = {}) {
 
   const localPresenceFallback = new Map();
   const localClaimFallback = new Map();
+  let adapterAttached = false;
+  let presenceHeartbeatTimer = null;
 
   const state = {
     connected: false,
@@ -178,6 +185,14 @@ function createCoordinationManager(options = {}) {
   }
 
   async function initSocketAdapter(io, createAdapterFn) {
+    if (adapterAttached) {
+      return {
+        connected: Boolean(state.adapter.connected),
+        mode: state.adapter.mode,
+        crossInstanceCoordinated: Boolean(sharedConfigured && state.adapter.connected)
+      };
+    }
+
     const adapterTargetClient = sharedConfigured
       ? coordClient
       : (hasLocalRedis ? fallbackCache.client : null);
@@ -232,6 +247,7 @@ function createCoordinationManager(options = {}) {
       await Promise.all(connectPromises);
 
       io.adapter(createAdapterFn(pubClient, subClient));
+      adapterAttached = true;
       setAdapterStatus({
         mode: 'redis-adapter',
         connected: true,
@@ -259,13 +275,41 @@ function createCoordinationManager(options = {}) {
     }
   }
 
+  function ensurePresenceHeartbeat() {
+    if (presenceHeartbeatTimer || skipAutoConnect) return;
+    const intervalMs = Math.max(5000, Math.floor((presenceTtlSeconds * 1000) / 3));
+    presenceHeartbeatTimer = setInterval(async () => {
+      if (localPresenceFallback.size === 0) return;
+      const client = getActiveRedisClient();
+      if (!isClientReady(client) || typeof client.hSet !== 'function') return;
+      const expiresAtMs = Date.now() + presenceTtlSeconds * 1000;
+      for (const [uid, data] of localPresenceFallback.entries()) {
+        try {
+          await client.hSet(
+            INSTANCE_PRESENCE_HASH,
+            `${uid}::${instanceId}`,
+            JSON.stringify({ ...data, instanceId, expiresAtMs })
+          );
+        } catch { /* ignore transient heartbeat errors */ }
+      }
+    }, intervalMs);
+    if (typeof presenceHeartbeatTimer.unref === 'function') {
+      presenceHeartbeatTimer.unref();
+    }
+  }
+
   async function setActiveUser(userId, userData) {
     const uid = String(userId);
-    localPresenceFallback.set(uid, userData);
+    const expiresAtMs = Date.now() + presenceTtlSeconds * 1000;
+    const payload = { ...userData, userId: uid, instanceId, expiresAtMs };
+    localPresenceFallback.set(uid, payload);
+    ensurePresenceHeartbeat();
+
     const client = getActiveRedisClient();
     if (isClientReady(client) && typeof client.hSet === 'function') {
       try {
-        await client.hSet('active_users', uid, JSON.stringify(userData));
+        await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}`, JSON.stringify(payload));
+        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...userData, userId: uid }));
       } catch (err) {
         state.metrics.errors++;
         state.lastError = err?.message;
@@ -279,7 +323,28 @@ function createCoordinationManager(options = {}) {
     const client = getActiveRedisClient();
     if (isClientReady(client) && typeof client.hDel === 'function') {
       try {
-        await client.hDel('active_users', uid);
+        await client.hDel(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}`);
+        let remainingLiveForUser = false;
+        if (typeof client.hGetAll === 'function') {
+          const allSessions = await client.hGetAll(INSTANCE_PRESENCE_HASH);
+          const now = Date.now();
+          for (const [field, raw] of Object.entries(allSessions || {})) {
+            if (!field.startsWith(`${uid}::`)) continue;
+            try {
+              const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              if (parsed?.expiresAtMs && parsed.expiresAtMs > now) {
+                remainingLiveForUser = true;
+                break;
+              }
+              await client.hDel(INSTANCE_PRESENCE_HASH, field);
+            } catch {
+              await client.hDel(INSTANCE_PRESENCE_HASH, field);
+            }
+          }
+        }
+        if (!remainingLiveForUser) {
+          await client.hDel(LEGACY_PRESENCE_HASH, uid);
+        }
       } catch (err) {
         state.metrics.errors++;
         state.lastError = err?.message;
@@ -291,7 +356,33 @@ function createCoordinationManager(options = {}) {
     const client = getActiveRedisClient();
     if (isClientReady(client) && typeof client.hGetAll === 'function') {
       try {
-        const usersHash = await client.hGetAll('active_users');
+        const instanceSessions = await client.hGetAll(INSTANCE_PRESENCE_HASH);
+        const now = Date.now();
+        const deduped = new Map();
+
+        for (const [field, raw] of Object.entries(instanceSessions || {})) {
+          try {
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (!parsed?.userId) continue;
+            if (parsed.expiresAtMs && parsed.expiresAtMs <= now) {
+              if (typeof client.hDel === 'function') {
+                client.hDel(INSTANCE_PRESENCE_HASH, field).catch(() => {});
+              }
+              continue;
+            }
+            const uid = String(parsed.userId);
+            const prev = deduped.get(uid);
+            if (!prev || (parsed.expiresAtMs || 0) > (prev.expiresAtMs || 0)) {
+              deduped.set(uid, parsed);
+            }
+          } catch { /* skip corrupt entry */ }
+        }
+
+        if (deduped.size > 0) {
+          return Array.from(deduped.values());
+        }
+
+        const usersHash = await client.hGetAll(LEGACY_PRESENCE_HASH);
         return Object.values(usersHash || {}).map((raw) => {
           try {
             return typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -304,32 +395,19 @@ function createCoordinationManager(options = {}) {
         state.lastError = err?.message;
       }
     }
-    return Array.from(localPresenceFallback.values());
+    const now = Date.now();
+    return Array.from(localPresenceFallback.values()).filter(u => !u.expiresAtMs || u.expiresAtMs > now);
   }
 
   async function getActiveUsersCount() {
-    const client = getActiveRedisClient();
-    if (isClientReady(client) && typeof client.hLen === 'function') {
-      try {
-        return await client.hLen('active_users');
-      } catch (err) {
-        state.metrics.errors++;
-      }
-    }
-    return localPresenceFallback.size;
+    const list = await getActiveUsers();
+    return list.length;
   }
 
   async function isUserActive(userId) {
     const uid = String(userId);
-    const client = getActiveRedisClient();
-    if (isClientReady(client) && typeof client.hExists === 'function') {
-      try {
-        return Boolean(await client.hExists('active_users', uid));
-      } catch (err) {
-        state.metrics.errors++;
-      }
-    }
-    return localPresenceFallback.has(uid);
+    const list = await getActiveUsers();
+    return list.some(u => String(u.userId) === uid);
   }
 
   function localSetNX(key, value, ttlSeconds) {
@@ -463,9 +541,7 @@ function createCoordinationManager(options = {}) {
         const pong = await coordClient.ping();
         latencyMs = Date.now() - started;
         pingOk = pong === 'PONG' || Boolean(pong);
-        if (typeof coordClient.hLen === 'function') {
-          activeUsersCount = await coordClient.hLen('active_users');
-        }
+        activeUsersCount = await getActiveUsersCount();
       } catch (err) {
         latencyMs = Date.now() - started;
         lastError = err?.message || 'Coordination Redis ping failed';
@@ -497,6 +573,11 @@ function createCoordinationManager(options = {}) {
   }
 
   async function shutdown() {
+    if (presenceHeartbeatTimer) {
+      clearInterval(presenceHeartbeatTimer);
+      presenceHeartbeatTimer = null;
+    }
+    adapterAttached = false;
     const clients = [pubClient, subClient, sharedConfigured ? coordClient : null].filter(Boolean);
     await Promise.all(clients.map(async (c) => {
       try {

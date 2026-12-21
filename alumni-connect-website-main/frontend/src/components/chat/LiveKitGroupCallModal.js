@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import {
-  Mic, MicOff, Video, VideoOff, MonitorUp, PhoneOff, Users, Wifi, ShieldCheck, X
+  Mic, MicOff, Video, VideoOff, MonitorUp, PhoneOff, Users, Wifi, ShieldCheck, X,
+  Maximize, Minimize
 } from 'lucide-react';
 import api from '../../utils/api';
 import notify from '../../utils/notify';
@@ -94,6 +95,20 @@ const LiveKitGroupCallModal = ({ session, onLeave }) => {
   const [camEnabled, setCamEnabled] = useState(session?.callType === 'video');
   const [screenEnabled, setScreenEnabled] = useState(false);
   const [showParticipantsDrawer, setShowParticipantsDrawer] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [durationSeconds, setDurationSeconds] = useState(0);
+
+  useEffect(() => {
+    if (connState !== 'connected') return undefined;
+    const timer = setInterval(() => setDurationSeconds(prev => prev + 1), 1000);
+    return () => clearInterval(timer);
+  }, [connState]);
+
+  const formatDuration = (secs) => {
+    const m = Math.floor(secs / 60).toString().padStart(2, '0');
+    const s = (secs % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  };
 
   const syncParticipants = (room) => {
     if (!room) return;
@@ -240,7 +255,7 @@ const LiveKitGroupCallModal = ({ session, onLeave }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[9999] bg-slate-950 text-white flex flex-col">
+    <div className={`fixed inset-0 z-[9999] bg-slate-950 text-white flex flex-col ${isFullscreen ? 'w-screen h-screen' : ''}`}>
       {/* Top Bar */}
       <div className="flex items-center justify-between px-4 sm:px-6 py-3 bg-slate-900/90 border-b border-slate-800">
         <div className="flex items-center gap-3 min-w-0">
@@ -256,23 +271,44 @@ const LiveKitGroupCallModal = ({ session, onLeave }) => {
               <span className="inline-flex items-center gap-1 capitalize">
                 <Wifi className="w-3.5 h-3.5" /> {connState}
               </span>
+              {connState === 'connected' && (
+                <>
+                  <span>•</span>
+                  <span className="font-mono text-slate-200">{formatDuration(durationSeconds)}</span>
+                </>
+              )}
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowParticipantsDrawer(!showParticipantsDrawer)}
-          className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold flex items-center gap-1.5"
-        >
-          <Users className="w-4 h-4 text-primary-400" />
-          <span>{participants.length}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsFullscreen(prev => !prev)}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200"
+          >
+            {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowParticipantsDrawer(!showParticipantsDrawer)}
+            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Users className="w-4 h-4 text-primary-400" />
+            <span>{participants.length || session.participantCount || 1}</span>
+          </button>
+        </div>
       </div>
 
       {/* Main Content */}
       <div className="flex-1 flex overflow-hidden relative">
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          {connState === 'reconnecting' && (
+            <div className="max-w-md mx-auto mb-4 px-4 py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-semibold text-center">
+              Network unstable — reconnecting to LiveKit SFU room...
+            </div>
+          )}
           {connState === 'error' ? (
             <div className="h-full flex items-center justify-center">
               <div className="max-w-md w-full bg-slate-900 border border-rose-500/40 rounded-2xl p-6 text-center space-y-3">
@@ -286,6 +322,11 @@ const LiveKitGroupCallModal = ({ session, onLeave }) => {
                   Close Room
                 </button>
               </div>
+            </div>
+          ) : participants.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-slate-300 space-y-3">
+              <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary-400" />
+              <p className="text-sm font-medium">Joining LiveKit Group Room...</p>
             </div>
           ) : (
             <div

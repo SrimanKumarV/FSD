@@ -166,7 +166,20 @@ const Chat = () => {
     ? selectedChat._id
     : (otherParticipantId ? [myId, otherParticipantId].sort().join('_') : null);
 
-  const { isCalling, callStatus, startCall, startGroupCall } = useCall();
+  const {
+    isCalling,
+    callStatus,
+    startCall,
+    startGroupCall,
+    activeGroupCallsById = {},
+    refreshGroupCallStatus
+  } = useCall();
+
+  useEffect(() => {
+    if (selectedChat?.isGroup && otherParticipantId && typeof refreshGroupCallStatus === 'function') {
+      refreshGroupCallStatus(otherParticipantId);
+    }
+  }, [selectedChat?.isGroup, otherParticipantId, refreshGroupCallStatus]);
 
   // Reset pagination when changing conversations and restore saved draft
   useEffect(() => {
@@ -1181,7 +1194,7 @@ const Chat = () => {
                 {!selectedChat.isGlobal && !selectedChat.isGroup && !isChatBlocked && (
                   <>
                     <button
-                      onClick={() => startCall(otherParticipantId, false, otherParticipant?.name)}
+                      onClick={() => startCall(otherParticipantId, false, otherParticipant?.name, otherParticipant?.photo)}
                       disabled={isCalling || callStatus !== 'idle'}
                       className="p-2 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 rounded-xl transition-all disabled:opacity-50"
                       title="Start Voice Call"
@@ -1189,7 +1202,7 @@ const Chat = () => {
                       <Phone className="w-5 h-5" />
                     </button>
                     <button
-                      onClick={() => startCall(otherParticipantId, true, otherParticipant?.name)}
+                      onClick={() => startCall(otherParticipantId, true, otherParticipant?.name, otherParticipant?.photo)}
                       disabled={isCalling || callStatus !== 'idle'}
                       className="p-2 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 rounded-xl transition-all disabled:opacity-50"
                       title="Start Video Call"
@@ -1200,15 +1213,33 @@ const Chat = () => {
                 )}
 
                 {selectedChat.isGroup && activeGroupObj && (
-                  <button
-                    type="button"
-                    onClick={() => setShowGroupModal(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-800 hover:bg-primary-50 hover:text-primary-600 dark:hover:bg-primary-900/20 rounded-xl transition-all"
-                    title="Group Participants & Admin Controls"
-                  >
-                    <Users className="w-4 h-4" />
-                    <span>{activeGroupObj.members?.length || 0}</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => startGroupCall(activeGroupObj._id, 'audio', activeGroupObj.name)}
+                      className="p-2 text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 rounded-xl transition-all"
+                      title="Start Group Voice Call"
+                    >
+                      <Phone className="w-5 h-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => startGroupCall(activeGroupObj._id, 'video', activeGroupObj.name)}
+                      className="p-2 text-gray-500 hover:text-primary-600 hover:bg-primary-50 dark:hover:bg-primary-900/20 rounded-xl transition-all"
+                      title="Start Group Video Call"
+                    >
+                      <Video className="w-5 h-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowGroupModal(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-800 hover:bg-primary-50 hover:text-primary-600 dark:hover:bg-primary-900/20 rounded-xl transition-all"
+                      title="Group Participants & Admin Controls"
+                    >
+                      <Users className="w-4 h-4" />
+                      <span>{activeGroupObj.members?.length || 0}</span>
+                    </button>
+                  </>
                 )}
 
                 {!selectedChat.isGlobal && (
@@ -1311,6 +1342,30 @@ const Chat = () => {
                 )}
               </div>
             </div>
+
+            {/* Active Group Call Join Banner */}
+            {selectedChat.isGroup && activeGroupObj && activeGroupCallsById[String(activeGroupObj._id)] && (
+              <div className="px-4 py-2.5 bg-emerald-500/15 border-b border-emerald-500/30 flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
+                  <span className="font-bold text-emerald-700 dark:text-emerald-300 truncate">
+                    Group {activeGroupCallsById[String(activeGroupObj._id)].callType === 'video' ? 'Video' : 'Voice'} Call in Progress
+                    ({activeGroupCallsById[String(activeGroupObj._id)].participantCount || 1} active)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => startGroupCall(
+                    activeGroupObj._id,
+                    activeGroupCallsById[String(activeGroupObj._id)].callType || 'audio',
+                    activeGroupObj.name
+                  )}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex-shrink-0"
+                >
+                  Join Call
+                </button>
+              </div>
+            )}
 
             {/* In-Conversation Search Bar */}
             {showInChatSearch && (

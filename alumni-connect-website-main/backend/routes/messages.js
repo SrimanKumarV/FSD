@@ -10,6 +10,8 @@ const ConversationPreference = require('../models/ConversationPreference');
 const Notification = require('../models/Notification');
 const sendEmail = require('../utils/sendEmail');
 const { getBlockRelationship } = require('../utils/blockHelper');
+const CallRecord = require('../models/CallRecord');
+const { revokeLiveKitParticipant } = require('./calls');
 
 const ChatGroupModel = ChatGroup;
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
@@ -487,6 +489,13 @@ router.delete('/group/:groupId/participants/:memberId', protect, async (req, res
     await group.populate('admins', 'name photo email role');
 
     const io = req.app.get('io');
+    // Revoke removed participant from any active group LiveKit SFU room immediately
+    await CallRecord.updateMany(
+      { groupId: group._id, callType: 'group', status: 'connected' },
+      { $pull: { participants: memberId } }
+    ).catch(() => {});
+    await revokeLiveKitParticipant(group._id, memberId).catch(() => {});
+
     if (io) {
       group.members.forEach((m) => {
         io.to(String(m._id || m)).emit('group:updated', { group });

@@ -1,8 +1,37 @@
 import React from 'react';
-import { render, act, waitFor, cleanup } from '@testing-library/react';
+import { render, act, waitFor, cleanup, screen, fireEvent } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { Room } from 'livekit-client';
 import { CallProvider, useCall } from './CallContext';
+import VideoCallOverlay from '../components/chat/VideoCallOverlay';
 import api from '../utils/api';
 import notify from '../utils/notify';
+
+jest.mock('livekit-client', () => ({
+  Track: { Source: { Camera: 'camera', Microphone: 'microphone', ScreenShare: 'screen_share' } },
+  RoomEvent: {
+    Connected: 'connected',
+    Reconnecting: 'reconnecting',
+    Reconnected: 'reconnected',
+    Disconnected: 'disconnected',
+    ParticipantConnected: 'participantConnected',
+    ParticipantDisconnected: 'participantDisconnected',
+    TrackSubscribed: 'trackSubscribed',
+    TrackUnsubscribed: 'trackUnsubscribed',
+    LocalTrackPublished: 'localTrackPublished',
+    LocalTrackUnpublished: 'localTrackUnpublished',
+    TrackMuted: 'trackMuted',
+    TrackUnmuted: 'trackUnmuted',
+    ActiveSpeakersChanged: 'activeSpeakersChanged'
+  },
+  Room: jest.fn(() => ({
+    localParticipant: { setMicrophoneEnabled: jest.fn(), setCameraEnabled: jest.fn(), getTrackPublication: () => null },
+    remoteParticipants: new Map(),
+    on: jest.fn(),
+    connect: jest.fn(() => Promise.resolve()),
+    disconnect: jest.fn()
+  }))
+}));
 
 const mockSocketOnHandlers = {};
 const mockSocket = {
@@ -62,6 +91,13 @@ describe('CallContext — Twilio TURN Relay-Only Enforcement & Fail-Closed Behav
   beforeEach(() => {
     jest.clearAllMocks();
     Object.keys(mockSocketOnHandlers).forEach(k => delete mockSocketOnHandlers[k]);
+    Room.mockImplementation(() => ({
+      localParticipant: { setMicrophoneEnabled: jest.fn(), setCameraEnabled: jest.fn(), getTrackPublication: () => null },
+      remoteParticipants: new Map(),
+      on: jest.fn(),
+      connect: jest.fn(() => Promise.resolve()),
+      disconnect: jest.fn()
+    }));
     mockSocket.on.mockImplementation((ev, cb) => {
       mockSocketOnHandlers[ev] = cb;
     });
@@ -208,5 +244,102 @@ describe('CallContext — Twilio TURN Relay-Only Enforcement & Fail-Closed Behav
       'call:end',
       expect.objectContaining({ reason: 'network_error' })
     );
+  });
+
+  test('renders incoming group call UI with Join/Decline actions, updates live count, and closes when removed', async () => {
+    api.post.mockResolvedValue({
+      data: {
+        configured: true,
+        url: 'wss://alumnex.livekit.cloud',
+        token: 'group-tok-1',
+        callId: 'grp-call-1',
+        groupId: 'g1',
+        callType: 'video',
+        participantCount: 2
+      }
+    });
+
+    render(
+      <CallProvider>
+        <TestHarness onReady={(ctx) => { latestCtx = ctx; }} />
+        <VideoCallOverlay />
+      </CallProvider>
+    );
+
+    act(() => {
+      mockSocketOnHandlers['group:call:started']({
+        groupId: 'g1',
+        groupName: 'Design Architecture Team',
+        callId: 'grp-call-1',
+        callType: 'video',
+        participantCount: 2,
+        startedBy: { _id: 'u2', name: 'Bob Lead' }
+      });
+    });
+
+    expect(await screen.findByText('Design Architecture Team')).toBeInTheDocument();
+    expect(screen.getByText(/Bob Lead/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 active participants/i)).toBeInTheDocument();
+
+    // Real-time participant count increment
+    act(() => {
+      mockSocketOnHandlers['group:call:participants']({ groupId: 'g1', callId: 'grp-call-1', participantCount: 3 });
+    });
+    expect(screen.getByText(/3 active participants/i)).toBeInTheDocument();
+
+    // Decline emits socket decline event and closes prompt
+    fireEvent.click(screen.getByLabelText('Decline group call'));
+    expect(mockSocket.emit).toHaveBeenCalledWith('group:call:decline', { groupId: 'g1', callId: 'grp-call-1' });
+    expect(screen.queryByText('Design Architecture Team')).not.toBeInTheDocument();
+
+    // Re-trigger ring and click Join -> opens LiveKit modal & ends cleanly on group:removed
+    act(() => {
+      mockSocketOnHandlers['group:call:started']({
+        groupId: 'g1',
+        groupName: 'Design Architecture Team',
+        callId: 'grp-call-1',
+        callType: 'video',
+        participantCount: 3,
+        startedBy: { _id: 'u2', name: 'Bob Lead' }
+      });
+    });
+    fireEvent.click(await screen.findByLabelText('Join group call'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/calls/sfu-token', { groupId: 'g1', callType: 'video' }));
+    await waitFor(() => expect(latestCtx.groupCallSession?.callId).toBe('grp-call-1'));
+
+    // Removed from group forces active SFU modal closed immediately
+    act(() => {
+      mockSocketOnHandlers['group:removed']({ groupId: 'g1' });
+    });
+    expect(latestCtx.groupCallSession).toBeNull();
+    expect(notify.error).toHaveBeenCalledWith(expect.stringMatching(/removed from the group call/i));
+  });
+
+  test('deduplicates same callId incoming rings and accepts/ends 1:1 call cleanly', async () => {
+    render(
+      <CallProvider>
+        <TestHarness onReady={(ctx) => { latestCtx = ctx; }} />
+      </CallProvider>
+    );
+
+    act(() => {
+      mockSocketOnHandlers['call:incoming']({ callId: 'c-dup-1', callerId: 'u2', callerName: 'Bob', isVideo: false });
+      mockSocketOnHandlers['call:incoming']({ callId: 'c-dup-1', callerId: 'u2', callerName: 'Bob', isVideo: false });
+    });
+
+    // Should remain ringing without wrongly sending busy for identical callId
+    expect(latestCtx.callState).toBe('ringing');
+    expect(mockSocket.emit).not.toHaveBeenCalledWith('call:end', expect.objectContaining({ reason: 'busy' }));
+
+    await act(async () => {
+      await latestCtx.acceptCall();
+    });
+    expect(latestCtx.callState).toBe('connecting');
+    expect(mockSocket.emit).toHaveBeenCalledWith('call:answer', { callId: 'c-dup-1', callerId: 'u2' });
+
+    act(() => {
+      latestCtx.endCall('ended');
+    });
+    expect(mockSocket.emit).toHaveBeenCalledWith('call:end', { callId: 'c-dup-1', targetId: 'u2', reason: 'ended' });
   });
 });

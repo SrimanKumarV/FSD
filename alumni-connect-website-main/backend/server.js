@@ -272,16 +272,19 @@ app.get('/api/health', async (req, res) => {
   const callsModule = require('./routes/calls');
   const webrtc = typeof callsModule.getWebRtcReadiness === 'function' ? callsModule.getWebRtcReadiness() : null;
 
+  const multiInstanceCoordinated = Boolean(coordStats?.sharedConfigured && coordStats?.crossInstanceCoordinated);
+  const coordinationDegraded = !mongoHealthy
+    || redisStats?.status === 'failing'
+    || (coordStats?.sharedConfigured && coordStats?.status === 'failing')
+    || (process.env.NODE_ENV === 'production' && !multiInstanceCoordinated);
+
   const mem = process.memoryUsage();
   const os = require('os');
-  const overallStatus = mongoHealthy
-    ? (redisStats?.status === 'failing' || (coordStats?.sharedConfigured && coordStats?.status === 'failing')
-        ? 'degraded'
-        : 'ok')
-    : 'degraded';
+  const overallStatus = coordinationDegraded ? 'degraded' : 'ok';
 
   res.status(200).json({
     status: overallStatus,
+    coordinationStatus: multiInstanceCoordinated ? 'healthy' : 'degraded',
     service: 'alumnex-backend',
     instance: process.env.RENDER_SERVICE_NAME || process.env.RENDER_EXTERNAL_URL || os.hostname(),
     externalUrl: process.env.RENDER_EXTERNAL_URL || null,

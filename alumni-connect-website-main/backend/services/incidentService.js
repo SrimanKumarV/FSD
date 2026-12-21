@@ -299,8 +299,14 @@ class IncidentService {
     const livekitBaseStatus = getProviderStatus('livekit-sfu');
 
     // Build integration metrics map
+    const prodUncoordinated = process.env.NODE_ENV === 'production' && (!coordRedisDiag.sharedConfigured || !coordRedisDiag.crossInstanceCoordinated);
+    const coordDegraded = coordRedisDiag.status === 'failing' || prodUncoordinated;
     const health = {
-      systemOverall: activeIncidents.some(i => i.severity === 'critical') ? 'critical' : activeIncidents.some(i => i.severity === 'high') ? 'degraded' : 'healthy',
+      systemOverall: activeIncidents.some(i => i.severity === 'critical')
+        ? 'critical'
+        : (activeIncidents.some(i => i.severity === 'high') || coordDegraded)
+          ? 'degraded'
+          : 'healthy',
       activeIncidentCount: activeIncidents.length,
       integrations: {
         googleCalendar: {

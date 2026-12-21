@@ -1,10 +1,11 @@
 const express = require('express');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const axios = require('axios');
 const twilio = require('twilio');
 const router = express.Router();
 const { protect } = require('../middleware/auth');
-const { iceConfigLimiter } = require('../middleware/rateLimiters');
+const { iceConfigLimiter, sfuTokenLimiter } = require('../middleware/rateLimiters');
 const CallRecord = require('../models/CallRecord');
 const ChatGroup = require('../models/ChatGroup');
 const cache = require('../utils/cache');
@@ -481,10 +482,115 @@ router.get('/history', protect, async (req, res) => {
   }
 });
 
+function getGroupMemberIdSet(group) {
+  return new Set([
+    ...(group?.admin ? [String(group.admin._id || group.admin)] : []),
+    ...(Array.isArray(group?.admins) ? group.admins.map(a => String(a._id || a)) : []),
+    ...(Array.isArray(group?.members) ? group.members.map(m => String(m._id || m)) : [])
+  ]);
+}
+
+function getLiveKitHttpBaseUrl(wsUrl) {
+  if (!wsUrl) return null;
+  return String(wsUrl).trim().replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://').replace(/\/+$/, '');
+}
+
+/**
+ * Server-side LiveKit Twirp RoomService revocation so a removed/departed group
+ * member cannot continue publishing or subscribing inside an active room.
+ */
+async function revokeLiveKitParticipant(groupId, userId) {
+  const livekitUrl = process.env.LIVEKIT_URL?.trim();
+  const livekitKey = process.env.LIVEKIT_API_KEY?.trim();
+  const livekitSecret = process.env.LIVEKIT_API_SECRET?.trim();
+  const httpBase = getLiveKitHttpBaseUrl(livekitUrl);
+  if (!httpBase || !livekitKey || !livekitSecret || !groupId || !userId) {
+    return { attempted: false, reason: 'livekit_unconfigured' };
+  }
+
+  const roomName = `alumnex-group-${String(groupId).replace(/^group_/, '').trim()}`;
+  const adminToken = jwt.sign(
+    {
+      iss: livekitKey,
+      sub: 'alumnex-server-admin',
+      video: { roomAdmin: true, room: roomName }
+    },
+    livekitSecret,
+    { algorithm: 'HS256', expiresIn: '2m' }
+  );
+
+  try {
+    await axios.post(
+      `${httpBase}/twirp/livekit.RoomService/RemoveParticipant`,
+      { room: roomName, identity: String(userId) },
+      {
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          'Content-Type': 'application/json'
+        },
+        timeout: 3000
+      }
+    );
+    return { attempted: true, removed: true };
+  } catch (err) {
+    return { attempted: true, removed: false, status: err?.response?.status || null };
+  }
+}
+
+// @desc    Inspect whether a group currently has an active LiveKit SFU call
+// @route   GET /api/calls/group/:groupId/active
+// @access  Private (Group Members)
+router.get('/group/:groupId/active', protect, async (req, res) => {
+  try {
+    const groupId = String(req.params.groupId || '').replace(/^group_/, '').trim();
+    if (!groupId) {
+      return res.status(400).json({ message: 'groupId is required' });
+    }
+    const group = await ChatGroup.findById(groupId).select('name avatar admin admins members');
+    if (!group) {
+      return res.status(404).json({ message: 'Group not found' });
+    }
+    if (!group.isGroupMember(req.user.id)) {
+      return res.status(403).json({ message: 'You are not a member of this group' });
+    }
+
+    const activeCall = await CallRecord.findOne({
+      groupId: group._id,
+      callType: 'group',
+      status: 'connected',
+      createdAt: { $gte: new Date(Date.now() - 4 * 60 * 60 * 1000) }
+    })
+      .sort({ createdAt: -1 })
+      .populate('caller', 'name photo');
+
+    if (!activeCall) {
+      return res.json({ active: false });
+    }
+
+    res.json({
+      active: true,
+      callId: activeCall.callId,
+      groupId: String(group._id),
+      groupName: group.name,
+      callType: activeCall.endReason === 'video' ? 'video' : 'audio',
+      participantCount: Array.isArray(activeCall.participants) ? activeCall.participants.length : 1,
+      startedAt: activeCall.answeredAt || activeCall.createdAt,
+      startedBy: activeCall.caller ? {
+        _id: String(activeCall.caller._id),
+        name: activeCall.caller.name,
+        photo: activeCall.caller.photo || null
+      } : null
+    });
+  } catch (error) {
+    console.error('Error checking active group call:', error);
+    res.status(500).json({ message: 'Failed to inspect active group call' });
+  }
+});
+
 // @desc    Issue authenticated LiveKit SFU room token for group voice/video calls
 // @route   POST /api/calls/sfu-token
 // @access  Private (Group Members)
-router.post('/sfu-token', protect, async (req, res) => {
+router.post('/sfu-token', protect, sfuTokenLimiter, async (req, res) => {
   try {
     const groupId = String(req.body.groupId || '').replace(/^group_/, '').trim();
     const callType = req.body.callType === 'video' ? 'video' : 'audio';
@@ -492,7 +598,7 @@ router.post('/sfu-token', protect, async (req, res) => {
       return res.status(400).json({ message: 'groupId is required for group calls' });
     }
 
-    const group = await ChatGroup.findById(groupId).select('name admin admins members');
+    const group = await ChatGroup.findById(groupId).select('name avatar admin admins members');
     if (!group) {
       return res.status(404).json({ message: 'Group not found' });
     }
@@ -520,7 +626,7 @@ router.post('/sfu-token', protect, async (req, res) => {
       iss: livekitKey,
       sub: String(req.user.id),
       name: req.user.name || 'Alumnex Member',
-      metadata: JSON.stringify({ role: req.user.role, isGroupAdmin: isAdmin }),
+      metadata: JSON.stringify({ role: req.user.role, isGroupAdmin: isAdmin, photo: req.user.photo || null }),
       video: {
         roomJoin: true,
         room: roomName,
@@ -538,35 +644,61 @@ router.post('/sfu-token', protect, async (req, res) => {
     runtimeCallDiagnostics.lastSfuSuccessAt = new Date().toISOString();
     runtimeCallDiagnostics.lastSfuError = null;
 
-    // Record group call session for audit/history
-    const callId = `grp_${group._id}_${Date.now()}`;
-    await CallRecord.create({
-      callId,
-      caller: req.user.id,
+    // Join existing active group call session if one exists (prevents duplicates), otherwise create new one
+    let session = await CallRecord.findOne({
       groupId: group._id,
-      participants: [req.user.id],
       callType: 'group',
       status: 'connected',
-      answeredAt: new Date()
-    });
+      createdAt: { $gte: new Date(Date.now() - 4 * 60 * 60 * 1000) }
+    }).sort({ createdAt: -1 });
 
+    let isNewSession = false;
+    if (!session) {
+      isNewSession = true;
+      const callId = `grp_${group._id}_${Date.now()}`;
+      session = await CallRecord.create({
+        callId,
+        caller: req.user.id,
+        groupId: group._id,
+        participants: [req.user.id],
+        callType: 'group',
+        status: 'connected',
+        answeredAt: new Date(),
+        endReason: callType
+      });
+    } else {
+      session = await CallRecord.findOneAndUpdate(
+        { _id: session._id },
+        { $addToSet: { participants: req.user.id } },
+        { returnDocument: 'after' }
+      );
+    }
+
+    const participantCount = Array.isArray(session.participants) ? session.participants.length : 1;
     const io = req.app.get('io');
     if (io) {
-      const targetIds = new Set([
-        ...(group.admin ? [String(group.admin)] : []),
-        ...(group.admins || []).map(a => String(a)),
-        ...(group.members || []).map(m => String(m))
-      ]);
+      const targetIds = getGroupMemberIdSet(group);
       targetIds.forEach((uid) => {
-        if (uid !== String(req.user.id)) {
+        if (isNewSession && uid !== String(req.user.id)) {
           io.to(uid).emit('group:call:started', {
             groupId: String(group._id),
             groupName: group.name,
-            callId,
+            groupAvatar: group.avatar || null,
+            callId: session.callId,
             callType,
-            startedBy: { _id: String(req.user.id), name: req.user.name }
+            participantCount,
+            startedBy: {
+              _id: String(req.user.id),
+              name: req.user.name,
+              photo: req.user.photo || null
+            }
           });
         }
+        io.to(uid).emit('group:call:participants', {
+          groupId: String(group._id),
+          callId: session.callId,
+          participantCount
+        });
       });
     }
 
@@ -575,13 +707,87 @@ router.post('/sfu-token', protect, async (req, res) => {
       sfu: 'livekit',
       url: livekitUrl,
       roomName,
-      callId,
+      callId: session.callId,
+      callType: session.endReason === 'video' ? 'video' : callType,
+      isNewSession,
+      participantCount,
       token: sfuToken,
       expiresInSeconds: 7200
     });
   } catch (error) {
     console.error('Error creating SFU group call token:', error);
     res.status(500).json({ message: 'Failed to create group call session' });
+  }
+});
+
+// @desc    Record participant leaving an active LiveKit group call (terminates room if empty)
+// @route   POST /api/calls/sfu-leave
+// @access  Private
+router.post('/sfu-leave', protect, async (req, res) => {
+  try {
+    const groupId = String(req.body?.groupId || '').replace(/^group_/, '').trim();
+    const callId = req.body?.callId ? String(req.body.callId).trim() : null;
+    if (!groupId && !callId) {
+      return res.status(400).json({ message: 'groupId or callId is required' });
+    }
+
+    const filter = callId
+      ? { callId, callType: 'group', status: 'connected' }
+      : { groupId, callType: 'group', status: 'connected' };
+
+    let session = await CallRecord.findOneAndUpdate(
+      filter,
+      { $pull: { participants: req.user.id } },
+      { returnDocument: 'after' }
+    );
+
+    if (!session) {
+      return res.json({ success: true, active: false, participantCount: 0 });
+    }
+
+    const remainingCount = Array.isArray(session.participants) ? session.participants.length : 0;
+    const resolvedGroupId = String(session.groupId || groupId);
+    const group = await ChatGroup.findById(resolvedGroupId).select('admin admins members');
+    const io = req.app.get('io');
+
+    if (remainingCount === 0) {
+      const endedAt = new Date();
+      const durationSeconds = session.answeredAt
+        ? Math.max(0, Math.round((endedAt.getTime() - new Date(session.answeredAt).getTime()) / 1000))
+        : 0;
+      session.status = 'ended';
+      session.endedAt = endedAt;
+      session.durationSeconds = durationSeconds;
+      session.endReason = 'completed';
+      session.endedBy = req.user.id;
+      await session.save();
+
+      if (io && group) {
+        getGroupMemberIdSet(group).forEach((uid) => {
+          io.to(uid).emit('group:call:ended', {
+            groupId: resolvedGroupId,
+            callId: session.callId,
+            durationSeconds
+          });
+        });
+      }
+      return res.json({ success: true, active: false, callId: session.callId, participantCount: 0, durationSeconds });
+    }
+
+    if (io && group) {
+      getGroupMemberIdSet(group).forEach((uid) => {
+        io.to(uid).emit('group:call:participants', {
+          groupId: resolvedGroupId,
+          callId: session.callId,
+          participantCount: remainingCount
+        });
+      });
+    }
+
+    res.json({ success: true, active: true, callId: session.callId, participantCount: remainingCount });
+  } catch (error) {
+    console.error('Error recording group call leave:', error);
+    res.status(500).json({ message: 'Failed to leave group call' });
   }
 });
 
@@ -625,3 +831,4 @@ module.exports.recordSetupTime = recordSetupTime;
 module.exports.resetRuntimeCallDiagnostics = resetRuntimeCallDiagnostics;
 module.exports.clearIceCache = clearIceCache;
 module.exports.normalizeTwilioIceServers = normalizeTwilioIceServers;
+module.exports.revokeLiveKitParticipant = revokeLiveKitParticipant;

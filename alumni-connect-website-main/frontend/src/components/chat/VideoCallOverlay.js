@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Phone, Video, PhoneOff, User, Mic, MicOff, VideoOff,
   Maximize, Minimize, SwitchCamera, MonitorUp, PictureInPicture2,
-  Volume2, Wifi, ShieldCheck
+  Volume2, Wifi, ShieldCheck, Users
 } from 'lucide-react';
 import { useCall } from '../../contexts/CallContext';
 import LiveKitGroupCallModal from './LiveKitGroupCallModal';
@@ -16,6 +16,7 @@ const VideoCallOverlay = () => {
     networkQuality,
     turnMeta,
     incomingCall,
+    incomingGroupCall,
     callInfo,
     localStream,
     remoteStream,
@@ -25,6 +26,8 @@ const VideoCallOverlay = () => {
     setSelectedAudioOutputId,
     acceptCall,
     rejectCall,
+    acceptGroupCall,
+    declineGroupCall,
     endCall,
     toggleVideo,
     toggleAudio,
@@ -135,6 +138,69 @@ const VideoCallOverlay = () => {
     );
   }
 
+  if (callStatus === 'idle' && incomingGroupCall) {
+    return (
+      <AnimatePresence>
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/45 backdrop-blur-sm p-4">
+          <motion.div
+            initial={{ scale: 0.92, opacity: 0, y: 24 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.92, opacity: 0, y: 24 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Incoming group ${incomingGroupCall.callType} call`}
+            className="bg-white dark:bg-gray-800 p-7 rounded-3xl shadow-2xl flex flex-col items-center space-y-5 border border-gray-200 dark:border-gray-700 max-w-sm w-full"
+          >
+            <div className="relative">
+              <div className="w-20 h-20 bg-primary-100 dark:bg-primary-900/50 rounded-full flex items-center justify-center overflow-hidden border-2 border-primary-400">
+                {incomingGroupCall.groupAvatar ? (
+                  <img src={incomingGroupCall.groupAvatar} alt={incomingGroupCall.groupName} className="w-full h-full object-cover" />
+                ) : (
+                  <Users className="w-10 h-10 text-primary-500" />
+                )}
+              </div>
+              <div className="absolute -bottom-1 -right-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shadow">
+                {incomingGroupCall.participantCount || 1} live
+              </div>
+            </div>
+
+            <div className="text-center space-y-1.5">
+              <h2 className="text-xl font-bold text-gray-900 dark:text-white truncate max-w-[260px]">
+                {incomingGroupCall.groupName}
+              </h2>
+              <p className="text-sm text-gray-600 dark:text-gray-300">
+                <span className="font-semibold">{incomingGroupCall.startedBy?.name || 'Group Member'}</span> started a group {incomingGroupCall.callType === 'video' ? 'video' : 'voice'} call
+              </p>
+              <p className="text-xs font-medium text-primary-600 dark:text-primary-400 animate-pulse">
+                Ringing ({incomingGroupCall.participantCount || 1} active participant{(incomingGroupCall.participantCount || 1) === 1 ? '' : 's'})
+              </p>
+            </div>
+
+            <div className="flex items-center justify-center gap-5 w-full pt-2">
+              <button
+                type="button"
+                onClick={declineGroupCall}
+                aria-label="Decline group call"
+                className="px-5 py-3 rounded-full bg-red-500 hover:bg-red-600 text-white font-semibold text-sm flex items-center gap-2 shadow-lg transition-transform hover:scale-105"
+              >
+                <PhoneOff className="w-4 h-4" /> Decline
+              </button>
+              <button
+                type="button"
+                onClick={acceptGroupCall}
+                aria-label="Join group call"
+                className="px-5 py-3 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm flex items-center gap-2 shadow-lg transition-transform hover:scale-105"
+              >
+                {incomingGroupCall.callType === 'video' ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
+                Join
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      </AnimatePresence>
+    );
+  }
+
   if (callStatus === 'idle') return null;
 
   const statusLabel =
@@ -159,7 +225,11 @@ const VideoCallOverlay = () => {
           >
             <div className="relative">
               <div className="w-24 h-24 bg-primary-100 dark:bg-primary-900 rounded-full flex items-center justify-center overflow-hidden z-10 relative">
-                <User className="w-12 h-12 text-primary-500" />
+                {incomingCall.callerPhoto ? (
+                  <img src={incomingCall.callerPhoto} alt={incomingCall.callerName} className="w-full h-full object-cover" />
+                ) : (
+                  <User className="w-12 h-12 text-primary-500" />
+                )}
               </div>
               <div className="absolute inset-0 bg-primary-400 rounded-full animate-ping opacity-20"></div>
               <div className="absolute -inset-4 bg-primary-400 rounded-full animate-pulse opacity-10"></div>
@@ -210,6 +280,8 @@ const VideoCallOverlay = () => {
                   muted
                   className="w-full h-full object-cover rounded-full"
                 />
+              ) : callInfo?.targetPhoto ? (
+                <img src={callInfo.targetPhoto} alt={callInfo.targetName || 'Calling'} className="w-full h-full object-cover rounded-full" />
               ) : (
                 <User className="w-12 h-12 text-gray-500" />
               )}

@@ -182,6 +182,26 @@ module.exports = (io, deps = {}) => {
       await sendOnlineUsersList().catch(() => {});
     })();
 
+    socket.on('user:away', () => {
+      coordRedis.setActiveUser(userId, {
+        userId,
+        userName,
+        role: socket.user.role,
+        availability: 'away',
+        lastSeen: new Date()
+      }).catch(() => {});
+    });
+
+    socket.on('user:back', () => {
+      coordRedis.setActiveUser(userId, {
+        userId,
+        userName,
+        role: socket.user.role,
+        availability: 'online',
+        lastSeen: new Date()
+      }).catch(() => {});
+    });
+
     // Support live token refresh without disconnecting active calls or chats
     socket.on('auth:refresh', async (data, ack) => {
       try {
@@ -714,6 +734,7 @@ module.exports = (io, deps = {}) => {
             callId: callRecord.callId,
             callerId: userId,
             callerName,
+            callerPhoto: socket.user.photo || null,
             isVideo
           });
           socket.emit('call:ringing', { callId: callRecord.callId, receiverId });
@@ -872,6 +893,28 @@ module.exports = (io, deps = {}) => {
         });
       } catch (err) {
         console.error('call:end error:', err);
+      }
+    });
+
+    socket.on('group:call:decline', async (data) => {
+      try {
+        const groupId = String(data?.groupId || '').replace(/^group_/, '').trim();
+        const callId = data?.callId ? String(data.callId).trim() : null;
+        if (!groupId || !callId) return;
+        const { isMember, memberIds } = await getAuthorizedGroupMemberIds(groupId, userId);
+        if (!isMember) return;
+        memberIds.forEach((uid) => {
+          if (uid !== userId) {
+            io.to(uid).emit('group:call:declined', {
+              groupId,
+              callId,
+              userId,
+              userName
+            });
+          }
+        });
+      } catch (err) {
+        console.error('group:call:decline error:', err);
       }
     });
 

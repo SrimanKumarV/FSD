@@ -64,10 +64,13 @@ export const CallProvider = ({ children }) => {
   const [audioOutputs, setAudioOutputs] = useState([]);
   const [selectedAudioOutputId, setSelectedAudioOutputId] = useState('default');
   const [groupCallSession, setGroupCallSession] = useState(null);
+  const [incomingGroupCall, setIncomingGroupCall] = useState(null);
+  const [activeGroupCallsById, setActiveGroupCallsById] = useState({});
 
   const remoteStreamObjRef = useRef(new MediaStream());
   const pcRef = useRef(null);
   const screenStreamRef = useRef(null);
+  const wakeLockRef = useRef(null);
   const ringtoneRef = useRef(null);
   const ringTimeoutRef = useRef(null);
   const disconnectGraceRef = useRef(null);
@@ -75,6 +78,8 @@ export const CallProvider = ({ children }) => {
 
   const callInfoRef = useRef(null);
   const incomingCallRef = useRef(null);
+  const incomingGroupCallRef = useRef(null);
+  const groupCallSessionRef = useRef(null);
   const localStreamRef = useRef(null);
   const callStateRef = useRef('idle');
   const pendingCandidatesRef = useRef([]);
@@ -83,6 +88,8 @@ export const CallProvider = ({ children }) => {
 
   useEffect(() => { callInfoRef.current = callInfo; }, [callInfo]);
   useEffect(() => { incomingCallRef.current = incomingCall; }, [incomingCall]);
+  useEffect(() => { incomingGroupCallRef.current = incomingGroupCall; }, [incomingGroupCall]);
+  useEffect(() => { groupCallSessionRef.current = groupCallSession; }, [groupCallSession]);
   useEffect(() => { localStreamRef.current = localStream; }, [localStream]);
   useEffect(() => { callStateRef.current = callState; }, [callState]);
 
@@ -161,11 +168,69 @@ export const CallProvider = ({ children }) => {
     };
     refreshAudioDevices();
 
+    const handleDeviceChange = () => {
+      refreshAudioDevices();
+    };
+    navigator.mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden && pcRef.current) {
+        const st = pcRef.current.iceConnectionState;
+        if (st === 'disconnected' && typeof pcRef.current.restartIce === 'function') {
+          setCallState('reconnecting');
+          pcRef.current.restartIce();
+        }
+      }
+    };
+    document.addEventListener?.('visibilitychange', handleVisibilityChange);
+
     return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
+      document.removeEventListener?.('visibilitychange', handleVisibilityChange);
       stopRingtone();
       cleanupMedia();
     };
   }, [cleanupMedia]);
+
+  // Keep screen awake & toggle Android WebView communication audio mode during active calls
+  useEffect(() => {
+    const inActiveCall = callState !== 'idle' || Boolean(groupCallSession);
+    if (typeof window !== 'undefined' && window.AlumnexAndroidCall?.setInCall) {
+      try {
+        window.AlumnexAndroidCall.setInCall(inActiveCall, true);
+      } catch { /* ignore bridge invocation errors */ }
+    }
+
+    let cancelled = false;
+    const acquireWakeLock = async () => {
+      if (!inActiveCall) {
+        if (wakeLockRef.current) {
+          wakeLockRef.current.release().catch(() => {});
+          wakeLockRef.current = null;
+        }
+        return;
+      }
+      if (navigator.wakeLock?.request && !wakeLockRef.current) {
+        try {
+          const sentinel = await navigator.wakeLock.request('screen');
+          if (cancelled) {
+            sentinel.release().catch(() => {});
+          } else {
+            wakeLockRef.current = sentinel;
+          }
+        } catch { /* wakeLock may require HTTPS or user gesture */ }
+      }
+    };
+    acquireWakeLock();
+
+    return () => {
+      cancelled = true;
+      if (!inActiveCall && wakeLockRef.current) {
+        wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+    };
+  }, [callState, groupCallSession]);
 
   const fetchDynamicIceServers = useCallback(async () => {
     const hasTurnUrl = (urls) => {
@@ -374,6 +439,14 @@ export const CallProvider = ({ children }) => {
     if (!socket || !isConnected) return;
 
     const handleIncoming = (data) => {
+      if (!data?.callId) return;
+      // Ignore duplicate ring delivery for the exact same active/incoming callId
+      if (
+        incomingCallRef.current?.callId === data.callId ||
+        callInfoRef.current?.callId === data.callId
+      ) {
+        return;
+      }
       if (callStateRef.current !== 'idle') {
         socket.emit('call:end', { callId: data.callId, targetId: data.callerId, reason: 'busy' });
         return;
@@ -457,14 +530,20 @@ export const CallProvider = ({ children }) => {
             }
           }
 
-          // Polite peer collision handling
+          // Robust Perfect Negotiation collision handling
           const isInitiator = Boolean(callInfoRef.current?.isInitiator);
           const offerCollision = makingOfferRef.current || pc.signalingState !== 'stable';
           if (offerCollision && isInitiator) {
             return;
           }
-
-          await pc.setRemoteDescription(new RTCSessionDescription(signal));
+          if (offerCollision && pc.signalingState !== 'stable' && typeof pc.setLocalDescription === 'function') {
+            await Promise.all([
+              pc.setLocalDescription({ type: 'rollback' }),
+              pc.setRemoteDescription(new RTCSessionDescription(signal))
+            ]);
+          } else {
+            await pc.setRemoteDescription(new RTCSessionDescription(signal));
+          }
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           socket.emit('call:signal', {
@@ -517,9 +596,81 @@ export const CallProvider = ({ children }) => {
     };
 
     const handleGroupCallStarted = (data) => {
-      if (data?.groupId) {
-        notify.info(`${data.startedBy?.name || 'Someone'} started a group ${data.callType} call in ${data.groupName}`);
+      if (!data?.groupId) return;
+      const gid = String(data.groupId).replace(/^group_/, '');
+      setActiveGroupCallsById(prev => ({
+        ...prev,
+        [gid]: {
+          callId: data.callId,
+          groupId: gid,
+          groupName: data.groupName,
+          groupAvatar: data.groupAvatar || null,
+          callType: data.callType || 'audio',
+          participantCount: data.participantCount || 1,
+          startedBy: data.startedBy || null
+        }
+      }));
+
+      // Present dedicated incoming group call prompt if not already in a call or ring
+      if (
+        !groupCallSessionRef.current &&
+        callStateRef.current === 'idle' &&
+        incomingGroupCallRef.current?.callId !== data.callId
+      ) {
+        setIncomingGroupCall({
+          callId: data.callId,
+          groupId: gid,
+          groupName: data.groupName || 'Group',
+          groupAvatar: data.groupAvatar || null,
+          callType: data.callType || 'audio',
+          participantCount: data.participantCount || 1,
+          startedBy: data.startedBy || null
+        });
+        playRingtone();
       }
+    };
+
+    const handleGroupCallParticipants = (data) => {
+      if (!data?.groupId) return;
+      const gid = String(data.groupId).replace(/^group_/, '');
+      const count = Number(data.participantCount) || 1;
+      setActiveGroupCallsById(prev => prev[gid] ? { ...prev, [gid]: { ...prev[gid], participantCount: count } } : prev);
+      setIncomingGroupCall(prev => (prev && prev.groupId === gid ? { ...prev, participantCount: count } : prev));
+      setGroupCallSession(prev => (prev && String(prev.callId) === String(data.callId) ? { ...prev, participantCount: count } : prev));
+    };
+
+    const handleGroupCallEnded = (data) => {
+      if (!data?.groupId) return;
+      const gid = String(data.groupId).replace(/^group_/, '');
+      setActiveGroupCallsById(prev => {
+        if (!prev[gid]) return prev;
+        const next = { ...prev };
+        delete next[gid];
+        return next;
+      });
+      setIncomingGroupCall(prev => {
+        if (prev && prev.groupId === gid) {
+          stopRingtone();
+          return null;
+        }
+        return prev;
+      });
+    };
+
+    const handleGroupRemoved = (data) => {
+      const removedGroupId = String(data?.groupId || '').replace(/^group_/, '');
+      if (!removedGroupId) return;
+      if (groupCallSessionRef.current && String(groupCallSessionRef.current.groupId || '').replace(/^group_/, '') === removedGroupId) {
+        setGroupCallSession(null);
+        notify.error('You were removed from the group call.');
+      }
+      setIncomingGroupCall(prev => {
+        if (prev && prev.groupId === removedGroupId) {
+          stopRingtone();
+          return null;
+        }
+        return prev;
+      });
     };
 
     socket.on('call:incoming', handleIncoming);
@@ -528,6 +679,9 @@ export const CallProvider = ({ children }) => {
     socket.on('call:ended', handleEnded);
     socket.on('call:error', handleError);
     socket.on('group:call:started', handleGroupCallStarted);
+    socket.on('group:call:participants', handleGroupCallParticipants);
+    socket.on('group:call:ended', handleGroupCallEnded);
+    socket.on('group:removed', handleGroupRemoved);
 
     return () => {
       socket.off('call:incoming', handleIncoming);
@@ -536,10 +690,13 @@ export const CallProvider = ({ children }) => {
       socket.off('call:ended', handleEnded);
       socket.off('call:error', handleError);
       socket.off('group:call:started', handleGroupCallStarted);
+      socket.off('group:call:participants', handleGroupCallParticipants);
+      socket.off('group:call:ended', handleGroupCallEnded);
+      socket.off('group:removed', handleGroupRemoved);
     };
   }, [socket, isConnected, attachPeerListeners, resetCall, fetchDynamicIceServers]);
 
-  const startCall = async (targetId, isVideo = true, targetName = 'User') => {
+  const startCall = async (targetId, isVideo = true, targetName = 'User', targetPhoto = null) => {
     if (!targetId || callStateRef.current !== 'idle') return;
     if (!socket || !isConnected) {
       notify.error('Real-time call server is connecting. Please try again.');
@@ -566,14 +723,21 @@ export const CallProvider = ({ children }) => {
         }
       }
 
-      stream.getAudioTracks().forEach(t => { t.enabled = true; });
+      stream.getTracks().forEach(t => {
+        t.enabled = true;
+        t.onended = () => {
+          if (callStateRef.current === 'connected' || callStateRef.current === 'connecting') {
+            notify.warning(`${t.kind === 'video' ? 'Camera' : 'Microphone'} disconnected during call.`);
+          }
+        };
+      });
       const callId = (typeof crypto !== 'undefined' && crypto.randomUUID)
         ? crypto.randomUUID()
         : `call_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
       setLocalStream(stream);
       localStreamRef.current = stream;
-      setCallInfo({ callId, targetId: String(targetId), targetName, isVideo: resolvedVideo, isInitiator: true });
+      setCallInfo({ callId, targetId: String(targetId), targetName, targetPhoto, isVideo: resolvedVideo, isInitiator: true });
       setCallState('initiating');
       playRingtone();
 
@@ -629,13 +793,21 @@ export const CallProvider = ({ children }) => {
         }
       }
 
-      stream.getAudioTracks().forEach(t => { t.enabled = true; });
+      stream.getTracks().forEach(t => {
+        t.enabled = true;
+        t.onended = () => {
+          if (callStateRef.current === 'connected' || callStateRef.current === 'connecting') {
+            notify.warning(`${t.kind === 'video' ? 'Camera' : 'Microphone'} disconnected during call.`);
+          }
+        };
+      });
       setLocalStream(stream);
       localStreamRef.current = stream;
       setCallInfo({
         callId: incCall.callId,
         targetId: String(incCall.callerId),
         targetName: incCall.callerName,
+        targetPhoto: incCall.callerPhoto || null,
         isVideo: resolvedVideo,
         isInitiator: false
       });
@@ -763,11 +935,14 @@ export const CallProvider = ({ children }) => {
     }
   };
 
-  // Start group SFU token check & session launch
+  // Start or join group SFU call session
   const startGroupCall = async (groupId, callType = 'audio', groupName = 'Group') => {
+    const normalizedGroupId = String(groupId || '').replace(/^group_/, '').trim();
     try {
-      const res = await api.post('/calls/sfu-token', { groupId, callType });
-      setGroupCallSession({ ...res.data, groupName, callType });
+      stopRingtone();
+      setIncomingGroupCall(null);
+      const res = await api.post('/calls/sfu-token', { groupId: normalizedGroupId, callType });
+      setGroupCallSession({ ...res.data, groupId: normalizedGroupId, groupName, callType: res.data?.callType || callType });
       return res.data;
     } catch (err) {
       const data = err.response?.data;
@@ -776,7 +951,52 @@ export const CallProvider = ({ children }) => {
     }
   };
 
-  const leaveGroupCall = () => setGroupCallSession(null);
+  const acceptGroupCall = async () => {
+    const incGrp = incomingGroupCallRef.current;
+    if (!incGrp) return null;
+    return startGroupCall(incGrp.groupId, incGrp.callType, incGrp.groupName);
+  };
+
+  const declineGroupCall = () => {
+    const incGrp = incomingGroupCallRef.current;
+    stopRingtone();
+    if (incGrp && socket) {
+      socket.emit('group:call:decline', { groupId: incGrp.groupId, callId: incGrp.callId });
+    }
+    setIncomingGroupCall(null);
+  };
+
+  const leaveGroupCall = () => {
+    const current = groupCallSessionRef.current;
+    setGroupCallSession(null);
+    if (current?.groupId || current?.callId) {
+      api.post('/calls/sfu-leave', {
+        groupId: current.groupId,
+        callId: current.callId
+      }).catch(() => {});
+    }
+  };
+
+  const refreshGroupCallStatus = useCallback(async (groupId) => {
+    const normalizedGroupId = String(groupId || '').replace(/^group_/, '').trim();
+    if (!normalizedGroupId) return null;
+    try {
+      const res = await api.get(`/calls/group/${normalizedGroupId}/active`);
+      const data = res.data;
+      setActiveGroupCallsById(prev => {
+        const next = { ...prev };
+        if (data?.active) {
+          next[normalizedGroupId] = data;
+        } else {
+          delete next[normalizedGroupId];
+        }
+        return next;
+      });
+      return data;
+    } catch {
+      return null;
+    }
+  }, []);
 
   const callStatus = deriveLegacyStatus(callState);
 
@@ -788,6 +1008,8 @@ export const CallProvider = ({ children }) => {
     turnMeta,
     isCalling: callState !== 'idle',
     incomingCall,
+    incomingGroupCall,
+    activeGroupCallsById,
     callInfo,
     localStream,
     remoteStream,
@@ -806,7 +1028,10 @@ export const CallProvider = ({ children }) => {
     switchCamera,
     toggleScreenShare,
     startGroupCall,
-    leaveGroupCall
+    acceptGroupCall,
+    declineGroupCall,
+    leaveGroupCall,
+    refreshGroupCallStatus
   };
 
   return <CallContext.Provider value={value}>{children}</CallContext.Provider>;

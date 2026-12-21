@@ -139,6 +139,23 @@ const iceConfigLimiter = rateLimit({
   }
 });
 
+// 11. LiveKit Group SFU Token Limiter: 20 token requests per 15 minutes per user/IP
+const sfuTokenLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: (req) => {
+    const customMax = Number(process.env.SFU_TOKEN_RATE_LIMIT_MAX);
+    return Number.isFinite(customMax) && customMax > 0 ? customMax : 20;
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.user?.id || req.ip || 'unknown'),
+  message: {
+    success: false,
+    message: 'Too many group call session requests. Please wait before retrying.',
+    code: 'RATE_LIMIT_SFU_TOKEN'
+  }
+});
+
 module.exports = {
   loginLimiter,
   registerLimiter,
@@ -149,5 +166,6 @@ module.exports = {
   helpdeskLimiter,
   searchLimiter,
   extractionLimiter,
-  iceConfigLimiter
+  iceConfigLimiter,
+  sfuTokenLimiter
 };

@@ -26,6 +26,7 @@ import DashboardMomentumInsight from '../components/activity/DashboardMomentumIn
 import NextBestAction from '../components/dashboard/NextBestAction';
 import TodayScheduleWidget from '../components/dashboard/TodayScheduleWidget';
 import { checkAndTriggerStreakPushNotification } from '../utils/streakPushNotification';
+import { AnimatedCounter, StaggerGrid, StaggerItem } from '../components/ui/MotionPrimitives';
 
 const iconMap = {
   Users: Users,
@@ -189,35 +190,34 @@ const DefaultDashboard = () => {
       {/* Today's Schedule Context & Calendar Bridge */}
       <TodayScheduleWidget />
 
-      {/* 3. Stats Grid: Mentorship, Jobs, Events, Forum (Existing) */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6, delay: 0.1 }}
-        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6"
-      >
+      {/* 3. Stats Grid: Mentorship, Jobs, Events, Forum */}
+      <StaggerGrid className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {(stats || []).map((stat) => {
           const Icon = iconMap[stat.iconName] || Info;
           return (
-            <motion.div
-              whileHover={{ y: -5, scale: 1.02 }}
-              key={stat.name}
-              className="glass-card rounded-2xl p-6 relative overflow-hidden group border border-white/5 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.12)]"
-            >
-              <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-indigo-500/20 to-transparent dark:from-indigo-500/10 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-500"></div>
-              <div className="relative z-10 flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-[#94a3b8]">{stat.name}</p>
-                  <p className="text-4xl font-extrabold text-gray-900 dark:text-white mt-1">{stat.value}</p>
+            <StaggerItem key={stat.name}>
+              <motion.div
+                whileHover={{ y: -4, scale: 1.015 }}
+                transition={{ duration: 0.2 }}
+                className="glass-card alumnex-interactive-card rounded-2xl p-6 relative overflow-hidden group border border-white/5 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.12)]"
+              >
+                <div className="alumnex-ambient-orb absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-indigo-500/20 to-transparent dark:from-indigo-500/10 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-500"></div>
+                <div className="relative z-10 flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-[#94a3b8]">{stat.name}</p>
+                    <p className="text-4xl font-extrabold text-gray-900 dark:text-white mt-1">
+                      {typeof stat.value === 'number' ? <AnimatedCounter value={stat.value} /> : stat.value}
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-500/20 shadow-inner">
+                    <Icon className="w-7 h-7 text-indigo-600 dark:text-indigo-400" />
+                  </div>
                 </div>
-                <div className="p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-500/20 shadow-inner">
-                  <Icon className="w-7 h-7 text-indigo-600 dark:text-indigo-400" />
-                </div>
-              </div>
-            </motion.div>
+              </motion.div>
+            </StaggerItem>
           );
         })}
-      </motion.div>
+      </StaggerGrid>
 
       {/* 3. Streak At Risk / Momentum Insight Banner (Conditional) */}
       <DashboardMomentumInsight activity={activity} />

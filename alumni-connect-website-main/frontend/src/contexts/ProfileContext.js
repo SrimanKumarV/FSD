@@ -10,7 +10,8 @@ export const ProfileProvider = ({ children }) => {
   const [isUpdating, setIsUpdating] = useState(false);
 
   // Update user profile
-  const updateProfile = async (userData, role = null) => {
+  const updateProfile = async (userData, role = null, options = {}) => {
+    const { silent = false } = options || {};
     try {
       setIsUpdating(true);
       let response;
@@ -21,11 +22,15 @@ export const ProfileProvider = ({ children }) => {
       }
       
       setAuthUser(response.data.user);
-      toast.success('Profile updated successfully!');
+      if (!silent) {
+        toast.success('Profile updated successfully!');
+      }
       return { success: true };
     } catch (error) {
       const message = error.response?.data?.message || 'Failed to update profile';
-      toast.error(message);
+      if (!silent) {
+        toast.error(message);
+      }
       return { success: false, error: message };
     } finally {
       setIsUpdating(false);

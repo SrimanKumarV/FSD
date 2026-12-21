@@ -243,6 +243,38 @@ const userSchema = new mongoose.Schema({
     }
   },
 
+  // UI Appearance Preferences (synced for authenticated user only)
+  appearancePreferences: {
+    theme: {
+      type: String,
+      enum: [
+        'designcode-light',
+        'designcode-dark',
+        'stitch',
+        'smoky-lavender',
+        'warm-mocha',
+        'forest-olive',
+        'midnight-slate',
+        'burgundy-rose'
+      ],
+      default: 'designcode-light'
+    },
+    animationIntensity: {
+      type: String,
+      enum: ['reduced', 'standard', 'enhanced'],
+      default: 'standard'
+    },
+    interfaceDensity: {
+      type: String,
+      enum: ['comfortable', 'compact'],
+      default: 'comfortable'
+    },
+    ambientEffects: {
+      type: Boolean,
+      default: true
+    }
+  },
+
   // Account Status & Privacy
   status: {
     type: String,

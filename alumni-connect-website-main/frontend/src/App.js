@@ -8,7 +8,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ProfileProvider } from './contexts/ProfileContext';
 import { SocketProvider } from './contexts/SocketContext';
 import { NotificationProvider } from './contexts/NotificationContext';
-import { ThemeProvider } from './contexts/ThemeContext';
+import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { ConfirmProvider } from './contexts/ConfirmContext';
 import { CallProvider } from './contexts/CallContext';
 import GlobalCallOverlay from './components/chat/VideoCallOverlay';
@@ -20,7 +20,7 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import toast from 'react-hot-toast';
-import { initCsrfToken } from './utils/api';
+import api, { initCsrfToken } from './utils/api';
 
 // Components
 import Layout from './components/layout/Layout';
@@ -223,6 +223,48 @@ const AppStartupHandler = () => {
   return null;
 };
 
+const AppearanceSyncCoordinator = () => {
+  const { user, isAuthenticated, setAuthUser } = useAuth();
+  const { syncPreferencesFromUser } = useTheme();
+  const syncedUserKeyRef = React.useRef(null);
+  const fetchedPrefsForUserRef = React.useRef(null);
+
+  useEffect(() => {
+    if (!isAuthenticated || !user?._id) {
+      syncedUserKeyRef.current = null;
+      fetchedPrefsForUserRef.current = null;
+      return;
+    }
+
+    if (user.appearancePreferences) {
+      const nextKey = `${user._id}:${user.appearancePreferences.theme}:${user.appearancePreferences.animationIntensity}:${user.appearancePreferences.interfaceDensity}:${user.appearancePreferences.ambientEffects}`;
+      if (syncedUserKeyRef.current !== nextKey) {
+        syncedUserKeyRef.current = nextKey;
+        syncPreferencesFromUser(user.appearancePreferences);
+      }
+      return;
+    }
+
+    // Hydrate full private profile once after fresh login so saved theme restores across sessions
+    if (fetchedPrefsForUserRef.current !== user._id) {
+      fetchedPrefsForUserRef.current = user._id;
+      api.get('/auth/me')
+        .then((res) => {
+          const freshUser = res?.data?.user;
+          if (freshUser) {
+            if (typeof setAuthUser === 'function') setAuthUser(freshUser);
+            if (freshUser.appearancePreferences) {
+              syncPreferencesFromUser(freshUser.appearancePreferences);
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isAuthenticated, user, setAuthUser, syncPreferencesFromUser]);
+
+  return null;
+};
+
 const IntroSplashCoordinator = () => {
   const { isLoading } = useAuth();
   const location = useLocation();
@@ -267,6 +309,7 @@ function App() {
                 <AppStartupHandler />
                 <CallProvider>
                   <div className="App min-h-screen relative">
+                    <AppearanceSyncCoordinator />
                     <IntroSplashCoordinator />
                     <OfflineBanner />
                     <GlobalCallOverlay />

@@ -444,7 +444,7 @@ router.put('/profile', protect, [
       }
     };
 
-    const allowedFields = ['name', 'bio', 'skills', 'location', 'country', 'college', 'department', 'socialLinks', 'photo', 'phoneNumber', 'smsNotifications', 'isPrivate'];
+    const allowedFields = ['name', 'bio', 'skills', 'location', 'country', 'college', 'department', 'socialLinks', 'photo', 'phoneNumber', 'smsNotifications', 'isPrivate', 'appearancePreferences'];
     const updateData = {};
     let phoneChanged = false;
     
@@ -477,6 +477,43 @@ router.put('/profile', protect, [
         updateData.smsNotifications = Boolean(req.body.smsNotifications);
       } else if (field === 'isPrivate') {
         updateData.isPrivate = Boolean(req.body.isPrivate);
+      } else if (field === 'appearancePreferences') {
+        if (typeof req.body.appearancePreferences === 'object' && req.body.appearancePreferences !== null && !Array.isArray(req.body.appearancePreferences)) {
+          const allowedThemes = [
+            'designcode-light',
+            'designcode-dark',
+            'stitch',
+            'smoky-lavender',
+            'warm-mocha',
+            'forest-olive',
+            'midnight-slate',
+            'burgundy-rose'
+          ];
+          const allowedMotion = ['reduced', 'standard', 'enhanced'];
+          const allowedDensity = ['comfortable', 'compact'];
+          const existingPrefs = user.appearancePreferences?.toObject
+            ? user.appearancePreferences.toObject()
+            : (user.appearancePreferences || {});
+          const nextPrefs = {
+            theme: existingPrefs.theme || 'designcode-light',
+            animationIntensity: existingPrefs.animationIntensity || 'standard',
+            interfaceDensity: existingPrefs.interfaceDensity || 'comfortable',
+            ambientEffects: existingPrefs.ambientEffects !== undefined ? Boolean(existingPrefs.ambientEffects) : true
+          };
+          if (allowedThemes.includes(req.body.appearancePreferences.theme)) {
+            nextPrefs.theme = req.body.appearancePreferences.theme;
+          }
+          if (allowedMotion.includes(req.body.appearancePreferences.animationIntensity)) {
+            nextPrefs.animationIntensity = req.body.appearancePreferences.animationIntensity;
+          }
+          if (allowedDensity.includes(req.body.appearancePreferences.interfaceDensity)) {
+            nextPrefs.interfaceDensity = req.body.appearancePreferences.interfaceDensity;
+          }
+          if (req.body.appearancePreferences.ambientEffects !== undefined) {
+            nextPrefs.ambientEffects = Boolean(req.body.appearancePreferences.ambientEffects);
+          }
+          updateData.appearancePreferences = nextPrefs;
+        }
       } else {
         updateData[field] = req.body[field];
       }

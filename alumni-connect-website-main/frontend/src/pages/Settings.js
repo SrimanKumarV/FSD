@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useProfile } from '../contexts/ProfileContext';
-import { useTheme } from '../contexts/ThemeContext';
 import { api } from '../utils/api';
 import notify from '../utils/notify';
 import { FormError } from '../components/ui/FormField';
@@ -31,11 +30,11 @@ import { isAndroidApp, checkForUpdate, getCurrentAppInfo } from '../services/upd
 import GoogleCalendarSettingsCard from '../components/settings/GoogleCalendarSettingsCard';
 import NotificationSettingsCard from '../components/settings/NotificationSettingsCard';
 import BlockedUsersCard from '../components/settings/BlockedUsersCard';
+import AppearancePreferencesCard from '../components/settings/AppearancePreferencesCard';
 
 const Settings = () => {
   const { user, logout } = useAuth();
   const { updateProfile: updateUser } = useProfile();
-  const { theme, changeTheme } = useTheme();
   const navigate = useNavigate();
 
   // Stitch under-development modal
@@ -460,48 +459,10 @@ const Settings = () => {
 
           {/* Active Category Content Panel */}
           <div className="p-5 sm:p-6 space-y-6">
-          {/* Appearance */}
+          {/* Appearance & Language */}
           {activeCategory === 'appearance' && (
-          <div>
-            <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Appearance</h3>
-            <div className="p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
-              <div className="mb-4">
-                <p className="font-medium text-gray-900 dark:text-white">Theme Preference</p>
-                <p className="text-sm text-gray-500 dark:text-gray-400">Choose a style that suits you best.</p>
-              </div>
-              
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full">
-                {/* Default Light */}
-                <button
-                  onClick={() => changeTheme('designcode-light')}
-                  className={`p-3 rounded-xl border flex flex-col items-center justify-center space-y-2 transition-all relative ${theme === 'designcode-light' ? 'border-[#7B61FF] bg-purple-50 dark:bg-purple-900/20 ring-2 ring-[#7B61FF]/30' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
-                >
-                  <div className="w-6 h-6 rounded-full shadow-sm" style={{background: 'linear-gradient(135deg, #7B61FF, #C9E4FF)'}}></div>
-                  <span className="text-xs font-medium text-gray-900 dark:text-white text-center">Default Light</span>
-                  <span className="absolute -top-1.5 -right-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#7B61FF] text-white">★</span>
-                </button>
-                {/* Default Dark */}
-                <button
-                  onClick={() => changeTheme('designcode-dark')}
-                  className={`p-3 rounded-xl border flex flex-col items-center justify-center space-y-2 transition-all relative ${theme === 'designcode-dark' ? 'border-[#7B61FF] bg-purple-900/20 ring-2 ring-[#7B61FF]/30' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
-                >
-                  <div className="w-6 h-6 rounded-full shadow-sm" style={{background: 'linear-gradient(135deg, #2D1B69, #7B61FF)'}}></div>
-                  <span className="text-xs font-medium text-gray-900 dark:text-white text-center">Default Dark</span>
-                  <span className="absolute -top-1.5 -right-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#7B61FF] text-white">★</span>
-                </button>
-                {/* Stitch */}
-                <button
-                  onClick={() => setStitchModalOpen(true)}
-                  className={`p-3 rounded-xl border flex flex-col items-center justify-center space-y-2 transition-all relative group ${theme === 'stitch' ? 'border-amber-500 bg-amber-50 dark:bg-amber-900/20' : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
-                >
-                  <div className="w-6 h-6 rounded-full shadow-sm flex items-center justify-center" style={{background: 'linear-gradient(135deg, #F59E0B, #EC4899, #8B5CF6)'}}>
-                    <Sparkles className="w-3.5 h-3.5 text-white" />
-                  </div>
-                  <span className="text-xs font-medium text-gray-900 dark:text-white text-center">Stitch</span>
-                  <span className="absolute -top-1.5 -right-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full text-white" style={{background:'linear-gradient(135deg,#f59e0b,#ec4899)'}}>SOON</span>
-                </button>
-              </div>
-            </div>
+          <div className="space-y-6">
+            <AppearancePreferencesCard onOpenStitchModal={() => setStitchModalOpen(true)} />
 
             {/* Language Switcher */}
             <div className="mt-4 flex flex-col md:flex-row md:items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200/50 dark:border-gray-700/50">

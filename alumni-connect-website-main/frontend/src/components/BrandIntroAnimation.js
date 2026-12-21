@@ -64,9 +64,14 @@ export const BrandIntroAnimation = ({
   const completedRef = useRef(false);
   const holdReachedRef = useRef(false);
 
-  const reducedMotion = typeof window !== 'undefined'
+  const reducedMotion = (
+    typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) || (
+    typeof document !== 'undefined'
+    && document.documentElement.getAttribute('data-motion') === 'reduced'
+  );
 
   const clearAllTimers = useCallback(() => {
     timersRef.current.forEach(id => clearTimeout(id));
@@ -265,7 +270,7 @@ export const BrandIntroAnimation = ({
           }
           transition={{ duration: reducedMotion ? 0.2 : 0.78, ease: EASE_OUT_EXPO }}
         >
-          <span className="alumnex-intro-wordmark">{brandName}</span>
+          <span className={`alumnex-intro-wordmark ${phase === 'hold' && !reducedMotion ? 'alumnex-intro-wordmark-sheen' : ''}`}>{brandName}</span>
         </motion.div>
       </div>
 

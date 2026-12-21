@@ -341,13 +341,17 @@ const Layout = ({ children }) => {
                       } ${collapsed ? 'justify-center px-0 mx-1.5' : 'px-3'}`}
                     >
                       <div
-                        className={`absolute left-0 top-1.5 bottom-1.5 w-1 bg-primary-500 rounded-r-md transition-all duration-300 ${
-                          active
-                            ? 'opacity-100 translate-x-0'
-                            : 'opacity-0 -translate-x-full group-hover:opacity-100 group-hover:translate-x-0'
-                        }`}
-                      />
-                      <Icon className={`${collapsed ? '' : 'mr-3'} h-[18px] w-[18px] flex-shrink-0 relative z-10`} />
+                        className={`relative flex items-center transition-all duration-200`}
+                      >
+                        {active && (
+                          <motion.div
+                            layoutId={collapsed ? 'desktop-nav-active-bar-collapsed' : 'desktop-nav-active-bar'}
+                            transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                            className="absolute -left-3 top-1 bottom-1 w-1 bg-primary-500 rounded-r-md"
+                          />
+                        )}
+                      </div>
+                      <Icon className={`${collapsed ? '' : 'mr-3'} h-[18px] w-[18px] flex-shrink-0 relative z-10 transition-transform duration-200 group-hover:translate-x-0.5`} />
                       {!collapsed && <span className="truncate relative z-10">{item.name}</span>}
                     </Link>
                   );
@@ -558,7 +562,7 @@ const Layout = ({ children }) => {
             <div className="flex items-center justify-between h-16 px-3 border-b border-gray-200/30 dark:border-gray-700/30 flex-shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <img loading="lazy" src="/logo.png" alt="Logo" className="w-8 h-8 rounded-full shadow-sm flex-shrink-0" />
-                <h1 className="text-[18px] font-extrabold tracking-tight bg-gradient-to-r from-primary-600 to-alumni-600 bg-clip-text text-transparent whitespace-nowrap">
+                <h1 className="text-[18px] font-extrabold tracking-tight bg-gradient-to-r from-primary-600 to-alumni-600 bg-clip-text text-transparent whitespace-nowrap alumnex-brand-wordmark">
                   Alumnex Connect
                 </h1>
               </div>
@@ -652,7 +656,13 @@ const Layout = ({ children }) => {
         }`}
       >
         <div className="relative flex flex-col flex-grow min-h-0">
-          <div className="flex flex-col flex-grow min-h-0 glass-card border-none rounded-3xl shadow-xl">
+          <div className="relative flex flex-col flex-grow min-h-0 glass-card border-none rounded-3xl shadow-xl overflow-hidden">
+            {/* Subtle Ambient Header Glow */}
+            <div
+              aria-hidden="true"
+              className="alumnex-ambient-orb pointer-events-none absolute -top-12 -right-12 w-36 h-36 rounded-full blur-2xl opacity-30"
+              style={{ background: 'var(--accent-secondary, rgba(59,130,246,0.22))' }}
+            />
             {/* Sidebar Brand Header */}
             <div
               className={`alumnex-sidebar-header flex items-center h-16 flex-shrink-0 ${
@@ -666,7 +676,7 @@ const Layout = ({ children }) => {
               >
                 <img loading="lazy" src="/logo.png" alt="Logo" className="w-8 h-8 rounded-full shadow-sm flex-shrink-0" />
                 {!isSidebarCollapsed && (
-                  <h1 className="text-[17px] xl:text-[18px] font-extrabold tracking-tight bg-gradient-to-r from-primary-600 to-alumni-600 bg-clip-text text-transparent whitespace-nowrap">
+                  <h1 className="text-[17px] xl:text-[18px] font-extrabold tracking-tight bg-gradient-to-r from-primary-600 to-alumni-600 bg-clip-text text-transparent whitespace-nowrap alumnex-brand-wordmark">
                     Alumnex Connect
                   </h1>
                 )}

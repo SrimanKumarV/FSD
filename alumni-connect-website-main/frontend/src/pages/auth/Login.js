@@ -53,8 +53,7 @@ const Login = () => {
   const { login, loginWithGoogle, loginWithGithub, completeOAuthLogin, loginWithToken, isAuthenticated, isLoading: authLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { isDark } = useTheme();
 
   const selectStyles = {
     control: (base) => ({

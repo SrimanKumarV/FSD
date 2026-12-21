@@ -32,6 +32,35 @@
     <link rel="apple-touch-icon" href="%PUBLIC_URL%/logo.png" />
     <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
     <title>Alumnex Connect - Student-Alumni Platform</title>
+    <script>
+      (function () {
+        try {
+          var root = document.documentElement;
+          var saved = localStorage.getItem('theme');
+          var allowed = ['designcode-light', 'designcode-dark', 'stitch', 'smoky-lavender', 'warm-mocha', 'forest-olive', 'midnight-slate', 'burgundy-rose'];
+          var premium = ['smoky-lavender', 'warm-mocha', 'forest-olive', 'midnight-slate', 'burgundy-rose'];
+          var applied = allowed.indexOf(saved) !== -1
+            ? saved
+            : (saved === 'dark' || (saved && saved.indexOf('dark') !== -1) || saved === 'cyber-neon'
+                ? 'designcode-dark'
+                : (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                    ? 'designcode-dark'
+                    : 'designcode-light'));
+          root.classList.add('theme-' + applied);
+          if (applied !== 'designcode-light') root.classList.add('dark');
+          root.setAttribute('data-theme', applied);
+          if (premium.indexOf(applied) !== -1) {
+            root.setAttribute('data-premium-theme', 'true');
+          }
+          var motion = localStorage.getItem('alumnex_animation_intensity') || 'standard';
+          var density = localStorage.getItem('alumnex_interface_density') || 'comfortable';
+          var ambient = localStorage.getItem('alumnex_ambient_effects');
+          root.setAttribute('data-motion', motion);
+          root.setAttribute('data-density', density);
+          root.setAttribute('data-ambient', ambient === 'false' ? 'off' : 'on');
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
@@ -61,7 +90,16 @@
             return;
           }
           var t = localStorage.getItem('theme') || '';
-          if (t.indexOf('dark') !== -1 || t === 'stitch') {
+          var bgMap = {
+            'smoky-lavender': 'radial-gradient(circle at 50% 42%, #292531 0%, #17151C 65%)',
+            'warm-mocha': 'radial-gradient(circle at 50% 42%, #382A28 0%, #211B1A 65%)',
+            'forest-olive': 'radial-gradient(circle at 50% 42%, #344B3A 0%, #17251F 65%)',
+            'midnight-slate': 'radial-gradient(circle at 50% 42%, #1E263B 0%, #111522 65%)',
+            'burgundy-rose': 'radial-gradient(circle at 50% 42%, #421B29 0%, #1D1015 65%)'
+          };
+          if (bgMap[t]) {
+            el.style.background = bgMap[t];
+          } else if (t.indexOf('dark') !== -1 || t === 'stitch') {
             el.style.background = 'radial-gradient(circle at 50% 42%,rgba(15,23,42,0.96) 0%,#090d1a 60%,#050814 100%)';
           }
         } catch (e) {}

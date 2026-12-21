@@ -49,8 +49,7 @@ const COUNTRIES = [
 const Register = () => {
   const navigate = useNavigate();
   const { register, isAuthenticated, isLoading: authLoading } = useAuth();
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { isDark } = useTheme();
 
   // If already authenticated, redirect to dashboard immediately
   useEffect(() => {

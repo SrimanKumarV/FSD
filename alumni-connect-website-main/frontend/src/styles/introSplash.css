@@ -29,6 +29,19 @@ html.theme-stitch .alumnex-intro-overlay {
     radial-gradient(circle at 50% 42%, rgba(15, 23, 42, 0.96) 0%, #090d1a 60%, #050814 100%);
 }
 
+html[data-premium-theme="true"] .alumnex-intro-overlay {
+  background: var(--ambient-mesh, var(--app-background));
+}
+
+html[data-premium-theme="true"] .alumnex-intro-halo {
+  background: radial-gradient(
+    circle,
+    rgba(var(--accent-rgb, 170, 162, 179), 0.25) 0%,
+    rgba(var(--secondary-rgb, 113, 104, 121), 0.16) 45%,
+    transparent 75%
+  );
+}
+
 /* Subtle ambient halo behind the centered emblem */
 .alumnex-intro-halo {
   position: absolute;

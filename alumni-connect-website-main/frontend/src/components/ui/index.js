@@ -13,3 +13,4 @@ export * from './ErrorState';
 export * from './ChartContainer';
 export { default as ConfirmDialog } from './ConfirmDialog';
 export { default as FormField, FormError } from './FormField';
+export * from './MotionPrimitives';

@@ -122,6 +122,23 @@ const extractionLimiter = rateLimit({
   }
 });
 
+// 10. WebRTC ICE/TURN Config Limiter: 30 requests per 15 minutes per user/IP (configurable)
+const iceConfigLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: (req) => {
+    const customMax = Number(process.env.ICE_CONFIG_RATE_LIMIT_MAX);
+    return Number.isFinite(customMax) && customMax > 0 ? customMax : 30;
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.user?.id || req.ip || 'unknown'),
+  message: {
+    success: false,
+    message: 'Too many ICE/TURN configuration requests. Please wait before retrying.',
+    code: 'RATE_LIMIT_ICE_CONFIG'
+  }
+});
+
 module.exports = {
   loginLimiter,
   registerLimiter,
@@ -131,5 +148,6 @@ module.exports = {
   uploadLimiter,
   helpdeskLimiter,
   searchLimiter,
-  extractionLimiter
+  extractionLimiter,
+  iceConfigLimiter
 };

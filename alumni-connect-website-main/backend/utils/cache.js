@@ -138,6 +138,15 @@ const mockCache = {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // REAL REDIS CLIENT
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+const sanitizeCacheRedisUrl = (raw) => {
+  if (!raw || typeof raw !== 'string') return 'redis://127.0.0.1:6379';
+  let cleaned = raw.trim().replace(/^REDIS_URL\s*=\s*/i, '').trim();
+  if ((cleaned.startsWith('"') && cleaned.endsWith('"')) || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned || 'redis://127.0.0.1:6379';
+};
+
 const initRealRedis = () => {
   const redisState = {
     reconnecting: false,
@@ -147,16 +156,31 @@ const initRealRedis = () => {
     lastError: null
   };
 
-  const redisClient = createClient({
-    url: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
-    socket: {
-      reconnectStrategy: (retries) => {
-        redisState.reconnecting = true;
-        redisState.reconnectAttempts = retries + 1;
-        return Math.min(5000, Math.max(250, retries * 400));
+  let redisClient;
+  try {
+    redisClient = createClient({
+      url: sanitizeCacheRedisUrl(process.env.REDIS_URL),
+      socket: {
+        reconnectStrategy: (retries) => {
+          redisState.reconnecting = true;
+          redisState.reconnectAttempts = retries + 1;
+          return Math.min(5000, Math.max(250, retries * 400));
+        }
       }
-    }
-  });
+    });
+  } catch (err) {
+    console.error('Invalid REDIS_URL configuration; using safe in-memory fallback:', err.message);
+    return {
+      ...mockCache,
+      getDiagnostics: async () => ({
+        ...(await mockCache.getDiagnostics()),
+        configured: Boolean(process.env.REDIS_URL),
+        connected: false,
+        status: 'failing',
+        lastError: 'Invalid REDIS_URL configuration format'
+      })
+    };
+  }
 
   redisClient.on('error', (err) => {
     redisState.lastError = err?.message || 'Redis error';

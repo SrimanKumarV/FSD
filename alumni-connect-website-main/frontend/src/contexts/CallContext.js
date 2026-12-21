@@ -167,7 +167,11 @@ export const CallProvider = ({ children }) => {
     };
   }, [cleanupMedia]);
 
-  const fetchDynamicIceServers = async () => {
+  const fetchDynamicIceServers = useCallback(async () => {
+    const hasTurnUrl = (urls) => {
+      if (Array.isArray(urls)) return urls.some(u => /^turns?:/i.test(String(u).trim()));
+      return /^turns?:/i.test(String(urls || '').trim());
+    };
     const forceRelay = typeof window !== 'undefined' && (
       sessionStorage.getItem('alumnex_force_turn_relay') === '1' ||
       new URLSearchParams(window.location.search).get('forceRelay') === '1'
@@ -175,26 +179,87 @@ export const CallProvider = ({ children }) => {
     try {
       const res = await api.get('/calls/ice-config');
       const data = res.data || {};
-      if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
-        const useRelayOnly = forceRelay && Boolean(data.turnConfigured);
+      const servers = Array.isArray(data.iceServers) ? data.iceServers : [];
+      const turnServers = servers.filter(entry => hasTurnUrl(entry?.urls));
+      const hasUsableTurn = Boolean(data.turnConfigured) && turnServers.length > 0;
+
+      if (forceRelay && !hasUsableTurn) {
+        api.post('/calls/telemetry', { event: 'turn_allocation_failed' }).catch(() => {});
         setTurnMeta({
-          turnConfigured: Boolean(data.turnConfigured),
+          turnConfigured: false,
           turnProvider: data.turnProvider || 'stun-only',
+          configuredProvider: data.configuredProvider || data.turnProvider || 'stun-only',
+          turnStatus: data.turnStatus || 'unavailable',
+          degraded: true,
+          turnError: data.turnError || 'TURN relay credentials unavailable for relay-only mode',
+          candidateType: null,
+          rttMs: null,
+          iceTransportPolicy: 'relay'
+        });
+        return {
+          relayUnavailable: true,
+          reason: data.turnError || 'TURN relay credentials unavailable. Cannot complete relay-only call.'
+        };
+      }
+
+      if (servers.length > 0) {
+        const useRelayOnly = forceRelay && hasUsableTurn;
+        const isDegraded = Boolean(data.degraded || data.turnStatus === 'degraded' || data.turnStatus === 'configuration_error');
+        if (isDegraded && !forceRelay) {
+          notify.warning('TURN relay is degraded; direct peer-to-peer fallback may fail on restricted networks.');
+        }
+
+        setTurnMeta({
+          turnConfigured: hasUsableTurn,
+          turnProvider: data.turnProvider || 'stun-only',
+          configuredProvider: data.configuredProvider || data.turnProvider || 'stun-only',
+          turnStatus: data.turnStatus || (hasUsableTurn ? 'healthy' : 'unconfigured'),
+          degraded: isDegraded,
+          turnError: data.turnError || null,
           candidateType: null,
           rttMs: null,
           iceTransportPolicy: useRelayOnly ? 'relay' : 'all'
         });
+
         return {
-          iceServers: data.iceServers,
+          iceServers: useRelayOnly ? turnServers : servers,
           iceCandidatePoolSize: 10,
           iceTransportPolicy: useRelayOnly ? 'relay' : 'all'
         };
       }
     } catch (err) {
-      console.warn('[CallContext] Dynamic ICE config unavailable, falling back to STUN:', err.message);
+      console.warn('[CallContext] Dynamic ICE config unavailable:', err.message);
+      if (forceRelay) {
+        api.post('/calls/telemetry', { event: 'turn_allocation_failed' }).catch(() => {});
+        setTurnMeta({
+          turnConfigured: false,
+          turnProvider: 'stun-only',
+          turnStatus: 'degraded',
+          degraded: true,
+          turnError: 'ICE configuration endpoint unreachable',
+          candidateType: null,
+          rttMs: null,
+          iceTransportPolicy: 'relay'
+        });
+        return {
+          relayUnavailable: true,
+          reason: 'Could not obtain TURN relay credentials for relay-only mode.'
+        };
+      }
     }
+
+    setTurnMeta({
+      turnConfigured: false,
+      turnProvider: 'stun-only',
+      turnStatus: 'degraded',
+      degraded: true,
+      turnError: 'Using emergency STUN fallback',
+      candidateType: null,
+      rttMs: null,
+      iceTransportPolicy: 'all'
+    });
     return FALLBACK_ICE_SERVERS;
-  };
+  }, []);
 
   const attachPeerListeners = useCallback((pc, targetId, callId, isInitiator) => {
     pc.onicecandidate = (e) => {
@@ -333,6 +398,12 @@ export const CallProvider = ({ children }) => {
 
       const iceConfig = await fetchDynamicIceServers();
       if (callStateRef.current === 'idle' || callStateRef.current === 'ending') return;
+      if (!iceConfig || iceConfig.relayUnavailable) {
+        notify.error(iceConfig?.reason || 'Relay-only call aborted: TURN credentials unavailable.');
+        socket.emit('call:end', { callId, targetId, reason: 'network_error' });
+        resetCall('failed');
+        return;
+      }
 
       const pc = new RTCPeerConnection(iceConfig);
       pcRef.current = pc;
@@ -372,6 +443,12 @@ export const CallProvider = ({ children }) => {
           let pc = pcRef.current;
           if (!pc) {
             const iceConfig = await fetchDynamicIceServers();
+            if (!iceConfig || iceConfig.relayUnavailable) {
+              notify.error(iceConfig?.reason || 'Relay-only call aborted: TURN credentials unavailable.');
+              socket.emit('call:end', { callId: activeCallId, targetId, reason: 'network_error' });
+              resetCall('failed');
+              return;
+            }
             pc = new RTCPeerConnection(iceConfig);
             pcRef.current = pc;
             attachPeerListeners(pc, targetId, activeCallId, false);
@@ -460,7 +537,7 @@ export const CallProvider = ({ children }) => {
       socket.off('call:error', handleError);
       socket.off('group:call:started', handleGroupCallStarted);
     };
-  }, [socket, isConnected, attachPeerListeners, resetCall]);
+  }, [socket, isConnected, attachPeerListeners, resetCall, fetchDynamicIceServers]);
 
   const startCall = async (targetId, isVideo = true, targetName = 'User') => {
     if (!targetId || callStateRef.current !== 'idle') return;

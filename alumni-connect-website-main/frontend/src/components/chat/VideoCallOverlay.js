@@ -263,6 +263,11 @@ const VideoCallOverlay = () => {
                     <ShieldCheck className="w-3 h-3" /> TURN
                   </span>
                 )}
+                {!turnMeta.turnConfigured && turnMeta.degraded && (
+                  <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-amber-300 border-l border-white/15 pl-2">
+                    TURN Degraded
+                  </span>
+                )}
               </div>
 
               <div className="bg-black/60 backdrop-blur-md px-5 py-2 rounded-full text-white font-mono text-sm sm:text-base shadow-2xl border border-white/10 tracking-wider">

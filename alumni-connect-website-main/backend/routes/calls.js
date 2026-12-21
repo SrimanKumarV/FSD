@@ -1,9 +1,10 @@
 const express = require('express');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const axios = require('axios');
+const twilio = require('twilio');
 const router = express.Router();
 const { protect } = require('../middleware/auth');
+const { iceConfigLimiter } = require('../middleware/rateLimiters');
 const CallRecord = require('../models/CallRecord');
 const ChatGroup = require('../models/ChatGroup');
 const cache = require('../utils/cache');
@@ -14,11 +15,16 @@ const DEFAULT_STUN_SERVERS = [
   { urls: 'stun:stun.cloudflare.com:3478' }
 ];
 
+const DEFAULT_TWILIO_TTL_SECONDS = 1800;
+const DEFAULT_TWILIO_TIMEOUT_MS = 5000;
+const TWILIO_MAX_RETRIES = 2;
+
 // Privacy-safe bounded in-memory WebRTC & SFU runtime diagnostics (no PII/secrets)
 const runtimeCallDiagnostics = {
   turnFailures: 0,
   lastTurnError: null,
   lastTurnSuccessAt: null,
+  lastTurnFailureAt: null,
   iceFailures: 0,
   sfuFailures: 0,
   lastSfuError: null,
@@ -26,6 +32,28 @@ const runtimeCallDiagnostics = {
   setupSamplesMs: [],
   mediaUploadFailures: 0
 };
+
+// Track dynamic Twilio cache keys so reset/tests can purge cleanly
+const activeTwilioCacheKeys = new Set();
+
+function resetRuntimeCallDiagnostics() {
+  runtimeCallDiagnostics.turnFailures = 0;
+  runtimeCallDiagnostics.lastTurnError = null;
+  runtimeCallDiagnostics.lastTurnSuccessAt = null;
+  runtimeCallDiagnostics.lastTurnFailureAt = null;
+  runtimeCallDiagnostics.iceFailures = 0;
+  runtimeCallDiagnostics.sfuFailures = 0;
+  runtimeCallDiagnostics.lastSfuError = null;
+  runtimeCallDiagnostics.lastSfuSuccessAt = null;
+  runtimeCallDiagnostics.setupSamplesMs = [];
+  runtimeCallDiagnostics.mediaUploadFailures = 0;
+}
+
+async function clearIceCache() {
+  const keys = Array.from(activeTwilioCacheKeys);
+  activeTwilioCacheKeys.clear();
+  await Promise.all(keys.map(k => cache.del(k).catch(() => {})));
+}
 
 function recordSetupTime(ms) {
   const num = Number(ms);
@@ -36,31 +64,113 @@ function recordSetupTime(ms) {
   }
 }
 
+function getTwilioConfig() {
+  const accountSid = process.env.TWILIO_ACCOUNT_SID?.trim() || '';
+  const apiKey = process.env.TWILIO_API_KEY?.trim() || '';
+  const apiSecret = process.env.TWILIO_API_SECRET?.trim() || '';
+  const anySet = Boolean(accountSid || apiKey || apiSecret);
+  const allSet = Boolean(accountSid && apiKey && apiSecret);
+  const sidValid = /^AC[A-Za-z0-9_-]{6,}$/i.test(accountSid);
+  const apiKeyValid = /^SK[A-Za-z0-9_-]{6,}$/i.test(apiKey);
+  const secretValid = apiSecret.length >= 8;
+
+  return {
+    accountSid,
+    apiKey,
+    apiSecret,
+    anySet,
+    allSet,
+    valid: allSet && sidValid && apiKeyValid && secretValid
+  };
+}
+
+function resolveTwilioTtlSeconds() {
+  const raw = Number(process.env.TWILIO_TURN_TTL_SECONDS || process.env.TURN_TTL_SECONDS);
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_TWILIO_TTL_SECONDS;
+  return Math.min(86400, Math.max(60, Math.floor(raw)));
+}
+
+function resolveTwilioTimeoutMs() {
+  const raw = Number(process.env.TWILIO_TIMEOUT_MS);
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_TWILIO_TIMEOUT_MS;
+  return Math.min(15000, Math.max(50, Math.floor(raw)));
+}
+
+function sanitizeTurnError(err) {
+  const status = err?.status || err?.statusCode || err?.response?.status;
+  const code = String(err?.code || '').toUpperCase();
+  const msg = String(err?.message || '').toLowerCase();
+
+  if (status === 401 || status === 403 || code === '20003' || msg.includes('authenticate')) {
+    return 'Twilio NTS authentication failed (401/403)';
+  }
+  if (status === 400 || msg.includes('must start with ac') || msg.includes('invalid')) {
+    return 'Twilio NTS configuration or SID rejected';
+  }
+  if (status === 429 || code === '20429' || msg.includes('rate limit')) {
+    return 'Twilio NTS rate limit exceeded (429)';
+  }
+  if (code === 'ETIMEDOUT' || code === 'ECONNABORTED' || msg.includes('timed out') || msg.includes('timeout')) {
+    return 'Twilio NTS request timed out';
+  }
+  return 'Twilio NTS API unreachable or transient failure';
+}
+
+function isTransientTwilioError(err) {
+  const status = err?.status || err?.statusCode || err?.response?.status;
+  if (status && status < 500 && status !== 429) {
+    return false;
+  }
+  const msg = String(err?.message || '').toLowerCase();
+  if (msg.includes('must start with ac') || msg.includes('authenticate')) {
+    return false;
+  }
+  return true;
+}
+
+function normalizeTwilioIceServers(rawServers) {
+  if (!Array.isArray(rawServers)) return [];
+  const normalized = [];
+  for (const entry of rawServers) {
+    if (!entry) continue;
+    const urls = entry.urls || entry.url;
+    if (!urls) continue;
+    const item = { urls };
+    if (entry.username) item.username = String(entry.username);
+    if (entry.credential) item.credential = String(entry.credential);
+    normalized.push(item);
+  }
+  return normalized;
+}
+
 function getWebRtcReadiness() {
   const sharedSecret = process.env.TURN_SHARED_SECRET?.trim();
   const rawTurnUrls = process.env.TURN_URLS?.trim();
-  const meteredDomain = process.env.METERED_DOMAIN?.trim();
-  const meteredApiKey = process.env.METERED_API_KEY?.trim();
+  const twilioCfg = getTwilioConfig();
   const serverTurnUrl = process.env.TURN_URL?.trim();
   const serverTurnUser = process.env.TURN_USERNAME?.trim();
   const serverTurnCred = process.env.TURN_CREDENTIAL?.trim();
 
   let turnProvider = 'stun-only';
   let turnConfigured = false;
-  let turnUrlValid = true;
+  let turnConfigValid = true;
+  let configErrorMsg = null;
+
   if (sharedSecret && rawTurnUrls) {
     turnProvider = 'coturn-hmac-ephemeral';
     turnConfigured = true;
-    turnUrlValid = rawTurnUrls.split(',').every(u => /^turns?:/i.test(u.trim()));
-  } else if (meteredDomain && meteredApiKey) {
-    turnProvider = 'metered-ephemeral-api';
-    turnConfigured = true;
-    const cleanDomain = meteredDomain.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-    turnUrlValid = Boolean(cleanDomain && cleanDomain.includes('.'));
+    turnConfigValid = rawTurnUrls.split(',').every(u => /^turns?:/i.test(u.trim()));
+  } else if (twilioCfg.anySet) {
+    turnProvider = 'twilio';
+    turnConfigured = twilioCfg.allSet;
+    turnConfigValid = twilioCfg.valid;
+    if (!twilioCfg.valid) {
+      configErrorMsg = 'Incomplete or invalid Twilio NTS configuration (requires AC* TWILIO_ACCOUNT_SID, SK* TWILIO_API_KEY, and TWILIO_API_SECRET)';
+    }
   } else if (serverTurnUrl && serverTurnUser && serverTurnCred) {
     turnProvider = 'server-managed-turn';
     turnConfigured = true;
-    turnUrlValid = serverTurnUrl.split(',').every(u => /^turns?:/i.test(u.trim()));
+    turnConfigValid = serverTurnUrl.split(',').every(u => /^turns?:/i.test(u.trim()));
   }
 
   const livekitUrl = process.env.LIVEKIT_URL?.trim();
@@ -73,24 +183,36 @@ function getWebRtcReadiness() {
     ? Math.round(runtimeCallDiagnostics.setupSamplesMs.reduce((a, b) => a + b, 0) / runtimeCallDiagnostics.setupSamplesMs.length)
     : null;
 
+  const isDegraded = Boolean(runtimeCallDiagnostics.lastTurnError);
+  let turnStatus = 'unconfigured';
+  if (turnConfigured || twilioCfg.anySet) {
+    if (!turnConfigValid) {
+      turnStatus = 'configuration_error';
+    } else if (isDegraded) {
+      turnStatus = 'degraded';
+    } else {
+      turnStatus = 'healthy';
+    }
+  }
+
   return {
     turn: {
-      configured: turnConfigured,
+      configured: Boolean(turnConfigured && turnConfigValid),
       provider: turnProvider,
-      validConfig: turnUrlValid,
-      status: !turnConfigured
-        ? 'unconfigured'
-        : (!turnUrlValid ? 'configuration_error' : (runtimeCallDiagnostics.lastTurnError && !runtimeCallDiagnostics.lastTurnSuccessAt ? 'degraded' : 'healthy')),
+      validConfig: turnConfigValid,
+      credentialServiceReady: Boolean(turnConfigured && turnConfigValid && !isDegraded),
+      status: turnStatus,
       failures: runtimeCallDiagnostics.turnFailures,
       lastSuccessAt: runtimeCallDiagnostics.lastTurnSuccessAt,
-      lastError: runtimeCallDiagnostics.lastTurnError
+      lastFailureAt: runtimeCallDiagnostics.lastTurnFailureAt,
+      lastError: configErrorMsg || runtimeCallDiagnostics.lastTurnError
     },
     livekit: {
       configured: livekitConfigured,
       validConfig: livekitUrlValid,
       status: !livekitConfigured
         ? 'unconfigured'
-        : (!livekitUrlValid ? 'configuration_error' : (runtimeCallDiagnostics.lastSfuError && !runtimeCallDiagnostics.lastSfuSuccessAt ? 'degraded' : 'healthy')),
+        : (!livekitUrlValid ? 'configuration_error' : (runtimeCallDiagnostics.lastSfuError ? 'degraded' : 'healthy')),
       failures: runtimeCallDiagnostics.sfuFailures,
       lastSuccessAt: runtimeCallDiagnostics.lastSfuSuccessAt,
       lastError: runtimeCallDiagnostics.lastSfuError
@@ -103,22 +225,74 @@ function getWebRtcReadiness() {
   };
 }
 
+async function fetchTwilioIceTokenWithRetry(twilioCfg, ttlSeconds, timeoutMs) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= TWILIO_MAX_RETRIES + 1; attempt++) {
+    try {
+      const client = twilio(twilioCfg.apiKey, twilioCfg.apiSecret, {
+        accountSid: twilioCfg.accountSid,
+        timeout: timeoutMs
+      });
+
+      const tokenPromise = client.tokens.create({ ttl: ttlSeconds });
+      const timeoutPromise = new Promise((_, reject) => {
+        const timer = setTimeout(() => {
+          const timeoutErr = new Error('Twilio NTS request timed out');
+          timeoutErr.code = 'ETIMEDOUT';
+          reject(timeoutErr);
+        }, timeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      });
+
+      const token = await Promise.race([tokenPromise, timeoutPromise]);
+      const rawIceServers = token?.iceServers || token?.ice_servers || [];
+      const normalized = normalizeTwilioIceServers(rawIceServers);
+      if (normalized.length === 0) {
+        throw new Error('Twilio NTS returned an empty ICE server list');
+      }
+
+      const effectiveTtl = Math.max(
+        60,
+        Math.min(86400, Number(token?.ttl) || ttlSeconds)
+      );
+      return {
+        iceServers: normalized,
+        ttlSeconds: effectiveTtl
+      };
+    } catch (err) {
+      lastErr = err;
+      if (attempt > TWILIO_MAX_RETRIES || !isTransientTwilioError(err)) {
+        throw err;
+      }
+      const backoffMs = process.env.NODE_ENV === 'test' ? 15 * attempt : 150 * attempt;
+      await new Promise(resolve => setTimeout(resolve, backoffMs));
+    }
+  }
+  throw lastErr;
+}
+
 /**
  * Generates short-lived Coturn REST API HMAC-SHA1 credentials
- * (`use-auth-secret` specification) or fetches ephemeral Managed TURN credentials server-side.
- * Permanent TURN secrets are NEVER sent directly to clients.
+ * (`use-auth-secret` specification) or fetches ephemeral Twilio NTS credentials server-side.
+ * Permanent TURN secrets and Twilio API keys are NEVER sent directly to clients.
  */
 async function buildEphemeralIceServers(userId) {
   const iceServers = [...DEFAULT_STUN_SERVERS];
   let turnConfigured = false;
   let turnProvider = 'stun-only';
+  let turnStatus = 'unconfigured';
+  let turnDegraded = false;
+  let turnError = null;
+  let configuredProvider = 'stun-only';
+  let ttlSeconds = null;
+  let expiresAt = null;
 
   // Option A: Coturn REST shared-secret HMAC-SHA1 ephemeral credentials
   const sharedSecret = process.env.TURN_SHARED_SECRET && process.env.TURN_SHARED_SECRET.trim();
   const rawTurnUrls = process.env.TURN_URLS && process.env.TURN_URLS.trim();
   if (sharedSecret && rawTurnUrls) {
-    const ttlSeconds = Math.min(86400, Math.max(300, Number(process.env.TURN_TTL_SECONDS) || 3600));
-    const unixExpiry = Math.floor(Date.now() / 1000) + ttlSeconds;
+    const resolvedTtl = Math.min(86400, Math.max(300, Number(process.env.TURN_TTL_SECONDS) || 3600));
+    const unixExpiry = Math.floor(Date.now() / 1000) + resolvedTtl;
     const username = `${unixExpiry}:${String(userId)}`;
     const credential = crypto.createHmac('sha1', sharedSecret).update(username).digest('base64');
 
@@ -127,41 +301,87 @@ async function buildEphemeralIceServers(userId) {
       iceServers.push({ urls, username, credential });
       turnConfigured = true;
       turnProvider = 'coturn-hmac-ephemeral';
+      configuredProvider = 'coturn-hmac-ephemeral';
+      turnStatus = 'healthy';
+      ttlSeconds = resolvedTtl;
+      expiresAt = new Date(Date.now() + resolvedTtl * 1000).toISOString();
     }
   }
 
-  // Option B: Metered Managed TURN dynamic ephemeral API (cached per user for 30m)
-  const meteredDomain = process.env.METERED_DOMAIN && process.env.METERED_DOMAIN.trim();
-  const meteredApiKey = process.env.METERED_API_KEY && process.env.METERED_API_KEY.trim();
-  if (!turnConfigured && meteredDomain && meteredApiKey) {
-    const cacheKey = 'turn:metered:ephemeral';
-    let cachedTurn = await cache.get(cacheKey);
-    if (!cachedTurn) {
-      try {
-        const cleanDomain = meteredDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '');
-        const resp = await axios.get(
-          `https://${cleanDomain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredApiKey)}`,
-          { timeout: 5000 }
-        );
-        if (Array.isArray(resp.data)) {
-          cachedTurn = resp.data;
-          await cache.set(cacheKey, cachedTurn, 1800);
-          runtimeCallDiagnostics.lastTurnSuccessAt = new Date().toISOString();
-          runtimeCallDiagnostics.lastTurnError = null;
-        }
-      } catch (err) {
-        runtimeCallDiagnostics.turnFailures++;
-        runtimeCallDiagnostics.lastTurnError = 'Metered ephemeral API unreachable or unauthorized';
-        console.warn('[Calls/TURN] Metered ephemeral credential fetch failed:', err.message);
+  // Option B: Twilio Network Traversal Service (NTS) short-lived ephemeral credentials
+  const twilioCfg = getTwilioConfig();
+  if (!turnConfigured && twilioCfg.anySet) {
+    configuredProvider = 'twilio';
+    const requestedTtl = resolveTwilioTtlSeconds();
+
+    if (!twilioCfg.valid) {
+      runtimeCallDiagnostics.turnFailures++;
+      runtimeCallDiagnostics.lastTurnFailureAt = new Date().toISOString();
+      runtimeCallDiagnostics.lastTurnError = 'Incomplete or invalid Twilio NTS configuration (requires AC* TWILIO_ACCOUNT_SID, SK* TWILIO_API_KEY, and TWILIO_API_SECRET)';
+      turnDegraded = true;
+      turnStatus = 'configuration_error';
+      turnError = runtimeCallDiagnostics.lastTurnError;
+    } else {
+      const credFingerprint = crypto
+        .createHash('sha256')
+        .update(`${twilioCfg.accountSid}:${twilioCfg.apiKey}:${twilioCfg.apiSecret}`)
+        .digest('hex')
+        .slice(0, 12);
+      const cacheKey = `turn:twilio:nts:${credFingerprint}:${requestedTtl}`;
+      activeTwilioCacheKeys.add(cacheKey);
+
+      let cachedEntry = await cache.get(cacheKey);
+      const safetyBufferMs = 30 * 1000;
+      if (cachedEntry && (!Array.isArray(cachedEntry.iceServers) || !cachedEntry.expiresAtMs || Date.now() >= cachedEntry.expiresAtMs - safetyBufferMs)) {
+        cachedEntry = null;
+        await cache.del(cacheKey).catch(() => {});
       }
-    }
-    if (Array.isArray(cachedTurn) && cachedTurn.length > 0) {
-      // Append only relay entries (avoid duplicating default STUN unless needed)
-      cachedTurn.forEach(entry => {
-        if (entry && entry.urls) iceServers.push(entry);
-      });
-      turnConfigured = true;
-      turnProvider = 'metered-ephemeral-api';
+
+      if (!cachedEntry) {
+        try {
+          const timeoutMs = resolveTwilioTimeoutMs();
+          const result = await fetchTwilioIceTokenWithRetry(twilioCfg, requestedTtl, timeoutMs);
+          const issuedAtMs = Date.now();
+          const expiresAtMs = issuedAtMs + result.ttlSeconds * 1000;
+          cachedEntry = {
+            iceServers: result.iceServers,
+            ttlSeconds: result.ttlSeconds,
+            expiresAtMs
+          };
+
+          // Never cache temporary credentials up to or past their expiry
+          const cacheTtlSeconds = result.ttlSeconds - 60;
+          if (cacheTtlSeconds > 0) {
+            await cache.set(cacheKey, cachedEntry, cacheTtlSeconds);
+          }
+
+          runtimeCallDiagnostics.lastTurnSuccessAt = new Date(issuedAtMs).toISOString();
+          runtimeCallDiagnostics.lastTurnError = null;
+        } catch (err) {
+          runtimeCallDiagnostics.turnFailures++;
+          runtimeCallDiagnostics.lastTurnFailureAt = new Date().toISOString();
+          const sanitized = sanitizeTurnError(err);
+          runtimeCallDiagnostics.lastTurnError = sanitized;
+          turnDegraded = true;
+          turnStatus = 'degraded';
+          turnError = sanitized;
+          console.warn('[Calls/TURN] Twilio NTS ephemeral token generation failed:', sanitized);
+        }
+      }
+
+      if (cachedEntry && Array.isArray(cachedEntry.iceServers) && cachedEntry.iceServers.length > 0) {
+        const remainingSeconds = Math.max(1, Math.floor((cachedEntry.expiresAtMs - Date.now()) / 1000));
+        cachedEntry.iceServers.forEach(entry => {
+          if (entry && entry.urls) iceServers.push(entry);
+        });
+        turnConfigured = true;
+        turnProvider = 'twilio';
+        turnStatus = 'healthy';
+        turnDegraded = false;
+        turnError = null;
+        ttlSeconds = remainingSeconds;
+        expiresAt = new Date(cachedEntry.expiresAtMs).toISOString();
+      }
     }
   }
 
@@ -169,7 +389,7 @@ async function buildEphemeralIceServers(userId) {
   const serverTurnUrl = process.env.TURN_URL && process.env.TURN_URL.trim();
   const serverTurnUser = process.env.TURN_USERNAME && process.env.TURN_USERNAME.trim();
   const serverTurnCred = process.env.TURN_CREDENTIAL && process.env.TURN_CREDENTIAL.trim();
-  if (!turnConfigured && serverTurnUrl && serverTurnUser && serverTurnCred) {
+  if (!turnConfigured && !turnDegraded && serverTurnUrl && serverTurnUser && serverTurnCred) {
     iceServers.push({
       urls: serverTurnUrl.split(',').map(u => u.trim()).filter(Boolean),
       username: serverTurnUser,
@@ -177,21 +397,29 @@ async function buildEphemeralIceServers(userId) {
     });
     turnConfigured = true;
     turnProvider = 'server-managed-turn';
+    configuredProvider = 'server-managed-turn';
+    turnStatus = 'healthy';
+    ttlSeconds = 3600;
+    expiresAt = new Date(Date.now() + 3600 * 1000).toISOString();
   }
 
   return {
     iceServers,
     turnConfigured,
     turnProvider,
-    ttlSeconds: turnConfigured ? 3600 : null,
-    expiresAt: turnConfigured ? new Date(Date.now() + 3600 * 1000).toISOString() : null
+    configuredProvider,
+    turnStatus,
+    degraded: turnDegraded,
+    turnError,
+    ttlSeconds,
+    expiresAt
   };
 }
 
 // @desc    Get time-limited WebRTC ICE/TURN server configuration
 // @route   GET /api/calls/ice-config
-// @access  Private
-router.get('/ice-config', protect, async (req, res) => {
+// @access  Private (JWT-protected & rate-limited)
+router.get('/ice-config', protect, iceConfigLimiter, async (req, res) => {
   try {
     const config = await buildEphemeralIceServers(req.user.id);
     res.setHeader('Cache-Control', 'no-store');
@@ -394,3 +622,6 @@ module.exports = router;
 module.exports.buildEphemeralIceServers = buildEphemeralIceServers;
 module.exports.getWebRtcReadiness = getWebRtcReadiness;
 module.exports.recordSetupTime = recordSetupTime;
+module.exports.resetRuntimeCallDiagnostics = resetRuntimeCallDiagnostics;
+module.exports.clearIceCache = clearIceCache;
+module.exports.normalizeTwilioIceServers = normalizeTwilioIceServers;

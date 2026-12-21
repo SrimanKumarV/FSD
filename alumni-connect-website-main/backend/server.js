@@ -96,7 +96,6 @@ app.use(helmet({
         "https://res.cloudinary.com",
         "https://*.firebaseio.com",
         "https://identitytoolkit.googleapis.com",
-        "https://*.metered.ca",
         "https://*.livekit.cloud",
         "wss://*.livekit.cloud",
         "wss:",

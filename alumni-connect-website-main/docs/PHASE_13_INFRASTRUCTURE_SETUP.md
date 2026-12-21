@@ -2,14 +2,14 @@
 
 **Branch:** `feature/complete-communication-system`  
 **Architecture Approved:** **Option A — Separate Shared `SOCKET_REDIS_URL` Coordination Architecture**  
-**Targets:** Render Backends (`alumnex-backend-backup`, `alumnex-backend-2`, `alumnex-backend-9y5t`), Metered Managed TURN, LiveKit Cloud SFU.
+**Targets:** Render Backends (`alumnex-backend-backup`, `alumnex-backend-2`, `alumnex-backend-9y5t`), Twilio Network Traversal Service (NTS) TURN, LiveKit Cloud SFU.
 
 ---
 
 ## 1. Decision 1 — Shared Coordination Redis (`SOCKET_REDIS_URL`) Setup
 
 ### Architectural Behavior Implemented
-- Each backend preserves its own existing `REDIS_URL` untouched for ordinary HTTP caches (`external_contests`, `events`, `activity:dashboard:*`, `jobs:*`, `turn:metered:ephemeral`).
+- Each backend preserves its own existing `REDIS_URL` untouched for ordinary HTTP caches (`external_contests`, `events`, `activity:dashboard:*`, `jobs:*`, `turn:twilio:nts:*`).
 - A new independent coordination layer (`backend/utils/coordinationRedis.js`) reads `process.env.SOCKET_REDIS_URL` and powers:
   1. `@socket.io/redis-adapter` pub/sub (`backend/server.js`)
   2. Real-time presence (`active_users` hash in `backend/socket/socketHandler.js`)
@@ -40,25 +40,30 @@
 
 ---
 
-## 2. Decision 2 — Metered Managed TURN Relay Setup
+## 2. Decision 2 — Twilio Network Traversal Service (NTS) Managed TURN Setup
 
 ### How Backend Integration Works (`backend/routes/calls.js`)
-- `GET /api/calls/ice-config` requires authenticated JWT (`protect`) and responds with `Cache-Control: no-store`.
-- When `METERED_DOMAIN` and `METERED_API_KEY` are configured:
-  - Server calls `https://<METERED_DOMAIN>/api/v1/turn/credentials?apiKey=<METERED_API_KEY>` (never sent to browsers).
-  - Caches returned STUN/TURN (`turn:` UDP/TCP and `turns:` TLS) entries in local `cache` (`30 min` TTL) and returns `turnConfigured: true`, `turnProvider: "metered-ephemeral-api"`, `ttlSeconds: 3600`.
-  - If Metered fails or variables are unset, safely degrades to Google/Cloudflare STUN (`turnConfigured: false`, `turnProvider: "stun-only"`).
+- `GET /api/calls/ice-config` requires authenticated JWT (`protect`), is rate-limited via `iceConfigLimiter` (`429 RATE_LIMIT_ICE_CONFIG`), and responds with `Cache-Control: no-store`.
+- When `TWILIO_ACCOUNT_SID` (`AC*`), `TWILIO_API_KEY` (`SK*`), and `TWILIO_API_SECRET` are configured:
+  - Server initializes the official `twilio` Node.js SDK using `(TWILIO_API_KEY, TWILIO_API_SECRET, { accountSid: TWILIO_ACCOUNT_SID })` and calls `client.tokens.create({ ttl })` with a configurable TTL defaulting to **1800 seconds** (`TWILIO_TURN_TTL_SECONDS`), timeout guard (`TWILIO_TIMEOUT_MS`), and bounded retries for transient errors (`429` / `5xx` / network timeouts).
+  - Normalizes Twilio `iceServers` (`stun:`, `turn:` UDP/TCP, `turns:` TLS) and caches entries in local `cache` strictly below their expiry (`ttlSeconds - 60`, and never caches TTL `<= 60s`).
+  - Returns `turnConfigured: true`, `turnProvider: "twilio"`, `turnStatus: "healthy"`, `ttlSeconds`, and `expiresAt`. Account SIDs, API keys, secrets, and raw passwords are never returned to browsers or exposed in health telemetry/logs.
+  - If Twilio rejects credentials (`401`/`403`), times out, or fails configuration validation (`SK*` mistakenly passed as `TWILIO_ACCOUNT_SID`), `calls.js` fails fast without exposing secrets, marks `turnStatus: "degraded"` / `"configuration_error"` and `credentialServiceReady: false` in `getWebRtcReadiness()`, and `CallContext.js` aborts fail-closed whenever `?forceRelay=1` is requested (no silent STUN fallback).
 
-### Exact Manual Metered Account & Render Steps
-1. Sign up / log in at **Metered.ca** -> **Metered TURN** dashboard.
-2. Create a TURN project/application (free starter quota is available; check current monthly GB limits).
-3. Copy your app's **TURN Domain** (e.g., `your-app.metered.live`) and **API Secret Key**.
+### Exact Manual Twilio Console & Render Steps
+1. Sign up / log in at **Twilio Console** (`console.twilio.com`) -> **Account -> Keys & Credentials -> API keys & tokens** (or **Programmable Voice / Network Traversal Service**).
+2. Note your **Account SID** (must start with `AC...`).
+3. Create a **Standard API Key** and copy both:
+   - **API Key SID** (starts with `SK...`) -> `TWILIO_API_KEY`
+   - **API Key Secret** -> `TWILIO_API_SECRET`
 4. In Render Dashboard -> Environment Variables on **all 3 backend services**, add:
    ```env
-   METERED_DOMAIN=your-app.metered.live
-   METERED_API_KEY=<your-metered-secret-api-key>
+   TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+   TWILIO_API_KEY=SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+   TWILIO_API_SECRET=<your-twilio-api-secret>
+   TWILIO_TURN_TTL_SECONDS=1800
    ```
-5. Verify `GET /api/health` (`dependencies.webrtcTurn.configured === true`, `provider === "metered-ephemeral-api"`), then test 1:1 calling with `sessionStorage.setItem('alumnex_force_turn_relay', '1')` or `?forceRelay=1` on the web client and confirm `RELAY` appears in the `VideoCallOverlay` network HUD.
+5. Verify `GET /api/health` (`dependencies.webrtcTurn.configured === true`, `provider === "twilio"`, `credentialServiceReady === true`), then test 1:1 calling with `sessionStorage.setItem('alumnex_force_turn_relay', '1')` or `?forceRelay=1` on the web client and confirm `RELAY` appears in the `VideoCallOverlay` network HUD using Twilio TURN URLs.
 
 ---
 
@@ -79,3 +84,12 @@
    ```
 4. Verify CSP in `render.yaml` and `frontend/public/index.html` already includes `https://*.livekit.cloud` and `wss://*.livekit.cloud` (`connect-src`).
 5. Confirm `GET /api/health` shows `dependencies.livekitSfu.configured === true` and `status === "healthy"`.
+
+---
+
+## 4. MongoDB Atlas Index Verification — COMPLETE (`alumnex-connect` / `SRIMANcluster`)
+
+- **Status:** Verified **COMPLETE** on `alumnex-connect` (`SRIMANcluster`) with **no database changes required**.
+- Both partial unique indexes already exist, are **`READY`**, and match the Mongoose schema definitions:
+  1. `messages.sender_1_idempotencyKey_1` (`UNIQUE`, `PARTIAL`, `COMPOUND`, `READY`) — matches `backend/models/Message.js`: `{ sender: 1, idempotencyKey: 1 }`, `{ unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }`.
+  2. `chatgroups.inviteCode_1` (`UNIQUE`, `PARTIAL`, `READY`) — matches `backend/models/ChatGroup.js`: `{ inviteCode: 1 }`, `{ unique: true, partialFilterExpression: { inviteCode: { $type: 'string' } } }`.

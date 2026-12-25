@@ -1,18 +1,693 @@
+const crypto = require('crypto');
 const axios = require('axios');
 
-const GROQ_MODELS = [
-  process.env.GROQ_MODEL,
-  'openai/gpt-oss-120b',
-  'qwen/qwen3.8-27b',
-  'openai/gpt-oss-20b'
-].filter(Boolean);
+/**
+ * Configurable Multi-Provider Model Catalog (December 2026)
+ * Free-tier availability changes frequently; every provider & model can be overridden
+ * via environment variables without code changes.
+ *
+ * Verified provider status (as of Dec 2026):
+ * - Groq Free Tier: openai/gpt-oss-120b, qwen/qwen3.8-27b, openai/gpt-oss-20b (~30 RPM, 1,000 RPD)
+ *   (Legacy Llama 3.1/3.3/4 Scout free tiers were retired by Groq in 2026)
+ * - Google Gemini Free Tier: gemini-3-flash-preview / gemini-flash-latest / gemini-3.5-flash-lite
+ *   (Note: free-tier quotas vary by project/region, ~5–15 RPM)
+ * - Cerebras Free Trial: $5 expiring credit (30 days), fast inference on gpt-oss-120b, qwen-3-32b
+ * - OpenRouter Free Models: openrouter/free router & :free model variants (25+ free models)
+ */
+const DEFAULT_MODEL_CATALOG = {
+  groq: {
+    baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
+    envKey: 'GROQ_API_KEY',
+    models: [
+      {
+        id: 'openai/gpt-oss-120b',
+        tier: 'free',
+        contextWindow: 131072,
+        jsonMode: true,
+        speed: 'very_fast',
+        strengths: ['reasoning', 'structured_json', 'career_coaching', 'coding'],
+        tasks: ['chat', 'resume_analysis', 'job_match', 'interview_eval', 'interview_chat', 'draft', 'moderation']
+      },
+      {
+        id: 'qwen/qwen3.8-27b',
+        tier: 'free',
+        contextWindow: 131072,
+        jsonMode: true,
+        speed: 'very_fast',
+        strengths: ['coding', 'technical_qa', 'multilingual', 'structured_json'],
+        tasks: ['chat', 'resume_analysis', 'job_match', 'interview_eval', 'interview_chat', 'draft', 'moderation']
+      },
+      {
+        id: 'openai/gpt-oss-20b',
+        tier: 'free',
+        contextWindow: 131072,
+        jsonMode: true,
+        speed: 'ultra_fast',
+        strengths: ['fast_drafting', 'moderation', 'follow_up'],
+        tasks: ['chat', 'draft', 'moderation', 'interview_chat']
+      }
+    ]
+  },
+  gemini: {
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/models',
+    envKey: 'GEMINI_API_KEY',
+    models: [
+      {
+        id: 'gemini-3-flash-preview',
+        tier: 'free',
+        contextWindow: 1048576,
+        jsonMode: true,
+        speed: 'fast',
+        strengths: ['long_context', 'structured_json', 'reasoning', 'multilingual'],
+        tasks: ['chat', 'resume_analysis', 'job_match', 'interview_eval', 'interview_chat', 'draft', 'moderation']
+      },
+      {
+        id: 'gemini-flash-latest',
+        tier: 'free',
+        contextWindow: 1048576,
+        jsonMode: true,
+        speed: 'fast',
+        strengths: ['long_context', 'structured_json', 'general'],
+        tasks: ['chat', 'resume_analysis', 'job_match', 'interview_eval', 'interview_chat', 'draft', 'moderation']
+      },
+      {
+        id: 'gemini-3.5-flash-lite',
+        tier: 'free',
+        contextWindow: 1048576,
+        jsonMode: true,
+        speed: 'very_fast',
+        strengths: ['speed', 'low_latency', 'drafting'],
+        tasks: ['chat', 'draft', 'moderation', 'interview_chat']
+      }
+    ]
+  },
+  cerebras: {
+    baseUrl: 'https://api.cerebras.ai/v1/chat/completions',
+    envKey: 'CEREBRAS_API_KEY',
+    models: [
+      {
+        id: 'gpt-oss-120b',
+        tier: 'free_trial',
+        contextWindow: 131072,
+        jsonMode: true,
+        speed: 'ultra_fast',
+        strengths: ['reasoning', 'speed', 'structured_json'],
+        tasks: ['chat', 'resume_analysis', 'job_match', 'interview_eval', 'interview_chat', 'draft']
+      },
+      {
+        id: 'qwen-3-32b',
+        tier: 'free_trial',
+        contextWindow: 65536,
+        jsonMode: true,
+        speed: 'ultra_fast',
+        strengths: ['coding', 'speed', 'structured_json'],
+        tasks: ['chat', 'draft', 'interview_chat', 'moderation']
+      }
+    ]
+  },
+  openrouter: {
+    baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
+    envKey: 'OPENROUTER_API_KEY',
+    models: [
+      {
+        id: 'openrouter/free',
+        tier: 'free',
+        contextWindow: 128000,
+        jsonMode: false,
+        speed: 'medium',
+        strengths: ['auto_router', 'resilience', 'free_pool'],
+        tasks: ['chat', 'resume_analysis', 'job_match', 'interview_eval', 'interview_chat', 'draft', 'moderation']
+      },
+      {
+        id: 'google/gemma-4-31b:free',
+        tier: 'free',
+        contextWindow: 131072,
+        jsonMode: true,
+        speed: 'medium',
+        strengths: ['reasoning', 'instruction_following', 'multilingual'],
+        tasks: ['chat', 'resume_analysis', 'job_match', 'interview_eval', 'interview_chat', 'draft']
+      }
+    ]
+  }
+};
 
-const GEMINI_MODELS = [
-  process.env.GEMINI_MODEL,
-  'gemini-3.5-flash-lite',
-  'gemini-flash-latest',
-  'gemini-3.8-flash'
-].filter(Boolean);
+/**
+ * Task-specific token budgets, temperatures, and timeout configurations.
+ */
+const TASK_CONFIGS = {
+  chat: {
+    temperature: 0.45,
+    maxTokens: 1600,
+    maxHistoryChars: 12000,
+    maxHistoryMessages: 16,
+    timeoutMs: 25000,
+    cacheTtlMs: 0,
+    providerOrder: ['groq', 'gemini', 'cerebras', 'openrouter']
+  },
+  resume_analysis: {
+    temperature: 0.15,
+    maxTokens: 3200,
+    maxHistoryChars: 36000,
+    maxHistoryMessages: 4,
+    timeoutMs: 40000,
+    cacheTtlMs: 10 * 60 * 1000,
+    providerOrder: ['gemini', 'groq', 'cerebras', 'openrouter']
+  },
+  job_match: {
+    temperature: 0.15,
+    maxTokens: 1400,
+    maxHistoryChars: 20000,
+    maxHistoryMessages: 4,
+    timeoutMs: 25000,
+    cacheTtlMs: 10 * 60 * 1000,
+    providerOrder: ['groq', 'gemini', 'cerebras', 'openrouter']
+  },
+  interview_eval: {
+    temperature: 0.2,
+    maxTokens: 1600,
+    maxHistoryChars: 24000,
+    maxHistoryMessages: 4,
+    timeoutMs: 30000,
+    cacheTtlMs: 0,
+    providerOrder: ['gemini', 'groq', 'cerebras', 'openrouter']
+  },
+  interview_chat: {
+    temperature: 0.5,
+    maxTokens: 900,
+    maxHistoryChars: 12000,
+    maxHistoryMessages: 16,
+    timeoutMs: 20000,
+    cacheTtlMs: 0,
+    providerOrder: ['groq', 'cerebras', 'gemini', 'openrouter']
+  },
+  draft: {
+    temperature: 0.55,
+    maxTokens: 400,
+    maxHistoryChars: 6000,
+    maxHistoryMessages: 4,
+    timeoutMs: 15000,
+    cacheTtlMs: 0,
+    providerOrder: ['groq', 'cerebras', 'gemini', 'openrouter']
+  },
+  moderation: {
+    temperature: 0.0,
+    maxTokens: 200,
+    maxHistoryChars: 4000,
+    maxHistoryMessages: 4,
+    timeoutMs: 10000,
+    cacheTtlMs: 5 * 60 * 1000,
+    providerOrder: ['groq', 'gemini', 'cerebras', 'openrouter']
+  }
+};
+
+// Circuit breaker & telemetry state (in-memory per process; safe across instances)
+const CIRCUIT_FAILURE_THRESHOLD = 3;
+const CIRCUIT_COOLDOWN_MS = 60 * 1000; // 1 minute cooldown before half-open retry
+const MAX_TRANSIENT_RETRIES = 1; // Bounded retry with exponential backoff per model
+const MAX_CACHE_ENTRIES = 100;
+
+const providerHealth = new Map();
+const responseCache = new Map();
+
+function getHealthRecord(key) {
+  if (!providerHealth.has(key)) {
+    providerHealth.set(key, {
+      requests: 0,
+      successes: 0,
+      failures: 0,
+      consecutiveFailures: 0,
+      openUntil: 0,
+      totalLatencyMs: 0,
+      lastErrorStatus: null,
+      lastErrorAt: null,
+      lastSuccessAt: null
+    });
+  }
+  return providerHealth.get(key);
+}
+
+function isCircuitOpen(key) {
+  const rec = getHealthRecord(key);
+  if (rec.openUntil > Date.now()) {
+    return true;
+  }
+  return false;
+}
+
+function recordSuccess(key, latencyMs) {
+  const rec = getHealthRecord(key);
+  rec.requests += 1;
+  rec.successes += 1;
+  rec.consecutiveFailures = 0;
+  rec.openUntil = 0;
+  rec.totalLatencyMs += latencyMs;
+  rec.lastSuccessAt = new Date().toISOString();
+}
+
+function recordFailure(key, status, isAuthError = false) {
+  const rec = getHealthRecord(key);
+  rec.requests += 1;
+  rec.failures += 1;
+  rec.consecutiveFailures += 1;
+  rec.lastErrorStatus = status || 'network';
+  rec.lastErrorAt = new Date().toISOString();
+
+  // Auth errors immediately open a longer cooldown so we don't hammer with a bad key
+  if (isAuthError) {
+    rec.openUntil = Date.now() + 5 * 60 * 1000;
+  } else if (rec.consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) {
+    rec.openUntil = Date.now() + CIRCUIT_COOLDOWN_MS;
+  }
+}
+
+function getProviderHealthSnapshot() {
+  const now = Date.now();
+  const providers = {};
+  for (const [providerName, cfg] of Object.entries(DEFAULT_MODEL_CATALOG)) {
+    const configured = Boolean(process.env[cfg.envKey]?.trim());
+    const modelStats = getProviderModels(providerName).map((modelId) => {
+      const key = `${providerName}:${modelId}`;
+      const rec = getHealthRecord(key);
+      return {
+        model: modelId,
+        requests: rec.requests,
+        successes: rec.successes,
+        failures: rec.failures,
+        avgLatencyMs: rec.successes > 0 ? Math.round(rec.totalLatencyMs / rec.successes) : null,
+        circuitOpen: rec.openUntil > now,
+        lastErrorStatus: rec.lastErrorStatus,
+        lastSuccessAt: rec.lastSuccessAt
+      };
+    });
+    providers[providerName] = {
+      configured,
+      models: modelStats
+    };
+  }
+  return {
+    cacheEntries: responseCache.size,
+    providers
+  };
+}
+
+function resetProviderHealth() {
+  providerHealth.clear();
+  responseCache.clear();
+}
+
+function getProviderModels(providerName, task = null) {
+  const cfg = DEFAULT_MODEL_CATALOG[providerName];
+  if (!cfg) return [];
+
+  const envSingle = process.env[`${providerName.toUpperCase()}_MODEL`]?.trim();
+  const envListRaw = process.env[`${providerName.toUpperCase()}_MODELS`]?.trim();
+  const envList = envListRaw ? envListRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+
+  const catalogIds = cfg.models
+    .filter((m) => !task || !m.tasks || m.tasks.includes(task))
+    .map((m) => m.id);
+
+  const merged = [envSingle, ...envList, ...catalogIds].filter(Boolean);
+  return [...new Set(merged)];
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientError(err) {
+  const status = err?.response?.status;
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const code = err?.code;
+  return code === 'ECONNABORTED' || code === 'ETIMEDOUT' || code === 'ECONNRESET' || code === 'EAI_AGAIN';
+}
+
+function computeCacheKey(task, messages, systemInstruction, jsonMode) {
+  const hash = crypto.createHash('sha256');
+  hash.update(JSON.stringify({ task, jsonMode, systemInstruction: systemInstruction || '', messages }));
+  return hash.digest('hex');
+}
+
+function getCachedResponse(key, ttlMs) {
+  if (!ttlMs || ttlMs <= 0) return null;
+  const entry = responseCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt < Date.now()) {
+    responseCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function setCachedResponse(key, value, ttlMs) {
+  if (!ttlMs || ttlMs <= 0 || !value) return;
+  if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey) responseCache.delete(oldestKey);
+  }
+  responseCache.set(key, {
+    value,
+    expiresAt: Date.now() + ttlMs
+  });
+}
+
+/**
+ * Sanitizes and trims conversation history so requests stay within provider context budgets
+ * while always preserving the latest user turn and system instruction.
+ */
+function trimHistoryToBudget(messages = [], maxMessages = 16, maxChars = 12000) {
+  if (!Array.isArray(messages) || messages.length === 0) return [];
+
+  const systemMessages = [];
+  const conversational = [];
+
+  for (const msg of messages) {
+    if (!msg) continue;
+    const rawRole = String(msg.role || '').toLowerCase();
+    const content = String(msg.content ?? msg.text ?? '').trim();
+    if (!content) continue;
+
+    if (rawRole === 'system') {
+      systemMessages.push({ role: 'system', content });
+    } else if (rawRole === 'user' || rawRole === 'assistant' || rawRole === 'model') {
+      conversational.push({
+        role: rawRole === 'model' ? 'assistant' : rawRole,
+        content
+      });
+    }
+  }
+
+  if (conversational.length === 0) return systemMessages;
+
+  // Always retain the most recent turns within both message-count and char budgets
+  const kept = [];
+  let charBudget = Math.max(500, maxChars - systemMessages.reduce((sum, m) => sum + m.content.length, 0));
+
+  for (let i = conversational.length - 1; i >= 0 && kept.length < maxMessages; i -= 1) {
+    const msg = conversational[i];
+    if (kept.length > 0 && msg.content.length > charBudget) {
+      break;
+    }
+    const trimmedContent = msg.content.length > charBudget
+      ? msg.content.slice(0, charBudget)
+      : msg.content;
+    kept.unshift({ role: msg.role, content: trimmedContent });
+    charBudget -= trimmedContent.length;
+  }
+
+  return [...systemMessages, ...kept];
+}
+
+/**
+ * Ensures the messages array starts with the given systemInstruction when provided.
+ */
+function buildMessagesWithSystem(messages, systemInstruction) {
+  const cleaned = trimHistoryToBudget(messages, 40, 48000);
+  if (!systemInstruction) return cleaned;
+  const hasSameSystem = cleaned.some((m) => m.role === 'system' && m.content === systemInstruction);
+  if (hasSameSystem) return cleaned;
+  const nonSystem = cleaned.filter((m) => m.role !== 'system');
+  return [{ role: 'system', content: systemInstruction }, ...nonSystem];
+}
+
+/**
+ * Safely parses JSON from an LLM response (stripping markdown code fences if present).
+ */
+function extractJsonObject(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  let cleaned = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
+  const match = cleaned.match(/\{[\s\S]*\}/);
+  if (match) cleaned = match[0];
+  try {
+    const parsed = JSON.parse(cleaned);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Generic OpenAI-compatible chat completions caller (used by Groq, Cerebras, OpenRouter).
+ */
+async function callOpenAICompatibleProvider(providerName, messages, options = {}) {
+  const cfg = DEFAULT_MODEL_CATALOG[providerName];
+  if (!cfg) throw new Error(`Unknown AI provider: ${providerName}`);
+
+  const apiKey = process.env[cfg.envKey]?.trim();
+  if (!apiKey) throw new Error(`${providerName} API key not configured`);
+
+  const {
+    systemInstruction = null,
+    requestedModel = null,
+    temperature = 0.45,
+    maxTokens = 1600,
+    timeoutMs = 25000,
+    jsonMode = false,
+    task = null
+  } = options;
+
+  const baseModels = getProviderModels(providerName, task);
+  const modelsToTry = requestedModel
+    ? [requestedModel, ...baseModels.filter((m) => m !== requestedModel)]
+    : baseModels;
+
+  let preparedMessages = buildMessagesWithSystem(messages, systemInstruction);
+  if (jsonMode && !preparedMessages.some((m) => /json/i.test(m.content || ''))) {
+    preparedMessages = [
+      ...preparedMessages,
+      { role: 'system', content: 'Respond strictly with a single valid JSON object.' }
+    ];
+  }
+
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json'
+  };
+  if (providerName === 'openrouter') {
+    headers['HTTP-Referer'] = process.env.FRONTEND_URL || 'https://alumnex-connect.onrender.com';
+    headers['X-Title'] = 'Alumnex Connect';
+  }
+
+  let lastError = null;
+
+  for (const model of modelsToTry) {
+    const healthKey = `${providerName}:${model}`;
+    if (isCircuitOpen(healthKey)) {
+      continue;
+    }
+
+    const modelMeta = cfg.models.find((m) => m.id === model);
+    const supportsJsonFormat = modelMeta ? modelMeta.jsonMode !== false : true;
+
+    for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt += 1) {
+      const startMs = Date.now();
+      try {
+        const payload = {
+          model,
+          messages: preparedMessages,
+          temperature,
+          max_tokens: maxTokens
+        };
+        if (jsonMode && supportsJsonFormat) {
+          payload.response_format = { type: 'json_object' };
+        }
+
+        const response = await axios.post(cfg.baseUrl, payload, { headers, timeout: timeoutMs });
+        const content = response.data?.choices?.[0]?.message?.content;
+        const latencyMs = Date.now() - startMs;
+
+        if (!content || !String(content).trim()) {
+          throw new Error(`Empty response from ${providerName}:${model}`);
+        }
+        if (jsonMode && !extractJsonObject(content)) {
+          throw new Error(`Invalid JSON returned by ${providerName}:${model}`);
+        }
+
+        recordSuccess(healthKey, latencyMs);
+        return {
+          text: String(content),
+          provider: providerName,
+          model,
+          latencyMs,
+          usage: response.data?.usage || null,
+          isFallback: false
+        };
+      } catch (err) {
+        lastError = err;
+        const status = err?.response?.status;
+        const errMsg = err?.response?.data?.error?.message || err.message;
+        const isAuth = status === 401 || status === 403;
+
+        recordFailure(healthKey, status, isAuth);
+        console.warn(`[AI:${providerName}] ${model} attempt ${attempt + 1} failed (${status || 'error'}): ${errMsg}`);
+
+        if (isAuth) {
+          throw err;
+        }
+        if (attempt < MAX_TRANSIENT_RETRIES && isTransientError(err)) {
+          const backoffMs = Math.min(2000, 350 * Math.pow(2, attempt) + Math.floor(Math.random() * 150));
+          await sleep(backoffMs);
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  throw lastError || new Error(`All ${providerName} models failed or circuit breaker open`);
+}
+
+// 1. Call Groq (backward-compatible signature returns string)
+async function callGroq(messages, requestedModel = null, temperature = 0.45, jsonMode = false, systemInstruction = null) {
+  const result = await callOpenAICompatibleProvider('groq', messages, {
+    systemInstruction,
+    requestedModel,
+    temperature,
+    jsonMode
+  });
+  return result.text;
+}
+
+// 2. Call Cerebras (backward-compatible helper)
+async function callCerebras(messages, requestedModel = null, temperature = 0.45, jsonMode = false, systemInstruction = null) {
+  const result = await callOpenAICompatibleProvider('cerebras', messages, {
+    systemInstruction,
+    requestedModel,
+    temperature,
+    jsonMode
+  });
+  return result.text;
+}
+
+// 3. Call OpenRouter free models
+async function callOpenRouter(messages, requestedModel = null, temperature = 0.45, jsonMode = false, systemInstruction = null) {
+  const result = await callOpenAICompatibleProvider('openrouter', messages, {
+    systemInstruction,
+    requestedModel,
+    temperature,
+    jsonMode
+  });
+  return result.text;
+}
+
+// 4. Call Google Gemini
+async function callGeminiInternal(messages, systemInstruction, options = {}) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) throw new Error('Gemini API key not configured');
+
+  const {
+    temperature = 0.45,
+    maxTokens = 1600,
+    timeoutMs = 25000,
+    jsonMode = false,
+    task = null
+  } = options;
+
+  const trimmed = trimHistoryToBudget(messages, 40, 48000);
+  const contents = [];
+  for (const msg of trimmed) {
+    if (msg.role !== 'system') {
+      contents.push({
+        role: msg.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: msg.content || '' }]
+      });
+    }
+  }
+  if (contents.length === 0) {
+    contents.push({ role: 'user', parts: [{ text: 'Hello' }] });
+  }
+
+  const effectiveSystem = systemInstruction || trimmed.find((m) => m.role === 'system')?.content || null;
+  const payload = {
+    contents,
+    generationConfig: {
+      temperature,
+      maxOutputTokens: maxTokens
+    }
+  };
+  if (effectiveSystem) {
+    payload.systemInstruction = {
+      role: 'system',
+      parts: [{ text: effectiveSystem }]
+    };
+  }
+  if (jsonMode) {
+    payload.generationConfig.responseMimeType = 'application/json';
+  }
+
+  const modelsToTry = getProviderModels('gemini', task);
+  let lastError = null;
+
+  for (const model of modelsToTry) {
+    const healthKey = `gemini:${model}`;
+    if (isCircuitOpen(healthKey)) {
+      continue;
+    }
+
+    for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt += 1) {
+      const startMs = Date.now();
+      try {
+        const response = await axios.post(
+          `${DEFAULT_MODEL_CATALOG.gemini.baseUrl}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          payload,
+          {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: timeoutMs
+          }
+        );
+
+        const candidate = response.data?.candidates?.[0];
+        const parts = candidate?.content?.parts || [];
+        const text = parts.map((p) => p.text || '').join('').trim();
+        const latencyMs = Date.now() - startMs;
+
+        if (!text) {
+          throw new Error(`Empty response from gemini:${model}`);
+        }
+        if (jsonMode && !extractJsonObject(text)) {
+          throw new Error(`Invalid JSON returned by gemini:${model}`);
+        }
+
+        recordSuccess(healthKey, latencyMs);
+        return {
+          text,
+          provider: 'gemini',
+          model,
+          latencyMs,
+          usage: response.data?.usageMetadata || null,
+          isFallback: false
+        };
+      } catch (err) {
+        lastError = err;
+        const status = err?.response?.status;
+        const errMsg = err?.response?.data?.error?.message || err.message;
+        const isAuth = status === 401 || status === 403;
+
+        recordFailure(healthKey, status, isAuth);
+        console.warn(`[AI:gemini] ${model} attempt ${attempt + 1} failed (${status || 'error'}): ${errMsg}`);
+
+        if (isAuth) {
+          throw err;
+        }
+        if (attempt < MAX_TRANSIENT_RETRIES && isTransientError(err)) {
+          const backoffMs = Math.min(2000, 350 * Math.pow(2, attempt) + Math.floor(Math.random() * 150));
+          await sleep(backoffMs);
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  throw lastError || new Error('All Gemini models failed or circuit breaker open');
+}
+
+async function callGemini(messages, systemInstruction, jsonMode = false) {
+  const result = await callGeminiInternal(messages, systemInstruction, { jsonMode });
+  return result.text;
+}
 
 /**
  * Comprehensive Alumnex Connect Site Links Reference
@@ -41,203 +716,129 @@ const ALUMNEX_LINKS = {
 };
 
 /**
- * Enormous Smart Fallback Engine: Works 100% offline with zero external API dependencies.
- * Provides deep career coaching, technical roadmaps, and exact Alumnex Connect navigation hyperlinks.
+ * Offline Smart Fallback Engine: Works 100% locally with zero external API keys.
+ * Clearly scoped to accurate navigation, ATS guidance, and realistic career coaching
+ * without fabricating jobs, salaries, or live AI claims.
  */
-function generateSmartFallbackReply(messages) {
-  const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content || '';
+function generateSmartFallbackReply(messages = []) {
+  const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
   const q = lastUserMsg.toLowerCase().trim();
 
-  // 1. Identity, AI Models, APIs, Limits, Architecture
-  if (q.includes('what ai') || q.includes('which ai') || q.includes('what model') || q.includes('who are you') || 
-      q.includes('openai') || q.includes('gpt') || q.includes('gemini') || q.includes('groq') || 
-      q.includes('limit') || q.includes('api key') || q.includes('how do you work')) {
-    return `### 🤖 Alumnex Connect AI Career Mentor & Platform Navigator
+  if (
+    q.includes('what ai') || q.includes('which ai') || q.includes('what model') ||
+    q.includes('who are you') || q.includes('how do you work') || q.includes('api key')
+  ) {
+    return `### Alumnex Connect AI Career Mentor (Offline Fallback Active)
 
-I am the dedicated AI Career Mentor embedded directly into **Alumnex Connect**. 
+I am the **Alumnex Connect AI Career Mentor & Platform Navigator**.
 
-#### **My Engine Architecture & Resilience:**
-1. **Primary Engine**: **Groq Cloud API** (\`openai/gpt-oss-120b\`, \`qwen/qwen3.8-27b\`, \`llama3\`) for ultra-low latency, real-time responses.
-2. **Automatic Failover**: **Google Gemini API** (\`gemini-3.5-flash-lite\`, \`gemini-3.8-flash\`). If Groq encounters rate-limits (HTTP 429), timeouts, or server drops, the system seamlessly cascades to Gemini.
-3. **Local Offline Heuristic Engine**: If neither API key is active, or during complete internet outages, this built-in heuristic knowledge base provides instant navigation, career advice, and ATS checklists.
-4. **Data Isolation**: I operate strictly within the context of **Alumnex Connect** and do not depend on commercial OpenAI subscriptions.
+**Configured Multi-Provider Architecture:**
+1. **Groq Cloud** (\`openai/gpt-oss-120b\`, \`qwen/qwen3.8-27b\`, \`openai/gpt-oss-20b\`) — low-latency primary chat & structured JSON.
+2. **Google Gemini** (\`gemini-3-flash-preview\`, \`gemini-flash-latest\`, \`gemini-3.5-flash-lite\`) — long-context resume analysis & failover.
+3. **Cerebras** (\`gpt-oss-120b\`, \`qwen-3-32b\`) — optional high-speed failover when configured.
+4. **OpenRouter Free Pool** (\`openrouter/free\`, \`google/gemma-4-31b:free\`) — optional additional free-tier resilience.
+5. **Local Heuristic Engine** — currently responding because live provider APIs are unavailable or not configured.
 
-How can I assist your career or guide you through the platform today?`;
+How can I help you navigate Alumnex Connect or plan your next career step?`;
   }
 
-  // 2. Resume, ATS, CV Review
-  if (q.includes('resume') || q.includes('cv') || q.includes('ats') || q.includes('score') || q.includes('bio')) {
-    return `### 📄 Resume Polishing & ATS Optimization Guide
+  if (q.includes('resume') || q.includes('cv') || q.includes('ats')) {
+    return `### Resume & ATS Readiness Checklist
 
-An impactful tech resume must clear both automated ATS filters and recruiter screenings:
+*Note: I am currently in offline guidance mode. For an evidence-based score of your actual PDF/DOCX resume, upload it in the ${ALUMNEX_LINKS.resume}.*
 
-1. **Quantify Your Business Impact**: Replace generic descriptions with metrics:
-   - ❌ *"Created backend endpoints for user data"*
-   - ✅ *"Architected 12 RESTful microservices in Node.js/Express, reducing query latency by 42% using Redis caching."*
-2. **Mirror Job Keywords**: Align your skills verbatim with target job descriptions (e.g., Docker, TypeScript, CI/CD, React).
-3. **Clean ATS Formatting**: Use standard single-column layout, standard headers (Education, Experience, Projects, Skills), and clean bullet points without tables or nested graphics.
+1. **Quantify real impact** — pair action verbs with verified metrics (latency reduced, users served, tests added). Never invent numbers.
+2. **Match target-role keywords** — mirror tools and concepts you genuinely used that appear in the job description.
+3. **Keep formatting ATS-safe** — single-column layout, standard headings (Summary, Education, Experience, Projects, Skills), no tables or embedded text images.
+4. **Check completeness** — email, phone/LinkedIn/GitHub, graduation year, and concise bullet points (1–2 lines each).
 
-👉 **Analyze Your Resume Now**:
-Upload your PDF resume against any job description using our ${ALUMNEX_LINKS.resume} for instant match scoring, missing keyword analysis, and recruiter suggestions!`;
+Upload your PDF or DOCX in the ${ALUMNEX_LINKS.resume} to run the full 18-point evaluation.`;
   }
 
-  // 3. Jobs, Internships, Placements, Careers
-  if (q.includes('job') || q.includes('intern') || q.includes('hire') || q.includes('hiring') || 
-      q.includes('career') || q.includes('vacancy') || q.includes('placement') || q.includes('referral')) {
-    return `### 💼 Job Opportunities & Alumni Referrals
+  if (q.includes('job') || q.includes('intern') || q.includes('hire') || q.includes('placement') || q.includes('referral')) {
+    return `### Jobs, Internships & Alumni Referrals
 
-Alumnex Connect provides direct access to opportunities posted by verified alumni and partner companies:
+I cannot look up live job listings or salary figures in offline mode, but you can explore verified openings directly:
 
-* **Browse Verified Listings**: Filter roles by domain, experience level, remote availability, and department on our ${ALUMNEX_LINKS.jobs}.
-* **Career Board & Pipeline**: Track hiring drives and application statuses on our ${ALUMNEX_LINKS.careerBoard}.
-* **Unlock Alumni Referrals**: Find alumni working at your dream company on the ${ALUMNEX_LINKS.network} and request a direct referral!
-
-💡 *Pro-Tip: Always attach a tailored cover note and an ATS-optimized resume analyzed with our ${ALUMNEX_LINKS.resume}.*`;
+* **Jobs Portal**: Browse active listings posted by alumni and partners on ${ALUMNEX_LINKS.jobs}.
+* **Career Board**: Track your application pipeline on ${ALUMNEX_LINKS.careerBoard}.
+* **Alumni Referrals**: Search alumni by company and department on ${ALUMNEX_LINKS.network} before sending a tailored note.
+* **Resume Check**: Tailor your resume with ${ALUMNEX_LINKS.resume} before applying.`;
   }
 
-  // 4. Mentorship & Alumni Networking
-  if (q.includes('mentor') || q.includes('senior') || q.includes('guidance') || 
-      q.includes('alumni') || q.includes('network') || q.includes('connect') || q.includes('advice')) {
-    return `### 🤝 Alumni Mentorship & Networking
+  if (q.includes('mentor') || q.includes('senior') || q.includes('alumni') || q.includes('network')) {
+    return `### Alumni Mentorship & Networking
 
-Connecting with alumni who already walked your path is one of the highest-leverage actions you can take:
-
-* **Find a Mentor**: Browse industry professionals across software engineering, cloud, product management, and data science on the ${ALUMNEX_LINKS.mentorship}.
-* **Alumni Directory**: Search alumni by graduation year, company, industry, or department on the ${ALUMNEX_LINKS.network}.
-* **AI Outreach Assistant**: When requesting mentorship, the platform automatically drafts personalized connection messages based on your shared academic background.
-* **1-on-1 Sessions**: Schedule mock interviews, resume critiques, and career roadmap discussions directly through the portal.`;
+* **Find a Mentor**: Filter alumni mentors by domain and experience on the ${ALUMNEX_LINKS.mentorship}.
+* **Alumni Directory**: Search by graduation year, department, or company on the ${ALUMNEX_LINKS.network}.
+* **Outreach tip**: Mention a specific shared connection, what you are working on, and a concrete 15–20 minute question.`;
   }
 
-  // 5. Coding Contests, Hackathons & Events
-  if (q.includes('event') || q.includes('contest') || q.includes('hackathon') || 
-      q.includes('webinar') || q.includes('workshop') || q.includes('competition') || q.includes('codeforces')) {
-    return `### 🏆 Events, Hackathons & Competitive Coding
+  if (q.includes('event') || q.includes('contest') || q.includes('hackathon') || q.includes('codeforces')) {
+    return `### Events, Hackathons & Coding Contests
 
-Stay ahead of upcoming campus events and global competitive programming rounds:
-
-* **Live Events Calendar**: View campus tech fests, alumni speaker webinars, and career workshops on the ${ALUMNEX_LINKS.events}.
-* **Competitive Coding Contests**: The Events Hub automatically aggregates live and upcoming contests from LeetCode, Codeforces, and HackerRank.
-* **Assemble Your Squad**: Need teammates for an upcoming hackathon? Post your team requirements on ${ALUMNEX_LINKS.collab}!`;
+* View campus events, webinars, and aggregated coding contests on ${ALUMNEX_LINKS.events}.
+* Find teammates for hackathons or side projects on ${ALUMNEX_LINKS.collab}.`;
   }
 
-  // 6. DevPulse & Developer Stats (GitHub & LeetCode)
-  if (q.includes('devpulse') || q.includes('github') || q.includes('leetcode') || 
-      q.includes('commit') || q.includes('streak') || q.includes('stats') || q.includes('coding profile')) {
-    return `### ⚡ DevPulse: Developer Analytics & Activity Tracking
+  if (q.includes('devpulse') || q.includes('github') || q.includes('leetcode') || q.includes('streak')) {
+    return `### DevPulse & Developer Activity
 
-DevPulse aggregates real-time metrics directly from your developer profiles:
-
-* **Live GitHub Stats**: Automatically tracks your contribution streak, repositories, stars, and primary programming languages.
-* **LeetCode Integration**: Monitors problem-solving counts across Easy, Medium, and Hard, plus contest ranking.
-* **Badges & Verification**: Earn verified engineering badges displayed on your public profile.
-
-👉 View your personal metrics or compare with peers on ${ALUMNEX_LINKS.devpulse}, and check who is topping the charts on the ${ALUMNEX_LINKS.leaderboard}!`;
+* Track GitHub contributions and LeetCode problem counts on ${ALUMNEX_LINKS.devpulse}.
+* Compare community standings on the ${ALUMNEX_LINKS.leaderboard}.
+* Set daily/weekly coding goals on the ${ALUMNEX_LINKS.activity}.`;
   }
 
-  // 7. Leaderboard & Rankings
-  if (q.includes('leaderboard') || q.includes('rank') || q.includes('standing') || q.includes('top coder') || q.includes('points')) {
-    return `### 🥇 Campus & Alumni Leaderboard
+  if (q.includes('leaderboard') || q.includes('rank') || q.includes('points')) {
+    return `### Campus & Alumni Leaderboard
 
-The Alumnex Connect Leaderboard honors the most active developers and community contributors:
-
-* **DevPulse Standings**: Ranked by LeetCode problem solving, GitHub open-source contributions, and consistent streaks.
-* **Mentorship & Community Contributions**: Points earned by alumni mentors answering forum queries and holding sessions.
-
-Check where you rank on the ${ALUMNEX_LINKS.leaderboard}!`;
+Check your developer activity and community contribution rankings on the ${ALUMNEX_LINKS.leaderboard}.`;
   }
 
-  // 8. Projects & Collaboration
-  if (q.includes('project') || q.includes('collab') || q.includes('team') || 
-      q.includes('partner') || q.includes('repo') || q.includes('showcase')) {
-    return `### 🚀 Projects & Open Collaboration
+  if (q.includes('project') || q.includes('collab') || q.includes('team') || q.includes('showcase')) {
+    return `### Projects & Collaboration
 
-Building production-grade projects is the best proof of your technical capabilities:
-
-* **Project Showcase**: Publish your full-stack applications, open-source repos, and live demos on the ${ALUMNEX_LINKS.projects}.
-* **Project Collaboration**: Find co-founders, frontend/backend partners, and hackathon teammates on ${ALUMNEX_LINKS.collab}.
-* **Feedback**: Get code reviews and architecture feedback from experienced alumni working in the industry!`;
+* Showcase deployed applications and repositories on ${ALUMNEX_LINKS.projects}.
+* Recruit project or hackathon teammates on ${ALUMNEX_LINKS.collab}.`;
   }
 
-  // 9. Startups & Business Directory
-  if (q.includes('startup') || q.includes('business') || q.includes('founder') || 
-      q.includes('entrepreneur') || q.includes('venture') || q.includes('directory')) {
-    return `### 🏢 Alumni Startups & Business Directory
+  if (q.includes('startup') || q.includes('business') || q.includes('founder') || q.includes('entrepreneur')) {
+    return `### Alumni Startups & Business Directory
 
-Discover the entrepreneurial ecosystem founded by your college alumni:
-
-* **Alumni Ventures**: Explore alumni-led startups across SaaS, FinTech, EdTech, and AI on the ${ALUMNEX_LINKS.businesses}.
-* **Early Hiring & Internships**: Many alumni founders actively seek interns and junior developers from their alma mater.
-* **Register Your Venture**: If you have launched a startup or consultancy, add it to the directory to gain visibility and recruit talent!`;
+Explore alumni-founded startups and ventures on ${ALUMNEX_LINKS.businesses}.`;
   }
 
-  // 10. Tech Hub & Discussion Forum
-  if (q.includes('tech hub') || q.includes('techhub') || q.includes('forum') || 
-      q.includes('discussion') || q.includes('community') || q.includes('article') || q.includes('ask')) {
-    return `### 💡 Tech Hub & Community Discussions
+  if (q.includes('tech hub') || q.includes('forum') || q.includes('discussion')) {
+    return `### Tech Hub & Discussion Forum
 
-Engage in knowledge sharing with peers and seasoned industry professionals:
-
-* **Tech Hub**: Read and publish technical articles, architecture deep dives, and tutorials on the ${ALUMNEX_LINKS.techHub}.
-* **Discussion Forum**: Ask technical questions, seek academic advice, and debate tech stacks on the ${ALUMNEX_LINKS.forum}.
-* Upvote top solutions, contribute answers, and build your technical reputation across the institution.`;
+* Publish or read technical articles on ${ALUMNEX_LINKS.techHub}.
+* Ask technical or career questions on the ${ALUMNEX_LINKS.forum}.`;
   }
 
-  // 11. Real-Time Chat & Video Calling
-  if (q.includes('chat') || q.includes('message') || q.includes('video call') || 
-      q.includes('call') || q.includes('dm') || q.includes('inbox')) {
-    return `### 💬 Real-Time Messaging & 1-on-1 Video Calling
+  if (q.includes('chat') || q.includes('message') || q.includes('video call') || q.includes('call')) {
+    return `### Messaging & Video Calling
 
-Alumnex Connect features built-in communication tools:
-
-* **Direct & Group Messaging**: Chat in real-time with WebSockets via Socket.IO on the ${ALUMNEX_LINKS.chat}.
-* **1-on-1 Video Calling**: Launch high-definition peer-to-peer WebRTC video calls directly from any chat conversation for mock interviews or mentoring sessions.
-* **Instant Notifications**: Receive immediate alerts when an alumnus or peer responds.`;
+Use real-time chat and 1-on-1 voice/video calling on ${ALUMNEX_LINKS.chat}.`;
   }
 
-  // 12. Activity Hub & Daily Goals
-  if (q.includes('activity') || q.includes('goal') || q.includes('reminder') || 
-      q.includes('habit') || q.includes('streak') || q.includes('target')) {
-    return `### 🎯 Activity Hub & Personalized Goal Tracker
+  if (q.includes('setting') || q.includes('theme') || q.includes('2fa') || q.includes('mfa') || q.includes('password') || q.includes('security')) {
+    return `### Account Settings & Security
 
-Maintain daily discipline with automated goal tracking and email digests:
-
-* **Set Weekly Goals**: Define learning hours, coding problems, and project milestones on the ${ALUMNEX_LINKS.activity}.
-* **Smart Reminders**: Receive automated email digests and reminders powered by Brevo SMTP keep-alive services.
-* **Track Growth**: Visualize your completion rates and maintain your activity streaks.`;
+* Manage Two-Factor Authentication (TOTP), recovery codes, trusted devices, and passwords in ${ALUMNEX_LINKS.settings}.
+* Update your bio, department, and profile details on ${ALUMNEX_LINKS.profile}.`;
   }
 
-  // 13. Settings, Theme, Dark Mode & Security (2FA)
-  if (q.includes('setting') || q.includes('theme') || q.includes('dark mode') || 
-      q.includes('password') || q.includes('2fa') || q.includes('two factor') || q.includes('security')) {
-    return `### ⚙️ Account Settings & Security
+  if (q.includes('help') || q.includes('support') || q.includes('faq') || q.includes('bug') || q.includes('feedback')) {
+    return `### Help Centre & Feedback
 
-Manage your security and platform experience:
-
-* **Security & 2FA**: Enable Two-Factor Authentication (2FA) and manage your password on ${ALUMNEX_LINKS.settings}.
-* **Appearance**: Toggle between Dark Mode and Light Mode anytime via the navbar or settings page.
-* **Profile Information**: Update your graduation year, roll number, bio, and social handles on your ${ALUMNEX_LINKS.profile}.`;
+* Browse guides and FAQs in the ${ALUMNEX_LINKS.help}.
+* Report bugs or suggest improvements on ${ALUMNEX_LINKS.feedback}.`;
   }
 
-  // 14. Help, FAQ, Support & Feedback
-  if (q.includes('help') || q.includes('support') || q.includes('faq') || 
-      q.includes('bug') || q.includes('feedback') || q.includes('issue') || q.includes('contact')) {
-    return `### 🛟 Help Centre & Community Feedback
+  if (q.includes('sitemap') || q.includes('all links') || q.includes('all pages') || q.includes('navigate') || q.includes('features')) {
+    return `### Alumnex Connect Navigation Map
 
-Need assistance or have ideas to improve Alumnex Connect?
-
-* **Help Centre**: Find interactive guides, walkthroughs, and FAQs on the ${ALUMNEX_LINKS.help}.
-* **Feedback Submission**: Report bugs or suggest new features to the engineering team on the ${ALUMNEX_LINKS.feedback}.
-* **Official Support**: Reach out to the institutional alumni relations committee for verification or account queries.`;
-  }
-
-  // 15. Complete Site Map / All Links / Navigation
-  if (q.includes('sitemap') || q.includes('all links') || q.includes('all pages') || 
-      q.includes('navigate') || q.includes('explore') || q.includes('menu') || q.includes('features')) {
-    return `### 🗺️ Alumnex Connect Complete Navigation Map
-
-Here is every service and page available to you:
-
-| Category | Available Services & Hyperlinks |
+| Category | Pages |
 | :--- | :--- |
 | **Main** | ${ALUMNEX_LINKS.dashboard} • ${ALUMNEX_LINKS.profile} • ${ALUMNEX_LINKS.settings} |
 | **Connect** | ${ALUMNEX_LINKS.network} • ${ALUMNEX_LINKS.mentorship} • ${ALUMNEX_LINKS.businesses} • ${ALUMNEX_LINKS.chat} |
@@ -245,296 +846,191 @@ Here is every service and page available to you:
 | **Career** | ${ALUMNEX_LINKS.jobs} • ${ALUMNEX_LINKS.careerBoard} • ${ALUMNEX_LINKS.resume} |
 | **Collaborate** | ${ALUMNEX_LINKS.projects} • ${ALUMNEX_LINKS.collab} • ${ALUMNEX_LINKS.events} |
 | **Engagement** | ${ALUMNEX_LINKS.devpulse} • ${ALUMNEX_LINKS.leaderboard} • ${ALUMNEX_LINKS.activity} |
-| **Support** | ${ALUMNEX_LINKS.help} • ${ALUMNEX_LINKS.feedback} |
-
-Which service would you like to explore?`;
+| **Support** | ${ALUMNEX_LINKS.help} • ${ALUMNEX_LINKS.feedback} |`;
   }
 
-  // 16. Technical Focus: React & Frontend
-  if (q.includes('react') || q.includes('frontend') || q.includes('css') || q.includes('tailwind') || q.includes('javascript') || q.includes('typescript')) {
-    return `### ⚛️ Frontend & React Mastery
+  if (q.includes('interview') || q.includes('star method') || q.includes('behavioral') || q.includes('system design')) {
+    return `### Technical & Behavioral Interview Prep
 
-To build enterprise-grade modern web applications:
+1. **Behavioral (STAR):** State **Situation**, **Task**, concrete **Action**, and verified **Result**.
+2. **Coding:** Clarify constraints and edge cases first, state time/space complexity, then implement cleanly and trace an example.
+3. **System Design:** Cover requirements, API/data model, read/write scaling, caching (e.g., Redis), failure modes, and security.
 
-1. **State Architecture**: Master hooks (\`useState\`, \`useEffect\`, \`useMemo\`, \`useCallback\`, custom hooks) and global state (Context API, Zustand, or Redux Toolkit).
-2. **TypeScript**: Strongly type your components, props, API response contracts, and union types.
-3. **Performance Optimization**: Use code-splitting with \`React.lazy\`, memoization, virtualization for large lists, and maintain sub-second Core Web Vitals.
-4. **Interactive UI**: Combine Tailwind CSS or CSS Modules with Framer Motion for sleek micro-interactions.
-
-💡 *Put this into practice by building a showcase project and sharing it on our ${ALUMNEX_LINKS.projects}!*`;
+Practice 1-on-1 with an alumnus via ${ALUMNEX_LINKS.mentorship}.`;
   }
 
-  // 17. Technical Focus: Node.js, Backend & Databases
-  if (q.includes('node') || q.includes('backend') || q.includes('express') || q.includes('mongodb') || q.includes('sql') || q.includes('api') || q.includes('redis')) {
-    return `### 🛠️ Backend Engineering & Scalable Architecture
+  return `### Alumnex Connect AI Mentor (Offline Fallback Mode)
 
-Key competencies required for backend roles:
+I am currently running in offline fallback mode because live AI provider APIs are temporarily unavailable or not configured, so I cannot generate custom live analysis for: *"${lastUserMsg.slice(0, 120)}${lastUserMsg.length > 120 ? '...' : ''}"*.
 
-1. **RESTful Architecture**: Idempotent routes, proper HTTP status codes, robust input validation (Joi/Zod), and rate-limiting.
-2. **Database Mastery**: Efficient indexing, query optimization, aggregate pipelines in MongoDB, and transaction management in PostgreSQL/MySQL.
-3. **Security First**: JWT access/refresh token rotation, bcrypt password hashing, CORS configuration, and CSRF protection.
-4. **Real-time & Caching**: Socket.IO for WebSockets and Redis for in-memory caching and session state.
-
-💡 *Need an internship or backend role? Check openings on the ${ALUMNEX_LINKS.jobs}!*`;
-  }
-
-  // 18. Technical Interview & Behavioral Prep
-  if (q.includes('interview') || q.includes('prep') || q.includes('star method') || q.includes('behavioral') || q.includes('system design')) {
-    return `### 🎯 Technical & Behavioral Interview Strategy
-
-Succeeding in tech interviews requires structured communication:
-
-1. **The STAR Method (Behavioral)**:
-   - **Situation**: Context of your project or dilemma.
-   - **Task**: The specific engineering challenge you faced.
-   - **Action**: Concrete technical decisions you took.
-   - **Result**: Quantifiable outcome (e.g., *"Resolved memory leak, boosting uptime to 99.98%"*).
-2. **Coding Interviews**: Clarify constraints, test edge cases, state time/space complexity ($O(N)$), and think aloud before writing code.
-3. **System Design**: Discuss scaling, database trade-offs (SQL vs NoSQL), caching layers (Redis), and load balancers.
-
-💡 *Schedule a 1-on-1 mock interview with an experienced alumnus on our ${ALUMNEX_LINKS.mentorship}!*`;
-  }
-
-  // 19. Career Roadmap & Student Advice
-  if (q.includes('roadmap') || q.includes('student') || q.includes('first year') || q.includes('final year') || q.includes('freshman') || q.includes('how to start')) {
-    return `### 🗺️ High-Yield 4-Year Engineering Roadmap
-
-1. **Year 1 - Fundamentals**: Master one primary programming language (C++, Java, or Python) and data structures.
-2. **Year 2 - Development**: Build 2-3 full-stack projects using React, Node.js, and MongoDB/SQL. Learn Git and track commits on ${ALUMNEX_LINKS.devpulse}.
-3. **Year 3 - Competitive Practice & Internships**: Solve 150+ LeetCode problems, participate in ${ALUMNEX_LINKS.events}, and secure your first internship via ${ALUMNEX_LINKS.jobs}.
-4. **Year 4 - Placements & Networking**: Optimize your resume on ${ALUMNEX_LINKS.resume}, connect with alumni mentors on ${ALUMNEX_LINKS.mentorship}, and prepare for system design rounds.`;
-  }
-
-  // 20. Language Preferences / Multilingual
-  if (q.includes('language') || q.includes('hindi') || q.includes('spanish') || q.includes('french') || q.includes('tamil') || q.includes('telugu')) {
-    return `### 🌐 Language & Programming Preferences
-
-I can assist you across:
-* **Human Languages**: English, Hindi, Spanish, French, German, Tamil, Telugu, and more. Just let me know your preferred language!
-* **Programming Languages**: Python, Java, JavaScript, TypeScript, C++, Go, Rust, or SQL.
-
-Feel free to ask your question in any language!`;
-  }
-
-  // 21. Default Welcome & Smart Guide
-  return `### 👋 Hello! I'm your Alumnex Connect AI Career Mentor
-
-I'm here to help you navigate your career journey and make the most of **Alumnex Connect**:
-
-* 📄 **Resume Review**: Check your ATS readiness on the ${ALUMNEX_LINKS.resume}.
-* 🤝 **Mentorship**: Book 1-on-1 sessions with senior alumni on the ${ALUMNEX_LINKS.mentorship}.
-* 💼 **Jobs & Referrals**: Explore openings on the ${ALUMNEX_LINKS.jobs} and ${ALUMNEX_LINKS.careerBoard}.
-* ⚡ **DevPulse**: Connect your GitHub & LeetCode on ${ALUMNEX_LINKS.devpulse} and see your ranking on the ${ALUMNEX_LINKS.leaderboard}.
-* 🏆 **Events & Contests**: Join webinars and coding contests on ${ALUMNEX_LINKS.events}.
-* 🚀 **Projects**: Collaborate on hackathons via ${ALUMNEX_LINKS.collab}.
-
-What would you like to work on today? Ask me any technical question, request interview prep, or ask for any page link!`;
+Here is what works right now:
+* **Resume Analysis (Deterministic 18-Point Engine):** ${ALUMNEX_LINKS.resume}
+* **Browse Jobs & Internships:** ${ALUMNEX_LINKS.jobs}
+* **Connect with Alumni Mentors:** ${ALUMNEX_LINKS.mentorship}
+* **Track Coding Stats:** ${ALUMNEX_LINKS.devpulse}
+* **Platform Map:** Ask *"show all pages"* for every link.`;
 }
 
 /**
- * Smart Fallback JSON for structured endpoints (ATS resume, job match, content moderation)
+ * Honest offline JSON fallback (never fabricates resume skills or inflated ATS scores).
  */
-function generateSmartFallbackJSON(messages, systemInstruction = '') {
-  const combined = (systemInstruction + ' ' + messages.map(m => m.content).join(' ')).toLowerCase();
-  
+function generateSmartFallbackJSON(messages = [], systemInstruction = '') {
+  const combined = `${systemInstruction} ${messages.map((m) => m.content || '').join(' ')}`.toLowerCase();
+
   if (combined.includes('istoxic') || combined.includes('moderation')) {
-    return JSON.stringify({ isToxic: false, reason: "Allowed" });
+    return JSON.stringify({ isToxic: false, reason: 'Allowed (offline fallback)' });
   }
   if (combined.includes('atsscore') || combined.includes('resume')) {
     return JSON.stringify({
-      atsScore: 84,
-      stars: 4.5,
-      grammarScore: 90,
-      impactScore: 82,
-      rating: "Strong Match",
-      matchedSkills: ["JavaScript", "React", "Node.js", "MongoDB", "Git"],
-      missingSkills: ["Docker", "CI/CD", "AWS"],
-      strengths: ["Clear project descriptions with relevant tech stack", "Good structure and readable section formatting"],
-      weaknesses: ["Could include more quantifiable business metrics (percentages, throughput, scale)"],
-      suggestions: ["Quantify impact in project bullets", "Highlight deployment and cloud architecture experience"]
+      error: 'LIVE_AI_UNAVAILABLE',
+      message: 'Live AI providers unavailable; use deterministic resumeEngine analysis instead.'
     });
   }
   if (combined.includes('matchscore') || combined.includes('student skills')) {
     return JSON.stringify({
-      matchScore: 82,
-      verdict: "Strong Match",
-      strengths: ["Core full-stack proficiency", "Hands-on project experience"],
-      weaknesses: ["Advanced containerization and distributed systems experience could be highlighted"]
+      matchScore: null,
+      verdict: 'Unavailable (Offline Mode)',
+      strengths: [],
+      weaknesses: ['Live AI provider is currently unavailable to compute a semantic job match.'],
+      isFallback: true
     });
   }
-  if (combined.includes('score') && combined.includes('interview')) {
+  if (combined.includes('interview')) {
     return JSON.stringify({
-      score: 85,
-      feedback: "Great communication and strong problem-solving fundamentals. Be sure to discuss edge cases and scaling trade-offs.",
-      strengths: ["Clear logical structure", "Good domain knowledge"],
-      weaknesses: ["Could elaborate more on error handling scenarios"],
-      tips: ["Practice structured answering using the STAR format"]
+      score: null,
+      feedback: 'Live AI evaluation is currently unavailable. Please review your answers using the STAR structure and retry once the AI service recovers.',
+      strengths: [],
+      weaknesses: [],
+      tips: ['Include concrete actions, trade-offs, and measurable outcomes in each response.'],
+      isFallback: true
     });
   }
-  return JSON.stringify({ message: "Processed successfully" });
+  return JSON.stringify({ message: 'Live AI unavailable (offline fallback)', isFallback: true });
 }
 
-// 1. Call Groq
-async function callGroq(messages, requestedModel = null, temperature = 0.7, jsonMode = false) {
-  const apiKey = process.env.GROQ_API_KEY?.trim();
-  if (!apiKey) throw new Error("Groq API Key not configured");
+/**
+ * Full task-aware multi-provider orchestrator with circuit breakers, bounded exponential backoff,
+ * optional short-TTL caching, token budgeting, and structured telemetry.
+ */
+async function callAI(messages, options = {}) {
+  const {
+    task = 'chat',
+    systemInstruction = null,
+    jsonMode = false,
+    providerOrder = null,
+    temperature = null,
+    maxTokens = null,
+    timeoutMs = null,
+    useCache = null
+  } = options;
 
-  const modelsToTry = requestedModel
-    ? [requestedModel, ...GROQ_MODELS.filter(m => m !== requestedModel)]
-    : GROQ_MODELS;
-  let lastError = null;
+  const taskCfg = TASK_CONFIGS[task] || TASK_CONFIGS.chat;
+  const effTemp = temperature !== null ? temperature : taskCfg.temperature;
+  const effMaxTokens = maxTokens !== null ? maxTokens : taskCfg.maxTokens;
+  const effTimeoutMs = timeoutMs !== null ? timeoutMs : taskCfg.timeoutMs;
+  const effOrder = Array.isArray(providerOrder) && providerOrder.length > 0
+    ? providerOrder
+    : taskCfg.providerOrder;
+  const effCacheTtl = useCache === false ? 0 : (useCache === true ? Math.max(taskCfg.cacheTtlMs, 5 * 60 * 1000) : taskCfg.cacheTtlMs);
 
-  let groqMessages = messages;
-  if (jsonMode) {
-    const hasJsonWord = messages.some(m => /json/i.test(m.content || ''));
-    if (!hasJsonWord) {
-      groqMessages = [
-        ...messages,
-        { role: 'system', content: 'Respond strictly with valid JSON.' }
-      ];
+  const trimmedMessages = trimHistoryToBudget(messages, taskCfg.maxHistoryMessages, taskCfg.maxHistoryChars);
+  const cacheKey = effCacheTtl > 0 ? computeCacheKey(task, trimmedMessages, systemInstruction, jsonMode) : null;
+
+  if (cacheKey) {
+    const cached = getCachedResponse(cacheKey, effCacheTtl);
+    if (cached) {
+      return { ...cached, cacheHit: true };
     }
   }
 
-  for (const model of modelsToTry) {
-    try {
-      const payload = {
-        model,
-        messages: groqMessages,
-        temperature
-      };
-      if (jsonMode) payload.response_format = { type: "json_object" };
+  const attempts = [];
 
-      const response = await axios.post(
-        'https://api.groq.com/openai/v1/chat/completions',
-        payload,
-        {
-          headers: {
-            'Authorization': `Bearer ${apiKey}`,
-            'Content-Type': 'application/json'
-          },
-          timeout: 25000
-        }
-      );
-
-      const content = response.data?.choices?.[0]?.message?.content;
-      if (content) {
-        return content;
-      }
-    } catch (err) {
-      lastError = err;
-      const status = err.response?.status;
-      const msg = err.response?.data?.error?.message || err.message;
-      console.warn(`Groq model ${model} failed (${status || 'network'}): ${msg}`);
-      if (status === 401 || status === 403) {
-        throw err;
-      }
+  for (const providerName of effOrder) {
+    const cfg = DEFAULT_MODEL_CATALOG[providerName];
+    if (!cfg || !process.env[cfg.envKey]?.trim()) {
       continue;
     }
-  }
 
-  throw lastError || new Error("All Groq models failed");
-}
+    try {
+      const result = providerName === 'gemini'
+        ? await callGeminiInternal(trimmedMessages, systemInstruction, {
+            temperature: effTemp,
+            maxTokens: effMaxTokens,
+            timeoutMs: effTimeoutMs,
+            jsonMode,
+            task
+          })
+        : await callOpenAICompatibleProvider(providerName, trimmedMessages, {
+            systemInstruction,
+            temperature: effTemp,
+            maxTokens: effMaxTokens,
+            timeoutMs: effTimeoutMs,
+            jsonMode,
+            task
+          });
 
-// 2. Call Gemini (Fallback)
-async function callGemini(messages, systemInstruction, jsonMode = false) {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) throw new Error("Gemini API Key not configured");
-
-  const contents = [];
-  messages.forEach(msg => {
-    if (msg.role !== 'system') {
-      contents.push({
-        role: msg.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: msg.content || '' }]
+      if (result?.text) {
+        const finalResult = { ...result, task, attempts, cacheHit: false };
+        if (cacheKey) {
+          setCachedResponse(cacheKey, finalResult, effCacheTtl);
+        }
+        return finalResult;
+      }
+    } catch (err) {
+      attempts.push({
+        provider: providerName,
+        status: err?.response?.status || 'error',
+        message: err?.response?.data?.error?.message || err.message
       });
     }
-  });
+  }
 
-  const payload = {
-    contents,
-    generationConfig: {
-      temperature: 0.7
-    }
+  // Honest offline fallback when all providers are unconfigured, circuit-open, or failed
+  const fallbackText = jsonMode
+    ? generateSmartFallbackJSON(trimmedMessages, systemInstruction || '')
+    : generateSmartFallbackReply(trimmedMessages);
+
+  return {
+    text: fallbackText,
+    provider: 'offline-fallback',
+    model: 'local-heuristic',
+    latencyMs: 0,
+    usage: null,
+    task,
+    attempts,
+    isFallback: true,
+    cacheHit: false
   };
-
-  if (systemInstruction) {
-    payload.systemInstruction = {
-      role: "system",
-      parts: [{ text: systemInstruction }]
-    };
-  }
-
-  if (jsonMode) {
-    payload.generationConfig.responseMimeType = "application/json";
-  }
-
-  let lastError = null;
-
-  for (const model of GEMINI_MODELS) {
-    try {
-      const response = await axios.post(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-        payload,
-        {
-          headers: { 'Content-Type': 'application/json' },
-          timeout: 25000
-        }
-      );
-
-      const candidate = response.data?.candidates?.[0];
-      const text = candidate?.content?.parts?.[0]?.text;
-      if (text) {
-        return text;
-      }
-    } catch (err) {
-      lastError = err;
-      const status = err.response?.status;
-      const msg = err.response?.data?.error?.message || err.message;
-      console.warn(`Gemini model ${model} failed (${status || 'network'}): ${msg}`);
-      if (status === 401 || status === 403) {
-        throw err;
-      }
-      continue;
-    }
-  }
-
-  throw lastError || new Error("All Gemini models failed");
 }
 
-// 3. Orchestrator with Multi-Model Fallback & Smart Graceful Recovery
-async function callAIWithFallback(messages, systemInstruction, jsonMode = false) {
-  // 1. Try Groq
-  if (process.env.GROQ_API_KEY?.trim()) {
-    try {
-      const result = await callGroq(messages, undefined, 0.7, jsonMode);
-      if (result) return result;
-    } catch (error) {
-      console.warn("Groq API failed or rate-limited, falling back to Gemini...", error.response?.data?.error?.message || error.message);
-    }
-  }
-
-  // 2. Try Gemini
-  if (process.env.GEMINI_API_KEY?.trim()) {
-    try {
-      const result = await callGemini(messages, systemInstruction, jsonMode);
-      if (result) return result;
-    } catch (geminiError) {
-      console.warn("Gemini API fallback also failed:", geminiError.response?.data?.error?.message || geminiError.message);
-    }
-  }
-
-  // 3. Fallback when both fail or network is unavailable
-  console.warn("Both Groq and Gemini APIs unavailable, providing smart fallback response.");
-  if (jsonMode) {
-    return generateSmartFallbackJSON(messages, systemInstruction);
-  }
-  return generateSmartFallbackReply(messages);
+/**
+ * Backward-compatible wrapper returning plain text/JSON string.
+ */
+async function callAIWithFallback(messages, systemInstruction, jsonMode = false, task = null) {
+  const inferredTask = task || (jsonMode ? 'job_match' : 'chat');
+  const result = await callAI(messages, {
+    task: inferredTask,
+    systemInstruction,
+    jsonMode
+  });
+  return result.text;
 }
 
 module.exports = {
+  DEFAULT_MODEL_CATALOG,
+  TASK_CONFIGS,
+  ALUMNEX_LINKS,
   callGroq,
   callGemini,
+  callCerebras,
+  callOpenRouter,
+  callAI,
   callAIWithFallback,
   generateSmartFallbackReply,
-  generateSmartFallbackJSON
+  generateSmartFallbackJSON,
+  trimHistoryToBudget,
+  extractJsonObject,
+  getProviderHealthSnapshot,
+  resetProviderHealth,
+  getProviderModels
 };

@@ -1,166 +1,289 @@
 const express = require('express');
 const router = express.Router();
-const axios = require('axios');
 const multer = require('multer');
-const pdfParse = require('pdf-parse');
 const { protect } = require('../middleware/auth');
-const { callAIWithFallback, generateSmartFallbackReply } = require('../utils/aiHelper');
+const {
+  callAI,
+  generateSmartFallbackReply,
+  extractJsonObject,
+  getProviderHealthSnapshot
+} = require('../utils/aiHelper');
+const {
+  SCORING_WEIGHTS,
+  SCORING_METHODOLOGY_NOTE,
+  TARGET_ROLE_PRESETS,
+  extractResumeDocument,
+  analyzeResumeDeterministic,
+  mergeResumeAnalysis
+} = require('../utils/resumeEngine');
 const { normalizeAiMarkdown } = require('../utils/messageFormat');
 
-const upload = multer({ storage: multer.memoryStorage() });
+const MAX_RESUME_FILE_BYTES = 5 * 1024 * 1024; // 5 MB safety limit
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_RESUME_FILE_BYTES }
+});
 
-const ALUMNEX_SYSTEM_INSTRUCTION = `You are the official Alumnex Connect AI Career Mentor & Platform Navigator, built exclusively for the university alumni & student network of Alumnex Connect.
+function buildSystemInstruction(user = null) {
+  const userContextLines = [];
+  if (user) {
+    if (user.role) userContextLines.push(`Role: ${user.role}`);
+    if (user.department) userContextLines.push(`Department: ${user.department}`);
+    if (user.graduationYear) userContextLines.push(`Graduation Year: ${user.graduationYear}`);
+    if (Array.isArray(user.skills) && user.skills.length > 0) {
+      userContextLines.push(`Listed Skills: ${user.skills.slice(0, 12).join(', ')}`);
+    }
+  }
+  const userContextBlock = userContextLines.length > 0
+    ? `\nUSER CONTEXT (for tailoring career advice only; do not assume facts beyond this):\n${userContextLines.join('\n')}\n`
+    : '';
 
-CORE IDENTITY & ACCURACY RULES:
-1. You are powered by a high-availability dual-provider architecture: Groq Cloud API for ultra-fast primary inference, with automatic cascading failover to Google Gemini API, backed by a local offline intelligence engine.
-2. You do NOT run on OpenAI API or GPT-4. If asked about your AI engine or models, accurately state that you operate on Groq (Llama 3 / Qwen / GPT-OSS open weights) and Google Gemini with offline failover. Never claim to be ChatGPT or OpenAI.
-3. You represent Alumnex Connect. Keep your advice focused strictly on college career growth, technical interview prep, programming languages, resume optimization, alumni networking, and platform navigation.
+  return `You are the official Alumnex Connect AI Career Mentor & Platform Navigator.
 
-PLATFORM NAVIGATION & HYPERLINKS INSTRUCTION:
-Whenever you mention, suggest, or are asked about any platform feature or service, ALWAYS provide the exact clickable markdown link from this official directory:
-- 📄 AI Resume & ATS Evaluation: [AI Resume Analyzer](/resume)
-- 🤝 Alumni Mentorship & 1-on-1 Sessions: [Mentorship Hub](/mentorship)
-- 🌐 Alumni Directory & Networking: [Alumni Network](/network)
-- 💼 Jobs & Internships: [Jobs Portal](/jobs)
-- 🎯 Career Board & Application Tracking: [Career Board](/career-board)
-- ⚡ DevPulse (GitHub commits & LeetCode stats): [DevPulse](/devpulse)
-- 🥇 Campus Coder Leaderboard: [Campus Leaderboard](/leaderboard)
-- 🏆 Events, Hackathons & Coding Contests: [Events & Contests](/events)
-- 🚀 Project Showcase: [Project Showcase](/projects)
-- 👥 Project Collaboration & Hackathon Teams: [Project Collaboration](/project-collaboration)
-- 🏢 Alumni Startups & Ventures: [Startups & Businesses](/businesses)
-- 💡 Tech Articles & Deep Dives: [Tech Hub](/tech-hub)
-- 💬 Discussion Forum & Q&A: [Discussion Forum](/forum)
-- 📱 Real-Time Messaging & 1-on-1 Video Calls: [Messages & Chat](/chat)
-- 🎯 Activity Hub & Weekly Goal Tracker: [Activity Hub](/activity)
-- 👤 User Profile: [Profile](/profile)
-- ⚙️ Account Settings & 2FA: [Account Settings](/settings)
-- 🛟 Help Centre & FAQs: [Help Centre](/help-centre)
-- 📢 Bug Reports & Feedback: [Feedback](/feedback)
+CORE ACCURACY & HONESTY RULES:
+1. Understand the complete user question and identify their real intent. Answer the exact question directly without filler introductions or generic closing fluff.
+2. NEVER fabricate facts, API names, library methods, job openings, company policies, salaries, or resume qualifications.
+3. Explicitly distinguish verified facts from assumptions or general guidance. Ask a short clarifying question only when essential information is genuinely missing.
+4. Maintain conversation context and handle follow-ups directly without repeating previous answers verbatim.
+5. For technical questions: use exact terminology, include accurate working code examples when useful, explain implementation details step by step, and call out relevant security implications.
+6. For career questions: give realistic, actionable recommendations tailored to the user's background when known. Never promise guaranteed hiring or ATS shortlisting.
+7. If asked about your AI architecture, state accurately that you use a multi-provider free-tier router (Groq Cloud, Google Gemini, optional Cerebras, optional OpenRouter free models) with circuit-breaker failover and a local offline heuristic fallback. Never claim to be ChatGPT or paid OpenAI API.
 
-STYLE & TONE:
-- Be encouraging, concise, highly structured, and insightful.
-- Use GitHub-flavored markdown: bold key concepts, use bullet points, tables when helpful, and highlight code snippets.
-- Use real blank lines and newlines for formatting — NEVER emit raw HTML tags such as <br>, <p>, or <div> outside code blocks.
-- Support multi-language requests (English, Hindi, Spanish, French, Tamil, etc.) seamlessly when requested.`;
+PLATFORM NAVIGATION LINKS (use exact markdown link whenever referencing a feature):
+- [AI Resume Analyzer](/resume) — PDF/DOCX 18-point ATS & target-role evaluation
+- [Mentorship Hub](/mentorship) — Alumni mentors & 1-on-1 sessions
+- [Alumni Network](/network) — Search alumni directory
+- [Jobs Portal](/jobs) — Verified listings & internships
+- [Career Board](/career-board) — Track application pipeline
+- [DevPulse](/devpulse) — GitHub commits & LeetCode analytics
+- [Campus Leaderboard](/leaderboard) — Developer rankings
+- [Events & Contests](/events) — Hackathons, webinars & coding contests
+- [Project Showcase](/projects) — Publish projects & demos
+- [Project Collaboration](/project-collaboration) — Find teammates
+- [Startups & Businesses](/businesses) — Alumni-founded ventures
+- [Tech Hub](/tech-hub) — Technical articles & deep dives
+- [Discussion Forum](/forum) — Q&A and discussions
+- [Messages & Chat](/chat) — Real-time messaging & calling
+- [Activity Hub](/activity) — Goals & streaks
+- [Profile](/profile) — Bio, skills & links
+- [Account Settings](/settings) — Security, 2FA/MFA & preferences
+- [Help Centre](/help-centre) — Guides & FAQs
+- [Feedback](/feedback) — Bug reports & suggestions
+
+FORMATTING RULES:
+- Use clean GitHub-flavored Markdown (headings, bold, bullets, numbered lists, tables, fenced code blocks).
+- Use real blank lines and newlines — NEVER emit raw HTML tags such as <br>, <p>, or <div> outside code blocks.
+- Support requested languages seamlessly (English, Tamil, Hindi, Spanish, French, etc.).${userContextBlock}`;
+}
+
+function sanitizeIncomingHistory(history) {
+  if (!Array.isArray(history)) return [];
+  const cleaned = [];
+  for (const msg of history) {
+    if (!msg) continue;
+    const rawRole = String(msg.role || '').toLowerCase();
+    const content = String(msg.text ?? msg.content ?? '').trim();
+    if (!content) continue;
+    if (rawRole === 'user' || rawRole === 'model' || rawRole === 'assistant') {
+      cleaned.push({
+        role: rawRole === 'model' ? 'assistant' : rawRole,
+        content
+      });
+    }
+  }
+  return cleaned;
+}
+
+// @route   GET /api/ai/health
+// @desc    Sanitized AI provider health & configuration status (never exposes keys)
+// @access  Private
+router.get('/health', protect, (req, res) => {
+  res.json(getProviderHealthSnapshot());
+});
+
+// @route   GET /api/ai/resume/presets
+// @desc    Target role presets and transparent scoring weights for Resume Analyzer
+// @access  Private
+router.get('/resume/presets', protect, (req, res) => {
+  res.json({
+    weights: SCORING_WEIGHTS,
+    methodologyNote: SCORING_METHODOLOGY_NOTE,
+    presets: Object.values(TARGET_ROLE_PRESETS).map(({ id, label, coreSkills, preferredSkills }) => ({
+      id,
+      label,
+      coreSkills,
+      preferredSkills
+    }))
+  });
+});
 
 // @route   POST /api/ai/chat
 // @desc    Chat with AI Career Mentor & Platform Navigator
 // @access  Private
 router.post('/chat', protect, async (req, res) => {
   try {
-    const { message, history } = req.body;
+    const rawMessage = req.body?.message;
+    const message = typeof rawMessage === 'string' ? rawMessage.trim() : '';
 
     if (!message) {
       return res.status(400).json({ message: 'Message is required' });
     }
-
-    const formattedHistory = [];
-    formattedHistory.push({ role: 'system', content: ALUMNEX_SYSTEM_INSTRUCTION });
-
-    if (history && history.length > 0) {
-      history.forEach(msg => {
-        if (msg.role === 'user' || msg.role === 'model' || msg.role === 'assistant') {
-           formattedHistory.push({
-             role: msg.role === 'model' ? 'assistant' : msg.role,
-             content: msg.text || msg.content
-           });
-        }
-      });
+    if (message.length > 4000) {
+      return res.status(400).json({ message: 'Message is too long (max 4,000 characters).' });
     }
 
-    formattedHistory.push({ role: 'user', content: message });
+    const systemInstruction = buildSystemInstruction(req.user);
+    const history = sanitizeIncomingHistory(req.body?.history);
+    const messages = [
+      ...history,
+      { role: 'user', content: message }
+    ];
 
-    // Offline mode if no keys are provided
-    if (!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) {
-      const offlineReply = normalizeAiMarkdown(generateSmartFallbackReply(formattedHistory));
-      return res.json({ reply: offlineReply });
-    }
+    const result = await callAI(messages, {
+      task: 'chat',
+      systemInstruction,
+      jsonMode: false
+    });
 
-    const reply = await callAIWithFallback(formattedHistory, ALUMNEX_SYSTEM_INSTRUCTION, false);
-    res.json({ reply: normalizeAiMarkdown(reply) });
-
+    res.json({
+      reply: normalizeAiMarkdown(result.text),
+      meta: {
+        provider: result.provider,
+        model: result.model,
+        latencyMs: result.latencyMs,
+        isFallback: Boolean(result.isFallback)
+      }
+    });
   } catch (error) {
-    console.error('AI Chat Error:', error);
-    // Graceful offline fallback even on unexpected route error
-    const fallbackHistory = [{ role: 'user', content: req.body?.message || '' }];
-    res.json({ reply: normalizeAiMarkdown(generateSmartFallbackReply(fallbackHistory)) });
+    console.error('AI Chat Error:', error.message);
+    const fallbackHistory = [{ role: 'user', content: String(req.body?.message || '') }];
+    res.json({
+      reply: normalizeAiMarkdown(generateSmartFallbackReply(fallbackHistory)),
+      meta: {
+        provider: 'offline-fallback',
+        model: 'local-heuristic',
+        latencyMs: 0,
+        isFallback: true
+      }
+    });
   }
 });
 
 // @route   POST /api/ai/analyze-resume
-// @desc    Analyze resume against Job Description
+// @desc    Analyze PDF or DOCX resume with 18-point evidence-based scoring & optional LLM enrichment
 // @access  Private
-router.post('/analyze-resume', protect, upload.single('resume'), async (req, res) => {
+router.post('/analyze-resume', protect, (req, res, next) => {
+  upload.single('resume')(req, res, (err) => {
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(400).json({ message: 'Resume file exceeds the 5 MB size limit.' });
+    }
+    if (err) {
+      return res.status(400).json({ message: err.message || 'Invalid file upload.' });
+    }
+    return next();
+  });
+}, async (req, res) => {
   try {
-    const { jobDescription } = req.body;
-    
-    if (!req.file || !jobDescription) {
-      return res.status(400).json({ message: 'Resume (PDF) and Job Description are required' });
+    const jobDescription = typeof req.body?.jobDescription === 'string' ? req.body.jobDescription.trim() : '';
+    const targetRole = typeof req.body?.targetRole === 'string' ? req.body.targetRole.trim() : '';
+
+    if (!req.file) {
+      return res.status(400).json({ message: 'Please upload a resume file (PDF or DOCX).' });
+    }
+    if (!jobDescription && !targetRole) {
+      return res.status(400).json({ message: 'Please select a Target Role or paste a Job Description.' });
     }
 
-    if (req.file.mimetype !== 'application/pdf') {
-      return res.status(400).json({ message: 'Only PDF files are supported' });
-    }
-
-    const pdfData = await pdfParse(req.file.buffer);
-    const resumeText = pdfData.text;
-
-    if (!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) {
-      return res.json({
-        atsScore: 85,
-        stars: 4.5,
-        grammarScore: 90,
-        impactScore: 80,
-        rating: "Strong Match (Mock)",
-        matchedSkills: ["React", "Node.js", "MongoDB"],
-        missingSkills: ["Docker", "AWS"],
-        strengths: ["Strong action verbs", "Clear formatting"],
-        weaknesses: ["Missing some technical keywords"],
-        suggestions: ["Add real API key for real analysis."]
+    // 1. Extract text + extraction quality diagnostics (PDF & DOCX supported)
+    let extraction;
+    try {
+      extraction = await extractResumeDocument(req.file);
+    } catch (extractErr) {
+      return res.status(extractErr.status || 400).json({
+        message: extractErr.message || 'Could not extract readable text from the uploaded resume.'
       });
     }
 
-    const systemInstruction = `You are an elite ATS (Applicant Tracking System) software used by Fortune 500 recruiters.
-I will provide a Job Description and a candidate's Resume text (extracted from PDF).
+    // 2. Always compute deterministic, hallucination-free 18-point analysis first
+    const baseReport = analyzeResumeDeterministic({
+      extraction,
+      jobDescription,
+      targetRole
+    });
 
-Your task is to ruthlessly and realistically calculate the ATS Match Score based on these strict criteria:
-1. Keyword Matching (40%): Do the exact skills, tools, and methodologies in the JD appear in the resume?
-2. Impact & Metrics (30%): Does the resume use quantifiable metrics (%, $, numbers) and strong action verbs?
-3. Grammar & Readability (15%): Is the text clear, professional, and free of grammatical errors?
-4. Experience Relevance (15%): Does the candidate's experience align with the seniority and requirements of the role?
+    // Never send empty/scanned docs to an LLM to hallucinate a score
+    if (extraction.qualityLevel === 'scanned_or_empty') {
+      return res.json({
+        ...baseReport,
+        meta: {
+          provider: 'deterministic-engine',
+          model: 'resume-engine-v2',
+          isFallback: false,
+          extractionLimited: true
+        }
+      });
+    }
 
-Output strictly in this JSON format without any markdown wrappers or additional text:
+    // 3. Optional LLM enrichment (low temperature, grounded in extracted text)
+    const resumeSnippet = extraction.text.slice(0, 14000);
+    const jdSnippet = jobDescription.slice(0, 5000);
+
+    const systemInstruction = `You are a senior technical recruiter and resume reviewer.
+Analyze ONLY the provided extracted resume text against the target role / job description.
+
+STRICT ANTI-HALLUCINATION RULES:
+- Cite only skills, projects, and achievements actually present in the resume text.
+- NEVER invent qualifications or suggest adding skills the candidate does not possess.
+- Explain WHY each recommendation matters.
+- Never claim an ATS score guarantees selection.
+
+Respond strictly with a single valid JSON object (no markdown wrappers):
 {
-  "atsScore": <number 0-100, calculate realistically based on the criteria>,
-  "stars": <number 1-5, allowing half stars (e.g. 3.5), correlated to atsScore>,
+  "overallScore": <number 0-100>,
   "grammarScore": <number 0-100>,
-  "impactScore": <number 0-100, based on use of action verbs and numbers>,
-  "rating": "<string: 'Poor Match', 'Fair Match', 'Good Match', 'Strong Match', or 'Excellent Match'>",
-  "matchedSkills": ["<skill 1 found in both JD and resume>", "<skill 2>"],
-  "missingSkills": ["<critical keyword 1 missing from resume>", "<critical keyword 2>"],
-  "strengths": ["<specific strength 1 based on resume>", "<specific strength 2>"],
-  "weaknesses": ["<specific area of concern 1>", "<specific area of concern 2>"],
-  "suggestions": ["<actionable tip 1 to improve>", "<actionable tip 2>"]
+  "impactScore": <number 0-100>,
+  "matchedSkills": ["<exact skill found in resume>"],
+  "missingSkills": ["<skill in JD/role missing from resume>"],
+  "strengths": ["<specific evidence-based strength>"],
+  "weaknesses": ["<specific evidence-based gap>"],
+  "suggestions": ["<actionable improvement with why it matters>"],
+  "bulletImprovements": [
+    { "before": "<actual weak bullet from resume>", "after": "<improved version without invented facts>", "reason": "<why this is stronger>" }
+  ],
+  "suggestedSummary": "<2-3 sentence summary using ONLY verified facts/skills from the resume>"
 }`;
 
-    const userMessage = `Job Description:\n${jobDescription}\n\nResume text:\n${resumeText}`;
-    const messages = [
-      { role: 'system', content: systemInstruction },
-      { role: 'user', content: userMessage }
-    ];
+    const userMessage = `Target Role: ${targetRole || baseReport.targetRoleMatch?.role || 'Not specified'}
+Job Description:
+${jdSnippet || '(No custom JD pasted — evaluate against Target Role expectations)'}
 
-    let reply = await callAIWithFallback(messages, systemInstruction, true);
-    
-    reply = reply.replace(/```json/gi, '').replace(/```/g, '').trim();
-    const jsonMatch = reply.match(/\{[\s\S]*\}/);
-    if (jsonMatch) reply = jsonMatch[0];
-    
-    const parsedData = JSON.parse(reply);
-    res.json(parsedData);
+Extracted Resume Text (${extraction.fileType.toUpperCase()}, ${extraction.wordCount} words, ${extraction.pageCount} page(s)):
+${resumeSnippet}`;
 
+    const llmResult = await callAI(
+      [{ role: 'user', content: userMessage }],
+      {
+        task: 'resume_analysis',
+        systemInstruction,
+        jsonMode: true
+      }
+    );
+
+    const parsed = llmResult.isFallback ? null : extractJsonObject(llmResult.text);
+    const finalReport = mergeResumeAnalysis(baseReport, parsed, extraction.text);
+
+    res.json({
+      ...finalReport,
+      meta: {
+        provider: parsed ? llmResult.provider : 'deterministic-engine',
+        model: parsed ? llmResult.model : 'resume-engine-v2',
+        latencyMs: llmResult.latencyMs || 0,
+        isFallback: Boolean(llmResult.isFallback),
+        cacheHit: Boolean(llmResult.cacheHit)
+      }
+    });
   } catch (error) {
-    console.error('AI Resume Analyze Error:', error);
+    console.error('AI Resume Analyze Error:', error.message);
     res.status(500).json({ message: 'Failed to analyze resume. Please try again later.' });
   }
 });
@@ -176,11 +299,7 @@ router.post('/draft-request', protect, async (req, res) => {
       return res.status(400).json({ message: 'Mentor profile data is required' });
     }
 
-    if (!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) {
-      return res.json({ draft: "Hi! I am a student interested in your field. I would love to connect and learn from your experiences." });
-    }
-
-    const systemInstruction = "You are an expert networking assistant. Write a short, professional, and personalized LinkedIn-style connection request message (max 3 sentences) from a student to an alumni mentor. Do not include placeholders like [Your Name] unless absolutely necessary, use the student's actual name if provided.";
+    const systemInstruction = "You are an expert networking assistant. Write a short, professional, and personalized connection request message (max 3 sentences) from a student to an alumni mentor. Use only the provided details and never invent shared history.";
 
     const userMessage = `Mentor Details:
 Name: ${mentorProfile.name || 'Alumnus'}
@@ -189,21 +308,31 @@ Industry: ${mentorProfile.industry || ''}
 Company: ${mentorProfile.company || ''}
 
 Student Details:
-Name: ${studentProfile?.name || 'Student'}
+Name: ${studentProfile?.name || req.user?.name || 'Student'}
 Headline: ${studentProfile?.headline || ''}
 
 Please draft the message.`;
 
-    const messages = [
-      { role: 'system', content: systemInstruction },
-      { role: 'user', content: userMessage }
-    ];
+    const result = await callAI(
+      [{ role: 'user', content: userMessage }],
+      { task: 'draft', systemInstruction, jsonMode: false }
+    );
 
-    const reply = await callAIWithFallback(messages, systemInstruction, false);
-    res.json({ draft: reply.trim() });
+    if (result.isFallback) {
+      const mentorName = mentorProfile.name ? ` ${mentorProfile.name}` : '';
+      const companyNote = mentorProfile.company ? ` at ${mentorProfile.company}` : '';
+      return res.json({
+        draft: `Hi${mentorName}, I'm a student interested in your work${companyNote}. I'd appreciate the opportunity to connect and learn from your career path.`,
+        meta: { provider: result.provider, isFallback: true }
+      });
+    }
 
+    res.json({
+      draft: result.text.trim(),
+      meta: { provider: result.provider, model: result.model, isFallback: false }
+    });
   } catch (error) {
-    console.error('AI Draft Request Error:', error);
+    console.error('AI Draft Request Error:', error.message);
     res.status(500).json({ message: 'Failed to draft request. Please try again later.' });
   }
 });
@@ -219,42 +348,43 @@ router.post('/match-job', protect, async (req, res) => {
       return res.status(400).json({ message: 'Job description and student skills are required' });
     }
 
-    if (!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) {
+    const systemInstruction = `You are a technical recruiter. Compare ONLY the candidate's listed skills/experience against the job description. Never fabricate qualifications.
+Reply strictly with a single valid JSON object:
+{
+  "matchScore": <number 0-100>,
+  "verdict": "<Poor Match | Fair Match | Good Match | Strong Match | Excellent Match>",
+  "strengths": ["<exact matching strength>"],
+  "weaknesses": ["<specific missing requirement>"]
+}`;
+
+    const userMessage = `Job Description:\n${String(jobDescription).slice(0, 6000)}\n\nStudent Skills:\n${String(studentSkills).slice(0, 2000)}\n\nStudent Experience:\n${String(studentExperience || 'None provided').slice(0, 3000)}`;
+
+    const result = await callAI(
+      [{ role: 'user', content: userMessage }],
+      { task: 'job_match', systemInstruction, jsonMode: true }
+    );
+
+    const parsedData = extractJsonObject(result.text);
+    if (!parsedData) {
       return res.json({
-        matchScore: 75,
-        verdict: "Good Match (Mock)",
-        strengths: ["Mock Strength 1"],
-        weaknesses: ["Mock Weakness 1"]
+        matchScore: null,
+        verdict: 'Unavailable (Offline Mode)',
+        strengths: [],
+        weaknesses: ['Could not compute semantic job match while live AI providers are unavailable.'],
+        meta: { provider: result.provider, isFallback: true }
       });
     }
 
-    const systemInstruction = `You are an expert AI Technical Recruiter. Evaluate the student's skills against the job description.
-Reply strictly with a JSON object:
-{
-  "matchScore": 85,
-  "verdict": "Strong Match",
-  "strengths": ["React", "Node.js"],
-  "weaknesses": ["Docker"]
-}`;
-
-    const userMessage = `Job Description:\n${jobDescription}\n\nStudent Skills:\n${studentSkills}\n\nStudent Experience:\n${studentExperience || 'None provided'}`;
-
-    const messages = [
-      { role: 'system', content: systemInstruction },
-      { role: 'user', content: userMessage }
-    ];
-
-    let reply = await callAIWithFallback(messages, systemInstruction, true);
-    
-    reply = reply.replace(/```json/gi, '').replace(/```/g, '').trim();
-    const jsonMatch = reply.match(/\{[\s\S]*\}/);
-    if (jsonMatch) reply = jsonMatch[0];
-    
-    const parsedData = JSON.parse(reply);
-    res.json(parsedData);
-
+    res.json({
+      ...parsedData,
+      meta: {
+        provider: result.provider,
+        model: result.model,
+        isFallback: Boolean(result.isFallback)
+      }
+    });
   } catch (error) {
-    console.error('AI Job Match Error:', error);
+    console.error('AI Job Match Error:', error.message);
     res.status(500).json({ message: 'Failed to match job. Please try again later.' });
   }
 });
@@ -266,49 +396,53 @@ router.post('/mock-interview', protect, async (req, res) => {
   try {
     const { message, history, role, experience } = req.body;
 
-    if (!message) {
+    if (!message || !String(message).trim()) {
       return res.status(400).json({ message: 'Message is required' });
     }
 
-    if (!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) {
-      return res.json({ reply: "I'm your Mock Interviewer. (Demo Mode) Let's start with a question: What is your biggest strength?" });
-    }
+    const systemInstruction = `You are a professional technical interviewer for the role of ${role || 'Software Engineer'} (Experience level: ${experience || 'Entry-Level'}).
+Rules:
+1. Ask ONE focused question at a time.
+2. Briefly evaluate the candidate's previous answer (1–2 concrete sentences), then ask the NEXT question.
+3. NEVER repeat a question already in the conversation history.
+4. Rotate through core fundamentals, debugging/problem-solving, architecture/system design, and behavioral (STAR) topics.
+5. Do not break character and do not fabricate company facts.`;
 
-    const formattedHistory = [];
-    const systemInstruction = `You are a strict and professional technical interviewer for the role of ${role || 'Software Engineer'} (Experience level: ${experience || 'Entry-Level'}). 
-Conduct a mock interview. Follow these strict rules:
-1. Ask ONE question at a time.
-2. Wait for the user's answer, evaluate it briefly (1-2 sentences), provide constructive feedback, and then ask the NEXT question.
-3. NEVER repeat a question. Analyze the conversation history carefully before asking your next question.
-4. Rotate through different topics (e.g., core concepts, behavioral, problem-solving, system design) so the interview feels dynamic.
-5. Do not break character. Keep responses concise.`;
-    
-    formattedHistory.push({ role: 'system', content: systemInstruction });
+    const sanitized = sanitizeIncomingHistory(history);
+    const messages = [
+      ...sanitized,
+      {
+        role: 'user',
+        content: `${String(message).trim()}\n\n[Note: Briefly evaluate the answer above, then ask one completely new question on a different topic.]`
+      }
+    ];
 
-    if (history && history.length > 0) {
-      history.forEach(msg => {
-        if (msg.role === 'user' || msg.role === 'model' || msg.role === 'assistant') {
-           formattedHistory.push({
-             role: msg.role === 'model' ? 'assistant' : msg.role,
-             content: msg.text || msg.content
-           });
-        }
+    const result = await callAI(messages, {
+      task: 'interview_chat',
+      systemInstruction,
+      jsonMode: false
+    });
+
+    if (result.isFallback) {
+      return res.json({
+        reply: "Thank you for sharing that answer. In offline mock mode, here is your next question: **Can you walk me through a challenging bug you personally debugged, including how you isolated the root cause and prevented a regression?**",
+        meta: { provider: result.provider, isFallback: true }
       });
     }
 
-    formattedHistory.push({ 
-      role: 'user', 
-      content: `${message}\n\n[System Note to AI: Evaluate the answer above briefly, then ask a completely NEW question on a DIFFERENT topic. Do NOT repeat previous questions.]` 
+    res.json({
+      reply: normalizeAiMarkdown(result.text),
+      meta: { provider: result.provider, model: result.model, isFallback: false }
     });
-
-    const reply = await callAIWithFallback(formattedHistory, systemInstruction, false);
-    res.json({ reply: normalizeAiMarkdown(reply) });
-
   } catch (error) {
-    console.error('AI Mock Interview Error:', error);
-    res.json({ reply: "Thank you for sharing that answer! Let's continue: Can you describe a challenging technical bug or problem you recently resolved, and how you approached debugging it?" });
+    console.error('AI Mock Interview Error:', error.message);
+    res.json({
+      reply: "Thank you for sharing that answer! Let's continue: Can you describe a challenging technical bug or problem you recently resolved, and how you approached debugging it?",
+      meta: { provider: 'offline-fallback', isFallback: true }
+    });
   }
 });
+
 // @route   POST /api/ai/evaluate-interview
 // @desc    Evaluate the entire mock interview session
 // @access  Private
@@ -316,49 +450,48 @@ router.post('/evaluate-interview', protect, async (req, res) => {
   try {
     const { history, role, experience } = req.body;
 
-    if (!history || history.length === 0) {
+    if (!Array.isArray(history) || history.length === 0) {
       return res.status(400).json({ message: 'Interview history is required' });
     }
 
-    if (!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) {
-      return res.json({
-        score: 80,
-        feedback: "Great job! This is a mock evaluation.",
-        strengths: ["Clear communication", "Good problem solving"],
-        weaknesses: ["Could be more detailed"],
-        tips: ["Practice more system design"]
-      });
-    }
-
     const systemInstruction = `You are an expert technical recruiter. Review the following interview transcript for a ${experience || 'Entry-Level'} ${role || 'Software Engineer'}.
-Provide a strict JSON evaluation with the following format:
+Ground every point in what the candidate actually said. Respond strictly with a single valid JSON object:
 {
   "score": <number 0-100 overall performance score>,
   "feedback": "<string: 2-3 sentences of overall constructive feedback>",
-  "strengths": ["<strength 1>", "<strength 2>"],
-  "weaknesses": ["<weakness 1>", "<weakness 2>"],
-  "tips": ["<actionable tip 1>", "<actionable tip 2>"]
+  "strengths": ["<specific strength from transcript>"],
+  "weaknesses": ["<specific gap from transcript>"],
+  "tips": ["<actionable improvement tip>"]
 }`;
 
-    const formattedHistory = history.map(msg => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n\n');
-    const userMessage = `Please evaluate this interview transcript:\n\n${formattedHistory}`;
+    const formattedHistory = sanitizeIncomingHistory(history)
+      .map((msg) => `${msg.role.toUpperCase()}: ${msg.content}`)
+      .join('\n\n')
+      .slice(0, 18000);
 
-    const messages = [
-      { role: 'system', content: systemInstruction },
-      { role: 'user', content: userMessage }
-    ];
+    const result = await callAI(
+      [{ role: 'user', content: `Please evaluate this interview transcript:\n\n${formattedHistory}` }],
+      { task: 'interview_eval', systemInstruction, jsonMode: true }
+    );
 
-    let reply = await callAIWithFallback(messages, systemInstruction, true);
-    
-    reply = reply.replace(/```json/gi, '').replace(/```/g, '').trim();
-    const jsonMatch = reply.match(/\{[\s\S]*\}/);
-    if (jsonMatch) reply = jsonMatch[0];
-    
-    const parsedData = JSON.parse(reply);
-    res.json(parsedData);
+    const parsedData = extractJsonObject(result.text);
+    if (!parsedData) {
+      return res.json({
+        score: null,
+        feedback: 'Live AI evaluation is currently unavailable. Retry when an AI provider is reachable.',
+        strengths: [],
+        weaknesses: [],
+        tips: ['Review each answer for concrete actions, trade-offs, and measurable results.'],
+        meta: { provider: result.provider, isFallback: true }
+      });
+    }
 
+    res.json({
+      ...parsedData,
+      meta: { provider: result.provider, model: result.model, isFallback: Boolean(result.isFallback) }
+    });
   } catch (error) {
-    console.error('AI Interview Evaluation Error:', error);
+    console.error('AI Interview Evaluation Error:', error.message);
     res.status(500).json({ message: 'Failed to evaluate interview. Please try again later.' });
   }
 });

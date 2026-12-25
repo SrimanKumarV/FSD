@@ -1,10 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bot, X, Send, Sparkles, Loader2, Compass } from 'lucide-react';
+import { Bot, X, Send, Sparkles, Loader2, Compass, RotateCcw } from 'lucide-react';
 import { api } from '../../utils/api';
 import { useAuth } from '../../contexts/AuthContext';
 import SafeMessageRenderer from '../ui/SafeMessageRenderer';
+
+const INITIAL_ASSISTANT_MESSAGE = {
+  role: 'model',
+  text: "👋 Hi! I'm your **Alumnex Connect AI Career Mentor & Platform Navigator**.\n\nAsk me about [Resume ATS Reviews](/resume), [Alumni Mentors](/mentorship), [DevPulse Analytics](/devpulse), [Job Openings](/jobs), or any technical/career question!"
+};
 
 const QUICK_PROMPTS = [
   { label: '📄 Resume ATS Check', query: 'How can I optimize my resume for ATS on Alumnex Connect?' },
@@ -17,12 +22,8 @@ const QUICK_PROMPTS = [
 const FloatingAIAssistant = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [message, setMessage] = useState('');
-  const [history, setHistory] = useState([
-    {
-      role: 'model',
-      text: "👋 Hi! I'm your **Alumnex Connect AI Career Mentor & Platform Navigator**.\n\nAsk me about [Resume ATS Reviews](/resume), [Alumni Mentors](/mentorship), [DevPulse Analytics](/devpulse), [Job Openings](/jobs), or exploring any service on Alumnex Connect!"
-    }
-  ]);
+  const [history, setHistory] = useState([INITIAL_ASSISTANT_MESSAGE]);
+  const [lastMeta, setLastMeta] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef(null);
   const { user } = useAuth();
@@ -43,12 +44,18 @@ const FloatingAIAssistant = () => {
     }
   }, [history, isOpen]);
 
+  const handleResetConversation = () => {
+    setHistory([INITIAL_ASSISTANT_MESSAGE]);
+    setLastMeta(null);
+    setMessage('');
+  };
+
   const sendQuery = async (queryText) => {
-    if (!queryText.trim()) return;
+    if (!queryText.trim() || isLoading) return;
 
     const userMessage = queryText.trim();
     setMessage('');
-    
+
     const updatedHistory = [...history, { role: 'user', text: userMessage }];
     setHistory(updatedHistory);
     setIsLoading(true);
@@ -58,13 +65,16 @@ const FloatingAIAssistant = () => {
         message: userMessage,
         history: history.slice(1) // send previous history excluding intro
       });
-      
-      setHistory([...updatedHistory, { role: 'model', text: response.data.reply }]);
+
+      if (response.data?.meta) {
+        setLastMeta(response.data.meta);
+      }
+      setHistory([...updatedHistory, { role: 'model', text: response.data.reply, meta: response.data?.meta || null }]);
     } catch (error) {
       console.error('AI Chat error:', error);
       const errorMessage = error.response?.data?.message || "Sorry, I'm having trouble connecting right now. Please try again later.";
-      setHistory([...updatedHistory, { 
-        role: 'model', 
+      setHistory([...updatedHistory, {
+        role: 'model',
         text: errorMessage,
         isError: true
       }]);
@@ -122,30 +132,48 @@ const FloatingAIAssistant = () => {
             }}
           >
             {/* Header */}
-            <div className="flex items-center justify-between px-5 py-3.5 sm:py-4 bg-gradient-to-r from-indigo-500 to-purple-600 text-white flex-shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/20 flex items-center justify-center backdrop-blur-sm">
-                  <Bot className="w-5 h-5 sm:w-6 sm:h-6" />
+            <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 bg-gradient-to-r from-indigo-500 to-purple-600 text-white flex-shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center backdrop-blur-sm flex-shrink-0">
+                  <Bot className="w-5 h-5" />
                 </div>
-                <div>
-                  <h3 className="font-bold text-sm">Alumnex AI Mentor</h3>
-                  <p className="text-xs text-indigo-100 opacity-90 flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                    Online • AI Career Assistant
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm truncate">Alumnex AI Mentor</h3>
+                  <p className="text-[11px] text-indigo-100 opacity-90 flex items-center gap-1 truncate">
+                    <span className={`w-2 h-2 rounded-full flex-shrink-0 ${lastMeta?.isFallback ? 'bg-amber-300' : 'bg-emerald-400 animate-pulse'}`} />
+                    {lastMeta?.isFallback
+                      ? 'Offline Guidance Mode'
+                      : lastMeta?.provider
+                        ? `Live • ${lastMeta.provider}`
+                        : 'Online • AI Career Assistant'}
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setIsOpen(false)}
-                aria-label="Close AI Assistant"
-                className="p-2 bg-white/10 hover:bg-white/20 rounded-full transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                {history.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleResetConversation}
+                    aria-label="Start new conversation"
+                    title="New conversation"
+                    className="p-2 bg-white/10 hover:bg-white/20 rounded-full transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsOpen(false)}
+                  aria-label="Close AI Assistant"
+                  className="p-2 bg-white/10 hover:bg-white/20 rounded-full transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Messages Area */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar bg-slate-50 dark:bg-slate-900/50">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar bg-slate-50 dark:bg-slate-900/50">
               {history.map((msg, index) => (
                 <motion.div
                   initial={{ opacity: 0, y: 10 }}

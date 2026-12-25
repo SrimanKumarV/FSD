@@ -1,0 +1,3 @@
+{
+  "install": "bash -e -c 'for dir in alumni-connect-website-main alumni-connect-website-main/backend alumni-connect-website-main/frontend; do if [ -f \"$dir/package-lock.json\" ]; then npm --prefix \"$dir\" ci --no-audit --no-fund; else npm --prefix \"$dir\" install --no-audit --no-fund; fi; done'"
+}

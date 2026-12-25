@@ -218,6 +218,7 @@ if (process.env.NODE_ENV !== 'test') {
 
 // --- API ROUTES ---
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/mfa', require('./routes/mfa'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/mentorship', require('./routes/mentorship'));
 app.use('/api/jobs', require('./routes/jobs'));

@@ -58,6 +58,12 @@ const AnimatedOTP = ({ status, onComplete, onChange, onClear }) => {
   const handleKeyDown = (index, e) => {
     if (e.key === 'Backspace' && !otpArray[index] && index > 0) {
       inputRefs.current[index - 1].focus();
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      e.preventDefault();
+      inputRefs.current[index - 1].focus();
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      e.preventDefault();
+      inputRefs.current[index + 1].focus();
     }
   };
 
@@ -66,7 +72,7 @@ const AnimatedOTP = ({ status, onComplete, onChange, onClear }) => {
     const pastedData = e.clipboardData.getData('text/plain').replace(/\D/g, '').substring(0, 6);
     if (!pastedData) return;
     
-    const newOtp = [...otpArray];
+    const newOtp = ['', '', '', '', '', ''];
     for (let i = 0; i < pastedData.length; i++) {
       newOtp[i] = pastedData[i];
     }
@@ -81,6 +87,8 @@ const AnimatedOTP = ({ status, onComplete, onChange, onClear }) => {
 
   return (
     <motion.div
+      role="group"
+      aria-label="6-digit verification code"
       animate={status === 'error' ? { x: [-10, 10, -10, 10, -5, 5, 0] } : {}}
       transition={{ duration: 0.4 }}
       className="flex justify-between gap-2 sm:gap-3 w-full max-w-sm mx-auto"
@@ -91,6 +99,8 @@ const AnimatedOTP = ({ status, onComplete, onChange, onClear }) => {
           ref={el => inputRefs.current[index] = el}
           type="text"
           inputMode="numeric"
+          autoComplete={index === 0 ? 'one-time-code' : 'off'}
+          aria-label={`Digit ${index + 1} of 6`}
           maxLength={1}
           value={digit}
           onChange={(e) => handleChange(index, e)}

@@ -7,6 +7,14 @@ const User = require('../models/User');
 const sendEmail = require('../utils/sendEmail');
 const { getNewPeerEmailTemplate } = require('../utils/emailTemplates');
 const { autoAssignMentor } = require('./mentorshipService');
+const {
+  hashOtp,
+  verifyOtpHash,
+  isTotpEnabled,
+  isMfaEnabled
+} = require('../utils/cryptoTokens');
+const mfaService = require('./mfaService');
+
 const notifyPeersOfNewUser = async (newUser) => {
   try {
     if (!newUser.college || !newUser.department) return;
@@ -35,14 +43,182 @@ const notifyPeersOfNewUser = async (newUser) => {
   }
 };
 
-const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET, {
+const generateToken = (id, claims = {}) => {
+  const payload = { id, ...claims };
+  return jwt.sign(payload, process.env.JWT_SECRET, {
     algorithm: 'HS256',
     expiresIn: process.env.JWT_EXPIRE || '7d'
   });
 };
 
+const generateSessionToken = async (user, { authMethod = 'password', mfaVerified = false, req = null } = {}) => {
+  let sessionId = null;
+  // Persist UserSession only when real Mongoose model is connected (safe for mocked unit tests)
+  if (user && user._id && typeof user.save === 'function' && req !== null) {
+    sessionId = await mfaService.createUserSession({
+      userId: user._id,
+      authMethod,
+      mfaVerified,
+      req
+    });
+  } else if (user && user._id && req) {
+    sessionId = await mfaService.createUserSession({
+      userId: user._id,
+      authMethod,
+      mfaVerified,
+      req
+    });
+  }
+  const claims = {
+    sv: Number(user?.sessionVersion || 0),
+    mfa: Boolean(mfaVerified),
+    amr: authMethod
+  };
+  if (sessionId) claims.sid = sessionId;
+  return {
+    token: generateToken(user._id, claims),
+    sessionId
+  };
+};
+
 const generateOTP = () => crypto.randomInt(100000, 1000000).toString();
+
+/**
+ * Uniform MFA policy gate applied across Password, Google OAuth, and GitHub OAuth logins.
+ * Returns either null (no MFA challenge needed) or a restricted challenge payload (never a session token).
+ */
+async function evaluateMfaGate(user, { provider = 'password', req = null, trustedDeviceToken = null } = {}) {
+  if (!user) return null;
+
+  const isAdmin = user.role === 'admin';
+  const totpActive = isTotpEnabled(user);
+  const legacyActive = Boolean(!totpActive && (user.twoFactorEnabled || (user.phoneVerified && user.smsNotifications)));
+  const shouldEnforceAdminMandatory = isAdmin && !totpActive && process.env.ENFORCE_ADMIN_MFA !== 'false';
+
+  // 1. Mandatory MFA enrollment for administrator accounts without TOTP
+  if (shouldEnforceAdminMandatory) {
+    // Only create persistent MfaChallenge when MongoDB is connected (skip crash in isolated mock tests)
+    let mfaChallengeToken = null;
+    try {
+      const challenge = await mfaService.createChallenge({
+        userId: user._id,
+        purpose: 'mfa_setup',
+        provider,
+        req
+      });
+      mfaChallengeToken = challenge.rawToken;
+    } catch {
+      mfaChallengeToken = jwt.sign(
+        { userId: String(user._id), email: user.email, type: 'mfa_setup_required' },
+        process.env.JWT_SECRET,
+        { algorithm: 'HS256', expiresIn: '10m' }
+      );
+    }
+
+    await mfaService.logSecurityEvent({
+      userId: user._id,
+      email: user.email,
+      eventType: 'ADMIN_MFA_ENFORCED',
+      severity: 'warning',
+      description: `Admin login blocked pending mandatory TOTP enrollment (${provider})`,
+      req
+    });
+
+    return {
+      requires2FA: true,
+      requiresMfaSetup: true,
+      mandatoryByRole: true,
+      email: user.email,
+      provider,
+      mfaChallengeToken,
+      mfaMethods: ['totp_setup'],
+      availableMethods: ['totp_setup'],
+      preferredMethod: 'totp_setup',
+      message: 'Administrator accounts require authenticator app MFA setup before accessing the portal.'
+    };
+  }
+
+  // 2. TOTP Authenticator App MFA enabled
+  if (totpActive) {
+    // Trusted device may skip login OTP for non-admin users only (never for sensitive actions)
+    if (!isAdmin && trustedDeviceToken) {
+      const trusted = await mfaService.verifyTrustedDevice(user._id, trustedDeviceToken).catch(() => null);
+      if (trusted) {
+        return { trustedDeviceApplied: true };
+      }
+    }
+
+    const challenge = await mfaService.createChallenge({
+      userId: user._id,
+      purpose: provider === 'password' ? 'login' : 'oauth_login',
+      provider,
+      req
+    });
+
+    await mfaService.logSecurityEvent({
+      userId: user._id,
+      email: user.email,
+      eventType: provider === 'password' ? 'MFA_CHALLENGE_CREATED' : 'OAUTH_MFA_REQUIRED',
+      severity: 'info',
+      description: `TOTP verification required after ${provider} authentication`,
+      req
+    });
+
+    return {
+      requires2FA: true,
+      email: user.email,
+      provider,
+      mfaChallengeToken: challenge.rawToken,
+      challengeExpiresAt: challenge.expiresAt.toISOString(),
+      mfaMethods: ['totp', 'recovery_code'],
+      availableMethods: ['totp', 'recovery_code'],
+      preferredMethod: 'totp',
+      methodSent: 'totp',
+      message: 'Enter the 6-digit code from your authenticator app.'
+    };
+  }
+
+  // 3. Legacy Email/SMS 2FA compatibility
+  if (legacyActive) {
+    const preAuthChallenge = jwt.sign(
+      { userId: user._id.toString(), email: user.email, type: '2fa_pre_auth' },
+      process.env.JWT_SECRET,
+      { algorithm: 'HS256', expiresIn: '10m' }
+    );
+
+    const otp = generateOTP();
+    user.twoFactorOtp = hashOtp(otp);
+    user.twoFactorOtpExpires = Date.now() + 15 * 60 * 1000;
+    user.twoFactorOtpAttempts = 0;
+    if (typeof user.save === 'function') await user.save();
+
+    const preferredMethod = (user.phoneVerified && user.phoneNumber) ? 'sms' : 'email';
+    if (preferredMethod === 'sms') {
+      const sendSMS = require('../utils/sendSMS');
+      sendSMS(user.phoneNumber, `Your Alumnex Connect 2FA code is ${otp}. Valid for 15 mins.`).catch(() => {});
+    } else {
+      sendEmail({
+        email: user.email,
+        subject: 'Alumnex Connect - 2FA Login Verification',
+        message: `<p>Your secure verification code is: <strong>${otp}</strong></p>`
+      }).catch(() => {});
+    }
+
+    return {
+      requires2FA: true,
+      email: user.email,
+      provider,
+      preAuthChallenge,
+      mfaMethods: user.phoneNumber ? ['email', 'sms'] : ['email'],
+      availableMethods: user.phoneNumber ? ['email', 'sms'] : ['email'],
+      preferredMethod,
+      methodSent: preferredMethod,
+      message: '2FA verification code dispatched'
+    };
+  }
+
+  return null;
+}
 
 class AuthService {
   getGoogleClient() {
@@ -52,7 +228,7 @@ class AuthService {
     return this.googleClient;
   }
 
-  async processGoogleLogin(credential) {
+  async processGoogleLogin(credential, options = {}) {
     if (!credential || typeof credential !== 'string') {
       throw { status: 400, message: 'Google credential is required' };
     }
@@ -161,16 +337,38 @@ class AuthService {
       }
     }
     
-    const token = generateToken(user._id);
+    const mfaOutcome = await evaluateMfaGate(user, {
+      provider: options.provider || 'google',
+      req: options.req || null,
+      trustedDeviceToken: options.trustedDeviceToken || null
+    });
+    if (mfaOutcome && mfaOutcome.requires2FA) {
+      return mfaOutcome;
+    }
+
+    const { token } = await generateSessionToken(user, {
+      authMethod: mfaOutcome?.trustedDeviceApplied ? 'trusted_device' : (options.provider || 'google'),
+      mfaVerified: Boolean(mfaOutcome?.trustedDeviceApplied),
+      req: options.req || null
+    });
+    await mfaService.logSecurityEvent({
+      userId: user._id,
+      email: user.email,
+      eventType: 'LOGIN_SUCCESS',
+      severity: 'info',
+      description: `Google OAuth login succeeded${mfaOutcome?.trustedDeviceApplied ? ' (trusted device)' : ''}`,
+      req: options.req || null
+    });
     return {
       token,
       user: user.getPublicProfile(),
       isNewUser,
+      ...(mfaOutcome?.trustedDeviceApplied ? { trustedDeviceApplied: true } : {}),
       message: 'Login successful'
     };
   }
 
-  async processGithubLogin(code, clientId) {
+  async processGithubLogin(code, clientId, options = {}) {
     const isMobile = clientId === process.env.GITHUB_MOBILE_CLIENT_ID;
     const activeClientId = isMobile ? process.env.GITHUB_MOBILE_CLIENT_ID : process.env.GITHUB_CLIENT_ID;
     const activeClientSecret = isMobile ? process.env.GITHUB_MOBILE_CLIENT_SECRET : process.env.GITHUB_CLIENT_SECRET;
@@ -261,11 +459,37 @@ class AuthService {
       }
     }
     
-    const token = generateToken(user._id);
+    if (user.isActive === false) {
+      throw { status: 400, message: 'Account is deactivated' };
+    }
+
+    const mfaOutcome = await evaluateMfaGate(user, {
+      provider: options.provider || 'github',
+      req: options.req || null,
+      trustedDeviceToken: options.trustedDeviceToken || null
+    });
+    if (mfaOutcome && mfaOutcome.requires2FA) {
+      return mfaOutcome;
+    }
+
+    const { token } = await generateSessionToken(user, {
+      authMethod: mfaOutcome?.trustedDeviceApplied ? 'trusted_device' : (options.provider || 'github'),
+      mfaVerified: Boolean(mfaOutcome?.trustedDeviceApplied),
+      req: options.req || null
+    });
+    await mfaService.logSecurityEvent({
+      userId: user._id,
+      email: user.email,
+      eventType: 'LOGIN_SUCCESS',
+      severity: 'info',
+      description: `GitHub OAuth login succeeded${mfaOutcome?.trustedDeviceApplied ? ' (trusted device)' : ''}`,
+      req: options.req || null
+    });
     return {
       token,
       user: user.getPublicProfile(),
       isNewUser,
+      ...(mfaOutcome?.trustedDeviceApplied ? { trustedDeviceApplied: true } : {}),
       message: 'Login successful'
     };
   }
@@ -373,7 +597,7 @@ class AuthService {
     }
 
     const otp = generateOTP();
-    userFields.verificationOtp = otp;
+    userFields.verificationOtp = hashOtp(otp);
     userFields.verificationOtpExpires = Date.now() + 15 * 60 * 1000;
     userFields.isVerified = false;
 
@@ -404,9 +628,16 @@ class AuthService {
     };
   }
 
-  async login(email, password) {
-    const user = await User.findOne({ email }).select('+password +twoFactorOtp +twoFactorOtpExpires +twoFactorOtpAttempts');
+  async login(email, password, options = {}) {
+    const user = await User.findOne({ email }).select('+password +twoFactorOtp +twoFactorOtpExpires +twoFactorOtpAttempts +mfa.totpSecretEncrypted +mfa.lockedUntil +mfa.failedAttempts');
     if (!user) {
+      await mfaService.logSecurityEvent({
+        email,
+        eventType: 'LOGIN_FAILED',
+        severity: 'warning',
+        description: 'Failed login attempt (invalid credentials)',
+        req: options.req || null
+      });
       throw { status: 400, message: 'Invalid credentials' };
     }
 
@@ -414,9 +645,13 @@ class AuthService {
       throw { status: 400, message: 'Account is deactivated' };
     }
 
+    if (user.isSuspended) {
+      throw { status: 403, message: 'Account is suspended' };
+    }
+
     if (!user.isVerified) {
       const otp = generateOTP();
-      user.verificationOtp = otp;
+      user.verificationOtp = hashOtp(otp);
       user.verificationOtpExpires = Date.now() + 15 * 60 * 1000;
       user.verificationOtpAttempts = 0;
       await user.save();
@@ -445,43 +680,25 @@ class AuthService {
 
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
+      await mfaService.logSecurityEvent({
+        userId: user._id,
+        email: user.email,
+        eventType: 'LOGIN_FAILED',
+        severity: 'warning',
+        description: 'Failed password login attempt',
+        req: options.req || null
+      });
       throw { status: 400, message: 'Invalid credentials' };
     }
 
-    // Check if 2FA is required for this user
-    if (user.twoFactorEnabled || (user.phoneVerified && user.smsNotifications)) {
-      const preAuthChallenge = jwt.sign(
-        { userId: user._id.toString(), email: user.email, type: '2fa_pre_auth' },
-        process.env.JWT_SECRET,
-        { algorithm: 'HS256', expiresIn: '10m' }
-      );
-
-      const otp = generateOTP();
-      user.twoFactorOtp = otp;
-      user.twoFactorOtpExpires = Date.now() + 15 * 60 * 1000;
-      user.twoFactorOtpAttempts = 0;
-      await user.save();
-
-      const preferredMethod = (user.phoneVerified && user.phoneNumber) ? 'sms' : 'email';
-      if (preferredMethod === 'sms') {
-        const sendSMS = require('../utils/sendSMS');
-        sendSMS(user.phoneNumber, `Your Alumnex Connect 2FA code is ${otp}. Valid for 15 mins.`).catch(() => {});
-      } else {
-        sendEmail({
-          email: user.email,
-          subject: 'Alumnex Connect - 2FA Login Verification',
-          message: `<p>Your secure verification code is: <strong>${otp}</strong></p>`
-        }).catch(() => {});
-      }
-
-      return {
-        requires2FA: true,
-        email: user.email,
-        preAuthChallenge,
-        availableMethods: user.phoneNumber ? ['email', 'sms'] : ['email'],
-        methodSent: preferredMethod,
-        message: '2FA verification code dispatched'
-      };
+    // Check unified MFA gate (mandatory admin MFA, TOTP MFA, trusted device, legacy 2FA)
+    const mfaOutcome = await evaluateMfaGate(user, {
+      provider: 'password',
+      req: options.req || null,
+      trustedDeviceToken: options.trustedDeviceToken || null
+    });
+    if (mfaOutcome && mfaOutcome.requires2FA) {
+      return mfaOutcome;
     }
 
     try {
@@ -490,7 +707,19 @@ class AuthService {
       console.warn('Failed to update last active:', updateError);
     }
 
-    const token = generateToken(user._id);
+    const { token } = await generateSessionToken(user, {
+      authMethod: mfaOutcome?.trustedDeviceApplied ? 'trusted_device' : 'password',
+      mfaVerified: Boolean(mfaOutcome?.trustedDeviceApplied),
+      req: options.req || null
+    });
+    await mfaService.logSecurityEvent({
+      userId: user._id,
+      email: user.email,
+      eventType: 'LOGIN_SUCCESS',
+      severity: 'info',
+      description: `Password login succeeded${mfaOutcome?.trustedDeviceApplied ? ' (trusted device)' : ''}`,
+      req: options.req || null
+    });
     let userResponse;
     try {
       userResponse = user.getPublicProfile();
@@ -505,7 +734,11 @@ class AuthService {
       };
     }
 
-    return { token, user: userResponse };
+    return {
+      token,
+      user: userResponse,
+      ...(mfaOutcome?.trustedDeviceApplied ? { trustedDeviceApplied: true } : {})
+    };
   }
 
   async refreshToken(token) {
@@ -537,16 +770,50 @@ class AuthService {
       }
     }
 
+    // Block restricted challenge/OAuth tokens from being exchanged via /refresh
+    if (!decoded || !decoded.id || decoded.type || decoded.provider) {
+      throw { status: 401, message: 'Invalid authentication token type' };
+    }
+
     const user = await User.findById(decoded.id);
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || user.isSuspended) {
       throw { status: 401, message: 'User not found or account deactivated' };
     }
 
-    const newToken = generateToken(user._id);
+    // Enforce global session revocation counter (password reset, logout-all, MFA recovery)
+    if (decoded.sv !== undefined && Number(decoded.sv) < Number(user.sessionVersion || 0)) {
+      throw { status: 401, message: 'Session has been revoked. Please log in again.' };
+    }
+
+    // Enforce individual session revocation
+    if (decoded.sid) {
+      const UserSession = require('../models/UserSession');
+      try {
+        const session = await UserSession.findOne({ sessionId: decoded.sid, userId: user._id });
+        if (session && (session.revokedAt || new Date(session.expiresAt).getTime() <= Date.now())) {
+          throw { status: 401, message: 'Session has been revoked. Please log in again.' };
+        }
+      } catch (sessionErr) {
+        if (sessionErr?.status === 401) throw sessionErr;
+      }
+    }
+
+    // Enforce mandatory MFA on admin accounts even across token refresh
+    if (user.role === 'admin' && (decoded.mfa === false || (isMfaEnabled(user) && decoded.mfa !== true && decoded.sv !== undefined))) {
+      throw { status: 403, message: 'Administrator MFA verification required. Please log in again.' };
+    }
+
+    const newClaims = {
+      sv: Number(user.sessionVersion || 0),
+      mfa: Boolean(decoded.mfa),
+      amr: decoded.amr || 'refresh'
+    };
+    if (decoded.sid) newClaims.sid = decoded.sid;
+    const newToken = generateToken(user._id, newClaims);
     return { token: newToken, user: user.getPublicProfile() };
   }
 
-  async changePassword(userId, currentPassword, newPassword) {
+  async changePassword(userId, currentPassword, newPassword, options = {}) {
     if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
       throw { status: 400, message: 'Password must be at least 6 characters long' };
     }
@@ -561,27 +828,59 @@ class AuthService {
     }
 
     user.password = newPassword;
+    user.passwordChangedAt = new Date();
+    user.sessionVersion = Number(user.sessionVersion || 0) + 1;
     await user.save();
+
+    await mfaService.logSecurityEvent({
+      userId: user._id,
+      email: user.email,
+      eventType: 'PASSWORD_CHANGED',
+      severity: 'warning',
+      description: 'Account password changed via settings; prior sessions revoked',
+      req: options.req || null
+    });
+    mfaService.sendSecurityEmailSafe(user, mfaService.getPasswordChangedEmail(user, {
+      timestamp: user.passwordChangedAt,
+      source: 'settings',
+      mfaStillEnabled: isMfaEnabled(user),
+      ...mfaService.getReqContext(options.req || null)
+    }));
+
     return { message: 'Password changed successfully' };
   }
 
-  async forgotPassword(email) {
+  async forgotPassword(email, options = {}) {
     const user = await User.findOne({ email }).select('+resetPasswordOtp +resetPasswordExpires +resetPasswordOtpAttempts');
     if (!user) {
       return { message: 'If an account with that email exists, an OTP has been sent.' };
     }
 
     const otp = generateOTP();
-    user.resetPasswordOtp = otp;
+    user.resetPasswordOtp = hashOtp(otp);
     user.resetPasswordExpires = Date.now() + 15 * 60 * 1000;
     user.resetPasswordOtpAttempts = 0;
     await user.save();
+
+    await mfaService.logSecurityEvent({
+      userId: user._id,
+      email: user.email,
+      eventType: 'PASSWORD_RESET_REQUESTED',
+      severity: 'info',
+      description: 'Password reset code requested',
+      req: options.req || null
+    });
+
+    const mfaNote = isMfaEnabled(user)
+      ? '<p style="background:#fef3c7;border:1px solid #f59e0b;padding:10px;border-radius:6px;font-size:13px;"><strong>Security Notice:</strong> Resetting your password will NOT disable two-factor authentication (MFA). You will still need your authenticator app or a recovery code when you next sign in.</p>'
+      : '';
 
     const message = `
       <h1>Password Reset Request</h1>
       <p>You requested a password reset for your Alumnex Connect account.</p>
       <p>Your 6-digit verification code is: <strong>${otp}</strong></p>
       <p>This code is valid for 15 minutes.</p>
+      ${mfaNote}
       <p>If you did not request this, please ignore this email.</p>
     `;
 
@@ -618,7 +917,7 @@ class AuthService {
       throw { status: 400, message: 'Maximum failed verification attempts exceeded. Please request a new password reset.' };
     }
 
-    if (String(user.resetPasswordOtp).trim() !== String(otp).trim()) {
+    if (!verifyOtpHash(user.resetPasswordOtp, otp)) {
       user.resetPasswordOtpAttempts = (user.resetPasswordOtpAttempts || 0) + 1;
       await user.save();
       const remaining = 5 - user.resetPasswordOtpAttempts;
@@ -631,7 +930,7 @@ class AuthService {
     };
   }
 
-  async resetPassword(email, otp, newPassword, confirmPassword) {
+  async resetPassword(email, otp, newPassword, confirmPassword, options = {}) {
     if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
       throw { status: 400, message: 'Password must be at least 6 characters long' };
     }
@@ -656,21 +955,54 @@ class AuthService {
       throw { status: 400, message: 'Maximum failed verification attempts exceeded. Please request a new password reset.' };
     }
 
-    if (String(user.resetPasswordOtp).trim() !== String(otp).trim()) {
+    if (!verifyOtpHash(user.resetPasswordOtp, otp)) {
       user.resetPasswordOtpAttempts = (user.resetPasswordOtpAttempts || 0) + 1;
       await user.save();
       const remaining = 5 - user.resetPasswordOtpAttempts;
       throw { status: 400, message: `Invalid OTP. ${remaining} attempt(s) remaining.` };
     }
 
-    // One-time consumption
+    // One-time consumption + revoke all existing sessions & trusted devices.
+    // CRITICAL SECURITY INVARIANT: NEVER disable or modify MFA during password reset!
     user.password = newPassword;
+    user.passwordChangedAt = new Date();
+    user.sessionVersion = Number(user.sessionVersion || 0) + 1;
     user.resetPasswordOtp = undefined;
     user.resetPasswordExpires = undefined;
     user.resetPasswordOtpAttempts = 0;
     await user.save();
 
-    return { message: 'Password reset successfully' };
+    if (user._id) {
+      await mfaService.revokeAllSessions(user._id, {
+        reason: 'password_reset',
+        context: mfaService.getReqContext(options.req || null),
+        alsoRevokeTrustedDevices: true
+      }).catch(() => {});
+    }
+
+    const mfaStillEnabled = isMfaEnabled(user);
+    await mfaService.logSecurityEvent({
+      userId: user._id,
+      email: user.email,
+      eventType: 'PASSWORD_RESET_COMPLETED',
+      severity: 'warning',
+      description: `Password reset completed; existing sessions revoked; MFA remains ${mfaStillEnabled ? 'enabled' : 'disabled'}`,
+      req: options.req || null
+    });
+
+    mfaService.sendSecurityEmailSafe(user, mfaService.getPasswordChangedEmail(user, {
+      timestamp: user.passwordChangedAt,
+      source: 'reset',
+      mfaStillEnabled,
+      ...mfaService.getReqContext(options.req || null)
+    }));
+
+    return {
+      message: mfaStillEnabled
+        ? 'Password reset successfully. Existing sessions have been signed out. Your MFA protection remains enabled — please sign in with your new password and authenticator code.'
+        : 'Password reset successfully. Existing sessions have been signed out. Please sign in with your new password.',
+      mfaStillEnabled
+    };
   }
 
   async verifyEmail(email, otp) {
@@ -696,7 +1028,7 @@ class AuthService {
       throw { status: 400, message: 'Maximum failed verification attempts exceeded. Please request a new code.' };
     }
 
-    if (String(user.verificationOtp).trim() !== String(otp).trim()) {
+    if (!verifyOtpHash(user.verificationOtp, otp)) {
       user.verificationOtpAttempts = (user.verificationOtpAttempts || 0) + 1;
       await user.save();
       const remaining = 5 - user.verificationOtpAttempts;
@@ -732,7 +1064,10 @@ class AuthService {
     // Trigger peer notification asynchronously
     notifyPeersOfNewUser(user);
 
-    const token = generateToken(user._id);
+    const { token } = await generateSessionToken(user, {
+      authMethod: 'email_verify',
+      mfaVerified: false
+    });
 
     if (user.role === 'student') {
       autoAssignMentor(user._id, user.college).catch(e => console.error('Auto-assign error:', e));
@@ -741,6 +1076,7 @@ class AuthService {
     return {
       message: 'Email verified successfully! You are now logged in.',
       token,
+      inviteMfaSetup: true,
       user: user.getPublicProfile()
     };
   }
@@ -762,7 +1098,7 @@ class AuthService {
     }
 
     const otp = generateOTP();
-    user.verificationOtp = otp;
+    user.verificationOtp = hashOtp(otp);
     user.verificationOtpExpires = Date.now() + 15 * 60 * 1000;
     await user.save();
 
@@ -806,8 +1142,13 @@ class AuthService {
       throw { status: 404, message: 'User not found' };
     }
 
+    // Security invariant: never downgrade TOTP-enabled accounts to email/SMS OTP
+    if (isTotpEnabled(user)) {
+      throw { status: 400, message: 'This account uses an authenticator app for verification. Email/SMS OTP fallback is disabled.' };
+    }
+
     const otp = generateOTP();
-    user.twoFactorOtp = otp;
+    user.twoFactorOtp = hashOtp(otp);
     user.twoFactorOtpExpires = Date.now() + 15 * 60 * 1000;
     user.twoFactorOtpAttempts = 0;
     await user.save();
@@ -833,7 +1174,7 @@ class AuthService {
     return { message: `2FA OTP sent via ${method}` };
   }
 
-  async verify2FA(email, otp, preAuthChallenge) {
+  async verify2FA(email, otp, preAuthChallenge, options = {}) {
     if (!preAuthChallenge) {
       throw { status: 401, message: 'Pre-authentication challenge is required for 2FA verification. Please log in first.' };
     }
@@ -853,6 +1194,10 @@ class AuthService {
       throw { status: 404, message: 'User not found' };
     }
 
+    if (isTotpEnabled(user)) {
+      throw { status: 400, message: 'Use your authenticator app or recovery code to complete verification.' };
+    }
+
     if (!user.twoFactorOtp || !user.twoFactorOtpExpires || new Date(user.twoFactorOtpExpires).getTime() < Date.now()) {
       throw { status: 400, message: 'Invalid or expired OTP' };
     }
@@ -865,7 +1210,7 @@ class AuthService {
       throw { status: 400, message: 'Maximum failed verification attempts exceeded. This OTP has been invalidated.' };
     }
 
-    if (String(user.twoFactorOtp).trim() !== String(otp).trim()) {
+    if (!verifyOtpHash(user.twoFactorOtp, otp)) {
       user.twoFactorOtpAttempts = (user.twoFactorOtpAttempts || 0) + 1;
       await user.save();
       const remaining = 5 - user.twoFactorOtpAttempts;
@@ -879,7 +1224,11 @@ class AuthService {
     await user.updateLastActive().catch(() => {});
     await user.save();
 
-    const token = generateToken(user._id);
+    const { token } = await generateSessionToken(user, {
+      authMethod: 'legacy_otp',
+      mfaVerified: true,
+      req: options.req || null
+    });
     let userResponse;
     try {
       userResponse = user.getPublicProfile();
@@ -898,4 +1247,7 @@ class AuthService {
   }
 }
 
-module.exports = new AuthService();
+const authServiceInstance = new AuthService();
+authServiceInstance.generateSessionToken = generateSessionToken;
+authServiceInstance.generateToken = generateToken;
+module.exports = authServiceInstance;

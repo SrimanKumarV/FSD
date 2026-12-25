@@ -25,6 +25,7 @@ import DashboardWeeklyActivity from '../components/activity/DashboardWeeklyActiv
 import DashboardMomentumInsight from '../components/activity/DashboardMomentumInsight';
 import NextBestAction from '../components/dashboard/NextBestAction';
 import TodayScheduleWidget from '../components/dashboard/TodayScheduleWidget';
+import MfaSecurityReminderBanner from '../components/dashboard/MfaSecurityReminderBanner';
 import { checkAndTriggerStreakPushNotification } from '../utils/streakPushNotification';
 import { AnimatedCounter, StaggerGrid, StaggerItem } from '../components/ui/MotionPrimitives';
 
@@ -149,6 +150,7 @@ const DefaultDashboard = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 w-full pb-12">
+      <MfaSecurityReminderBanner />
       {/* 1. Welcome Header (Existing) */}
       <motion.div
         initial={{ opacity: 0, y: 20 }}

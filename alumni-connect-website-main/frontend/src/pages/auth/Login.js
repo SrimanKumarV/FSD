@@ -134,7 +134,7 @@ const Login = () => {
         setOauthTempToken(result.tempToken);
         setShowRoleModal(true);
       } else if (result.requires2FA) {
-        navigate('/verify-2fa', { state: { email: result.email, availableMethods: result.availableMethods, methodSent: result.methodSent } });
+        navigate('/verify-2fa', { state: { ...result } });
       } else if (result.success) {
         navigate(from, { replace: true });
       }
@@ -190,6 +190,9 @@ const Login = () => {
               const tempToken = url.searchParams.get('tempToken');
               const requires2FA = url.searchParams.get('requires2FA') === 'true';
               const email = url.searchParams.get('email');
+              const mfaChallengeToken = url.searchParams.get('mfaChallengeToken');
+              const preAuthChallenge = url.searchParams.get('preAuthChallenge');
+              const requiresMfaSetup = url.searchParams.get('requiresMfaSetup') === 'true';
               const error = url.searchParams.get('error');
 
               if (error) {
@@ -197,8 +200,17 @@ const Login = () => {
               } else if (requiresRoleSelection && tempToken) {
                 setOauthTempToken(tempToken);
                 setShowRoleModal(true);
-              } else if (requires2FA && email) {
-                navigate('/verify-2fa', { state: { email } });
+              } else if (requires2FA && (email || mfaChallengeToken)) {
+                navigate('/verify-2fa', {
+                  state: {
+                    email,
+                    mfaChallengeToken,
+                    preAuthChallenge,
+                    requiresMfaSetup,
+                    mandatoryByRole: requiresMfaSetup,
+                    mfaMethods: mfaChallengeToken ? ['totp', 'recovery_code'] : ['email']
+                  }
+                });
               } else if (token) {
                 const res = await loginWithToken(token);
                 if (res.success) {
@@ -233,7 +245,7 @@ const Login = () => {
         setOauthTempToken(result.tempToken);
         setShowRoleModal(true);
       } else if (result.requires2FA) {
-        navigate('/verify-2fa', { state: { email: result.email, availableMethods: result.availableMethods, methodSent: result.methodSent } });
+        navigate('/verify-2fa', { state: { ...result } });
       } else if (result.success) {
         navigate(from, { replace: true });
       } else {
@@ -291,7 +303,7 @@ const Login = () => {
     try {
       const result = await login(data.email, data.password);
       if (result.requires2FA) {
-        navigate('/verify-2fa', { state: { email: result.email, availableMethods: result.availableMethods, methodSent: result.methodSent } });
+        navigate('/verify-2fa', { state: { ...result } });
       } else if (result.requiresVerification) {
         navigate('/verify-email', { state: { email: result.email } });
       } else if (result.success) {

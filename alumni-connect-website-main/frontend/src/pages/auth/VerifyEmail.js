@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Mail, CheckCircle, RefreshCw, AlertCircle } from 'lucide-react';
+import { Mail, CheckCircle, RefreshCw, AlertCircle, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import notify from '../../utils/notify';
 import { api } from '../../utils/api';
 import AnimatedOTP from '../../components/AnimatedOTP';
 import { FormError } from '../../components/ui/FormField';
+import MfaEnrollmentWizard from '../../components/auth/MfaEnrollmentWizard';
 
 const VerifyEmail = () => {
   const [otp, setOtp] = useState('');
@@ -14,10 +15,11 @@ const VerifyEmail = () => {
   const [status, setStatus] = useState('idle'); // 'idle', 'loading', 'success', 'error'
   const [isResending, setIsResending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [inviteStep, setInviteStep] = useState('otp'); // 'otp' | 'invite' | 'enroll'
   
   const location = useLocation();
   const navigate = useNavigate();
-  const { verifyEmail } = useAuth();
+  const { verifyEmail, completeSession } = useAuth();
   
   const email = location.state?.email || '';
 
@@ -39,6 +41,11 @@ const VerifyEmail = () => {
     return null;
   }
 
+  const handleSkipMfa = () => {
+    api.post('/mfa/enroll/dismiss-reminder', { mode: 'snooze' }).catch(() => {});
+    navigate('/dashboard', { replace: true });
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (status === 'loading' || status === 'success') return;
@@ -54,8 +61,12 @@ const VerifyEmail = () => {
       if (result && result.success) {
         setStatus('success');
         setTimeout(() => {
-          navigate('/dashboard', { replace: true });
-        }, 1200);
+          if (result.inviteMfaSetup) {
+            setInviteStep('invite');
+          } else {
+            navigate('/dashboard', { replace: true });
+          }
+        }, 750);
       } else {
         setStatus('error');
         setOtpError(result?.error || 'Invalid or expired verification code.');
@@ -84,6 +95,59 @@ const VerifyEmail = () => {
   };
 
   const isFull = otp.length === 6;
+
+  if (inviteStep === 'invite' || inviteStep === 'enroll') {
+    return (
+      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
+        <div className="max-w-lg w-full relative z-10 glass-card bg-white/90 dark:bg-gray-900/90 py-8 px-6 sm:px-8 shadow-2xl rounded-3xl border border-gray-200/70 dark:border-gray-700/70 space-y-6">
+          <div className="text-center">
+            <div className="mx-auto w-14 h-14 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 rounded-2xl flex items-center justify-center mb-4">
+              <ShieldCheck className="w-8 h-8" />
+            </div>
+            <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
+              Secure your Alumnex Connect account
+            </h1>
+            <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
+              Add an extra layer of protection using an authenticator app.
+            </p>
+          </div>
+
+          {inviteStep === 'invite' ? (
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => setInviteStep('enroll')}
+                className="w-full py-3 px-4 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-bold shadow-sm transition-colors"
+              >
+                Set up authenticator now
+              </button>
+              <button
+                type="button"
+                onClick={handleSkipMfa}
+                className="w-full py-3 px-4 rounded-xl border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 text-sm font-semibold transition-colors"
+              >
+                Remind me later
+              </button>
+              <p className="text-[11px] text-center text-gray-500 dark:text-gray-400 pt-1">
+                Optional — you can always enable or manage MFA later in Settings → Security.
+              </p>
+            </div>
+          ) : (
+            <MfaEnrollmentWizard
+              mode="enroll"
+              onCompleteSession={(payload) => {
+                if (completeSession && payload?.token && payload?.user) {
+                  completeSession(payload.user, payload.token);
+                }
+              }}
+              onSuccess={() => navigate('/dashboard', { replace: true })}
+              onCancel={handleSkipMfa}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden transition-colors duration-300">

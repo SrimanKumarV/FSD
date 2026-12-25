@@ -372,11 +372,44 @@ const userSchema = new mongoose.Schema({
   deleteAccountExpires: { type: Date, select: false },
   deleteAccountOtpAttempts: { type: Number, default: 0, select: false },
 
-  // 2FA OTP & Security fields
+  // 2FA OTP & Security fields (legacy email/SMS 2FA retained for backwards compatibility)
   twoFactorEnabled: { type: Boolean, default: false },
   twoFactorOtp: { type: String, select: false },
   twoFactorOtpExpires: { type: Date, select: false },
-  twoFactorOtpAttempts: { type: Number, default: 0, select: false }
+  twoFactorOtpAttempts: { type: Number, default: 0, select: false },
+
+  // RFC 6238 TOTP Multi-Factor Authentication (MFA)
+  mfa: {
+    enabled: { type: Boolean, default: false },
+    method: { type: String, enum: ['none', 'totp', 'email', 'sms'], default: 'none' },
+    totpSecretEncrypted: { type: String, select: false },
+    pendingTotpSecretEncrypted: { type: String, select: false },
+    pendingTotpExpiresAt: { type: Date, select: false },
+    enrolledAt: { type: Date, default: null },
+    lastVerifiedAt: { type: Date, default: null },
+    lastUsedTimeStep: { type: Number, default: null, select: false },
+    failedAttempts: { type: Number, default: 0, select: false },
+    lockedUntil: { type: Date, default: null, select: false },
+    recoveryCodes: {
+      type: [{
+        _id: false,
+        hash: { type: String, required: true },
+        usedAt: { type: Date, default: null },
+        createdAt: { type: Date, default: Date.now }
+      }],
+      default: [],
+      select: false
+    },
+    recoveryCodesGeneratedAt: { type: Date, default: null },
+    setupReminderDismissedAt: { type: Date, default: null },
+    setupReminderSnoozedUntil: { type: Date, default: null },
+    replacedAt: { type: Date, default: null },
+    disabledAt: { type: Date, default: null }
+  },
+
+  // Session revocation counter — bumped on password reset, recovery, MFA disable, or sign-out-all
+  sessionVersion: { type: Number, default: 0 },
+  passwordChangedAt: { type: Date, default: null }
 }, {
   timestamps: true
 });
@@ -489,6 +522,32 @@ userSchema.methods.getPrivateProfile = function () {
   delete userObject.twoFactorOtp;
   delete userObject.twoFactorOtpExpires;
   delete userObject.twoFactorOtpAttempts;
+  if (userObject.mfa && typeof userObject.mfa === 'object') {
+    const remainingRecoveryCodes = Array.isArray(userObject.mfa.recoveryCodes)
+      ? userObject.mfa.recoveryCodes.filter(c => !c.usedAt).length
+      : undefined;
+    userObject.mfa = {
+      enabled: Boolean(userObject.mfa.enabled),
+      method: userObject.mfa.method || 'none',
+      enrolledAt: userObject.mfa.enrolledAt || null,
+      lastVerifiedAt: userObject.mfa.lastVerifiedAt || null,
+      recoveryCodesGeneratedAt: userObject.mfa.recoveryCodesGeneratedAt || null,
+      setupReminderDismissedAt: userObject.mfa.setupReminderDismissedAt || null,
+      setupReminderSnoozedUntil: userObject.mfa.setupReminderSnoozedUntil || null,
+      replacedAt: userObject.mfa.replacedAt || null,
+      disabledAt: userObject.mfa.disabledAt || null,
+      requiredByRole: userObject.role === 'admin',
+      ...(remainingRecoveryCodes !== undefined ? { remainingRecoveryCodes } : {})
+    };
+  } else {
+    userObject.mfa = {
+      enabled: false,
+      method: 'none',
+      enrolledAt: null,
+      lastVerifiedAt: null,
+      requiredByRole: userObject.role === 'admin'
+    };
+  }
   delete userObject.__v;
   return userObject;
 };
@@ -533,6 +592,14 @@ userSchema.pre('deleteOne', { document: true, query: false }, async function () 
 
     // Delete notifications
     await mongoose.model('Notification').deleteMany({ $or: [{ sender: userId }, { recipient: userId }] });
+
+    // Delete MFA, session, and trusted-device records
+    await Promise.allSettled([
+      mongoose.model('MfaChallenge').deleteMany({ userId }),
+      mongoose.model('TrustedDevice').deleteMany({ userId }),
+      mongoose.model('UserSession').deleteMany({ userId }),
+      mongoose.model('MfaRecoveryRequest').deleteMany({ userId })
+    ]);
 
     // Delete jobs posted by user
     await mongoose.model('Job').deleteMany({ postedBy: userId });

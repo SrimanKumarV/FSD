@@ -196,6 +196,9 @@ module.exports = (io, deps = {}) => {
 
       const cleanToken = String(token).replace(/^Bearer\s+/i, '').trim();
       const decoded = jwt.verify(cleanToken, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+      if (!decoded || !decoded.id || decoded.type || decoded.provider) {
+        return next(new Error('Authentication error: Restricted token'));
+      }
 
       const user = await User.findById(decoded.id).select('-password');
       if (!user) {
@@ -204,6 +207,10 @@ module.exports = (io, deps = {}) => {
 
       if (!user.isActive || user.isSuspended) {
         return next(new Error('Authentication error: User account unavailable'));
+      }
+
+      if (decoded.sv !== undefined && Number(decoded.sv) < Number(user.sessionVersion || 0)) {
+        return next(new Error('Authentication error: Session revoked'));
       }
 
       socket.user = user;
@@ -351,6 +358,10 @@ module.exports = (io, deps = {}) => {
         }
         const cleanToken = String(token).replace(/^Bearer\s+/i, '').trim();
         const decoded = jwt.verify(cleanToken, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+        if (!decoded || !decoded.id || decoded.type || decoded.provider) {
+          if (typeof ack === 'function') ack({ ok: false, message: 'Restricted token' });
+          return;
+        }
         if (String(decoded.id) !== userId) {
           if (typeof ack === 'function') ack({ ok: false, message: 'Identity mismatch' });
           return;
@@ -358,6 +369,10 @@ module.exports = (io, deps = {}) => {
         const freshUser = await User.findById(decoded.id).select('-password');
         if (!freshUser || !freshUser.isActive || freshUser.isSuspended) {
           if (typeof ack === 'function') ack({ ok: false, message: 'Account unavailable' });
+          return;
+        }
+        if (decoded.sv !== undefined && Number(decoded.sv) < Number(freshUser.sessionVersion || 0)) {
+          if (typeof ack === 'function') ack({ ok: false, message: 'Session revoked' });
           return;
         }
         socket.user = freshUser;

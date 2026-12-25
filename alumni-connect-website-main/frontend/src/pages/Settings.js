@@ -23,7 +23,7 @@ import { useProfile } from '../contexts/ProfileContext';
 import { api } from '../utils/api';
 import notify from '../utils/notify';
 import { FormError } from '../components/ui/FormField';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import DevProfileSettings from '../components/profile/DevProfileSettings';
 import AnimatedOTP from '../components/AnimatedOTP';
 import { isAndroidApp, checkForUpdate, getCurrentAppInfo } from '../services/updateService';
@@ -31,15 +31,22 @@ import GoogleCalendarSettingsCard from '../components/settings/GoogleCalendarSet
 import NotificationSettingsCard from '../components/settings/NotificationSettingsCard';
 import BlockedUsersCard from '../components/settings/BlockedUsersCard';
 import AppearancePreferencesCard from '../components/settings/AppearancePreferencesCard';
+import SecurityMfaCard from '../components/settings/SecurityMfaCard';
 
 const Settings = () => {
   const { user, logout } = useAuth();
   const { updateProfile: updateUser } = useProfile();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   // Stitch under-development modal
   const [stitchModalOpen, setStitchModalOpen] = useState(false);
-  const [activeCategory, setActiveCategory] = useState('appearance');
+  const initialTab = searchParams.get('tab');
+  const [activeCategory, setActiveCategory] = useState(
+    ['appearance', 'privacy', 'devpulse', 'notifications', 'calendar', 'security', 'blocked', 'about', 'danger'].includes(initialTab)
+      ? initialTab
+      : 'appearance'
+  );
   const [isUpdatingPrivacy, setIsUpdatingPrivacy] = useState(false);
 
   const handleToggleAccountPrivacy = async (nextPrivate) => {
@@ -595,10 +602,13 @@ const Settings = () => {
           <div>
             <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center">
               <ShieldAlert className="w-5 h-5 mr-2 text-primary-500" />
-              Security & Communications
+              Security &amp; Two-Factor Authentication
             </h3>
             
             <div className="space-y-4">
+              {/* TOTP MFA, Recovery Codes, Trusted Devices, Active Sessions & Security Log */}
+              <SecurityMfaCard />
+
               {/* Phone and SMS Notifications */}
               <div className="p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200/50 dark:border-gray-700/50">
                 <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">

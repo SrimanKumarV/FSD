@@ -23,12 +23,37 @@ const setTokenCookie = (res, token) => {
   });
 };
 
+const setChallengeCookie = (res, result) => {
+  const opts = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    maxAge: 10 * 60 * 1000
+  };
+  if (result.mfaChallengeToken) {
+    res.cookie('mfa_challenge', result.mfaChallengeToken, opts);
+  }
+  if (result.preAuthChallenge) {
+    res.cookie('pre_auth_challenge', result.preAuthChallenge, opts);
+  }
+};
+
+const getTrustedDeviceCookie = (req) => req.cookies?.alumnex_trusted_device || null;
+
 router.post('/google', async (req, res) => {
   try {
     const { credential } = req.body;
-    const result = await authService.processGoogleLogin(credential);
+    const result = await authService.processGoogleLogin(credential, {
+      provider: 'google',
+      req,
+      trustedDeviceToken: getTrustedDeviceCookie(req)
+    });
     
     if (result.requiresRoleSelection) {
+      return res.json({ success: true, ...result });
+    }
+    if (result.requires2FA) {
+      setChallengeCookie(res, result);
       return res.json({ success: true, ...result });
     }
     
@@ -47,9 +72,17 @@ router.post('/github', async (req, res) => {
       return res.status(400).json({ message: 'GitHub authorization code is required' });
     }
 
-    const result = await authService.processGithubLogin(code, clientId);
+    const result = await authService.processGithubLogin(code, clientId, {
+      provider: 'github',
+      req,
+      trustedDeviceToken: getTrustedDeviceCookie(req)
+    });
     
     if (result.requiresRoleSelection) {
+      return res.json({ success: true, ...result });
+    }
+    if (result.requires2FA) {
+      setChallengeCookie(res, result);
       return res.json({ success: true, ...result });
     }
     
@@ -129,15 +162,13 @@ router.post('/login', loginLimiter, [
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
     const { email, password } = req.body;
-    const result = await authService.login(email, password);
+    const result = await authService.login(email, password, {
+      req,
+      trustedDeviceToken: getTrustedDeviceCookie(req)
+    });
 
     if (result.requires2FA) {
-      res.cookie('pre_auth_challenge', result.preAuthChallenge, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-        maxAge: 10 * 60 * 1000
-      });
+      setChallengeCookie(res, result);
       return res.json({ success: true, ...result });
     }
     
@@ -193,7 +224,7 @@ router.post('/change-password', [
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
     const { currentPassword, newPassword } = req.body;
-    const result = await authService.changePassword(req.user._id, currentPassword, newPassword);
+    const result = await authService.changePassword(req.user._id, currentPassword, newPassword, { req });
     res.json({ success: true, ...result });
   } catch (error) {
     console.error('Change password error:', error);
@@ -209,7 +240,7 @@ router.post('/forgot-password', passwordResetLimiter, [
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
     const { email } = req.body;
-    const result = await authService.forgotPassword(email);
+    const result = await authService.forgotPassword(email, { req });
     res.json({ success: true, ...result });
   } catch (error) {
     console.error('Forgot password error:', error);
@@ -245,7 +276,7 @@ router.post('/reset-password', otpVerifyLimiter, [
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
     const { email, otp, newPassword, confirmPassword } = req.body;
-    const result = await authService.resetPassword(email, otp, newPassword, confirmPassword);
+    const result = await authService.resetPassword(email, otp, newPassword, confirmPassword, { req });
     res.json({ success: true, ...result });
   } catch (error) {
     console.error('Reset password error:', error);
@@ -266,6 +297,10 @@ router.post('/logout', async (req, res) => {
         const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
         const User = require('../models/User');
         await User.updateOne({ _id: decoded.id }, { $set: { lastActive: new Date() } });
+        if (decoded.sid) {
+          const mfaService = require('../services/mfaService');
+          await mfaService.revokeSessionById(decoded.id, decoded.sid).catch(() => {});
+        }
       } catch (err) {
         // Token might already be expired; proceed with clearing cookies
       }
@@ -278,6 +313,7 @@ router.post('/logout', async (req, res) => {
     };
     res.clearCookie('token', cookieOptions);
     res.clearCookie('pre_auth_challenge', cookieOptions);
+    res.clearCookie('mfa_challenge', cookieOptions);
     res.json({ success: true, message: 'Logged out successfully' });
   } catch (error) {
     console.error('Logout error:', error);
@@ -348,9 +384,10 @@ router.post('/verify-2fa', otpVerifyLimiter, [
 
     const { email, otp } = req.body;
     const preAuthChallenge = req.body.preAuthChallenge || req.headers['x-pre-auth-challenge'] || req.cookies?.pre_auth_challenge;
-    const result = await authService.verify2FA(email, otp, preAuthChallenge);
+    const result = await authService.verify2FA(email, otp, preAuthChallenge, { req });
     
     res.clearCookie('pre_auth_challenge');
+    res.clearCookie('mfa_challenge');
     setTokenCookie(res, result.token);
     res.json({ success: true, ...result });
   } catch (error) {
@@ -646,11 +683,25 @@ router.get('/mobile/google/callback', async (req, res) => {
       const credential = access_token || id_token;
 
       // Authenticate / create the Alumnex user
-      const result = await authService.processGoogleLogin(credential);
+      const result = await authService.processGoogleLogin(credential, {
+        provider: 'mobile_google',
+        req,
+        trustedDeviceToken: getTrustedDeviceCookie(req)
+      });
 
       if (result.requiresRoleSelection) {
         const deepLinkUrl = `com.alumnex.connect://oauth/google?requiresRoleSelection=true&tempToken=${encodeURIComponent(result.tempToken)}`;
         return res.send(renderMobileHandoff(deepLinkUrl, 'Welcome to Alumnex!', 'Finalizing account setup. Redirecting to select your role...'));
+      }
+
+      if (result.requires2FA) {
+        setChallengeCookie(res, result);
+        const challengeParam = result.mfaChallengeToken
+          ? `&mfaChallengeToken=${encodeURIComponent(result.mfaChallengeToken)}`
+          : (result.preAuthChallenge ? `&preAuthChallenge=${encodeURIComponent(result.preAuthChallenge)}` : '');
+        const setupFlag = result.requiresMfaSetup ? '&requiresMfaSetup=true' : '';
+        const deepLinkUrl = `com.alumnex.connect://oauth/google?requires2FA=true&email=${encodeURIComponent(result.email || '')}${setupFlag}${challengeParam}`;
+        return res.send(renderMobileHandoff(deepLinkUrl, 'Verification Required', 'Please complete two-step verification in Alumnex Connect...'));
       }
 
       // Establish session cookie

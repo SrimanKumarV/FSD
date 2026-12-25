@@ -912,7 +912,8 @@ router.post('/fleet-health/probe', [protect, admin], async (req, res) => {
   try {
     const fleet = await fleetMonitorService.getFleetHealth({
       currentHost: req.get('host'),
-      protocol: req.headers['x-forwarded-proto'] || req.protocol || 'https'
+      protocol: req.headers['x-forwarded-proto'] || req.protocol || 'https',
+      forceRefresh: true
     });
     res.json({
       success: true,
@@ -1108,6 +1109,49 @@ router.post('/system-health/test-integration', [protect, admin], async (req, res
         message: diag.mode === 'redis'
           ? (diag.connected ? `Redis PING succeeded (${diag.latencyMs}ms)` : 'Redis configured but disconnected')
           : 'Running in local in-memory fallback cache mode'
+      };
+    } else if (provider === 'ai') {
+      const configured = ['GROQ_API_KEY', 'GEMINI_API_KEY', 'CEREBRAS_API_KEY', 'OPENROUTER_API_KEY']
+        .filter((k) => Boolean(process.env[k]?.trim()))
+        .map((k) => k.replace('_API_KEY', '').toLowerCase());
+      result = {
+        provider,
+        healthy: configured.length > 0,
+        configuredProviders: configured,
+        message: configured.length > 0
+          ? `Configured AI providers: ${configured.join(', ')}`
+          : 'No live AI provider keys configured (offline fallback active)'
+      };
+    } else if (provider === 'turn' || provider === 'livekit') {
+      const callsModule = require('./calls');
+      const webrtc = typeof callsModule.getWebRtcReadiness === 'function' ? callsModule.getWebRtcReadiness() : null;
+      const target = provider === 'turn' ? webrtc?.turn : webrtc?.livekit;
+      result = {
+        provider,
+        healthy: Boolean(target?.configured && target?.status === 'healthy'),
+        status: target?.status || 'unknown',
+        message: target?.configured
+          ? `${provider.toUpperCase()} configured (${target.status || 'unknown'})`
+          : `${provider.toUpperCase()} credentials are not configured`
+      };
+    } else if (provider === 'cloudinary') {
+      const configured = Boolean(
+        process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET
+      );
+      if (!configured) {
+        result = { provider, healthy: false, message: 'Cloudinary credentials not configured' };
+      } else {
+        const cloudinary = require('cloudinary').v2;
+        const t0 = Date.now();
+        await cloudinary.api.ping();
+        result = { provider, healthy: true, latencyMs: Date.now() - t0, message: `Cloudinary ping ok (${Date.now() - t0}ms)` };
+      }
+    } else if (provider === 'email') {
+      const configured = Boolean(process.env.BREVO_API_KEY || process.env.BREVO_SMTP_KEY || process.env.EMAIL_HOST);
+      result = {
+        provider,
+        healthy: configured,
+        message: configured ? 'Email delivery provider is configured' : 'No email provider configured'
       };
     }
 

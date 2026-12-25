@@ -7,6 +7,13 @@ const { getWebRtcReadiness } = require('../routes/calls');
 
 const MAX_HISTORY_POINTS = 20;
 const PROBE_TIMEOUT_MS = 5500;
+const FLEET_CACHE_TTL_MS = 10000; // Prevent duplicate probe storms during auto-refresh
+const STALE_THRESHOLD_MS = 90000; // Mark cached snapshots stale after 90 seconds
+
+let cachedFleetResult = null;
+let cachedFleetAt = 0;
+let lastSuccessfulCheckAt = null;
+let inFlightFleetPromise = null;
 
 const DEFAULT_BACKEND_FLEET = [
   { id: 'backend-1', name: 'Primary Backend (Backup)', url: 'https://alumnex-backend-backup.onrender.com', role: 'primary' },
@@ -41,7 +48,7 @@ function recordSample(nodeId, sample) {
 function computeHistoryStats(history) {
   const samples = history.filter(h => typeof h.latencyMs === 'number');
   const okSamples = history.filter(h => h.status === 'healthy' || h.status === 'degraded');
-  const uptimePercent = history.length > 0 ? Math.round((okSamples.length / history.length) * 100) : 100;
+  const uptimePercent = history.length > 0 ? Math.round((okSamples.length / history.length) * 100) : null;
 
   if (samples.length === 0) {
     return { avgLatencyMs: null, p95LatencyMs: null, uptimePercent };
@@ -123,8 +130,9 @@ async function buildLocalHealthSnapshot() {
   return {
     status,
     httpStatus: 200,
-    latencyMs: redisStats?.latencyMs ?? 1,
+    latencyMs: redisStats?.latencyMs ?? null,
     instance: process.env.RENDER_SERVICE_NAME || process.env.RENDER_EXTERNAL_URL || os.hostname(),
+    deploymentVersion: process.env.RENDER_GIT_COMMIT ? process.env.RENDER_GIT_COMMIT.slice(0, 8) : null,
     uptimeSeconds: Math.round(process.uptime()),
     nodeVersion: process.version,
     memory: {
@@ -521,6 +529,47 @@ async function probeExternalServices() {
     androidDeviceCount = null;
   }
 
+  // AI Providers (sanitized configuration & circuit-breaker state; zero API keys)
+  let aiProviders = null;
+  try {
+    const aiHelper = require('../utils/aiHelper');
+    if (typeof aiHelper.getProviderHealthSnapshot === 'function') {
+      const snap = aiHelper.getProviderHealthSnapshot();
+      const configuredCount = Object.values(snap.providers || {}).filter((p) => p.configured).length;
+      const anyOpenCircuit = Object.values(snap.providers || {}).some((p) =>
+        (p.models || []).some((m) => m.circuitOpen)
+      );
+      aiProviders = {
+        status: configuredCount === 0 ? 'unconfigured' : anyOpenCircuit ? 'degraded' : 'healthy',
+        configuredCount,
+        providers: snap.providers || {}
+      };
+    } else {
+      const providerEnvs = {
+        groq: 'GROQ_API_KEY',
+        gemini: 'GEMINI_API_KEY',
+        cerebras: 'CEREBRAS_API_KEY',
+        openrouter: 'OPENROUTER_API_KEY'
+      };
+      const providers = {};
+      let configuredCount = 0;
+      for (const [name, envVar] of Object.entries(providerEnvs)) {
+        const configured = Boolean(process.env[envVar]?.trim());
+        if (configured) configuredCount += 1;
+        providers[name] = { configured, status: configured ? 'healthy' : 'unconfigured', models: [] };
+      }
+      aiProviders = {
+        status: configuredCount === 0 ? 'unconfigured' : 'healthy',
+        configuredCount,
+        providers
+      };
+    }
+  } catch {
+    aiProviders = { status: 'unknown', configuredCount: 0, providers: {} };
+  }
+
+  const webrtcReadiness = typeof getWebRtcReadiness === 'function' ? getWebRtcReadiness() : null;
+
   return {
     mongodb: mongoDetails,
     cloudinary: cloudinaryDetails,
@@ -536,11 +585,14 @@ async function probeExternalServices() {
       configured: hasFcm,
       status: hasFcm ? 'healthy' : 'unconfigured',
       registeredAndroidDevices: androidDeviceCount
-    }
+    },
+    aiProviders,
+    webrtcTurn: webrtcReadiness?.turn || { configured: false, status: 'unknown' },
+    livekitSfu: webrtcReadiness?.livekit || { configured: false, status: 'unknown' }
   };
 }
 
-async function getFleetHealth({ currentHost = null, protocol = 'https' } = {}) {
+async function runFreshFleetProbe({ currentHost = null, protocol = 'https' } = {}) {
   const { backends, frontendUrl } = resolveFleetConfig();
   const currentHostUrl = currentHost ? `${protocol}://${currentHost}` : null;
 
@@ -595,15 +647,40 @@ async function getFleetHealth({ currentHost = null, protocol = 'https' } = {}) {
   const redisHealthyCount = redisNodes.filter(r => r.status === 'healthy').length;
   const redisFallbackCount = redisNodes.filter(r => r.mode === 'memory-fallback').length;
 
+  // Compute honest category counts across core services
+  const serviceStatuses = [
+    backendsDown === backends.length ? 'down' : (backendsDown > 0 || backendsDegraded > 0 ? 'degraded' : 'healthy'),
+    externals?.mongodb?.status || 'unknown',
+    localRedis?.status || 'unknown',
+    sharedCoordRedis?.status || 'unknown',
+    externals?.brevo?.status || 'unknown',
+    externals?.firebase?.status || 'unknown',
+    externals?.cloudinary?.status || 'unknown',
+    externals?.aiProviders?.status || 'unknown',
+    externals?.livekitSfu?.status || 'unknown',
+    externals?.webrtcTurn?.status || 'unknown'
+  ];
+
+  const operationalCount = serviceStatuses.filter(s => s === 'healthy').length;
+  const warningCount = serviceStatuses.filter(s => s === 'degraded' || s === 'unconfigured').length;
+  const criticalCount = serviceStatuses.filter(s => s === 'down' || s === 'failing').length;
+  const unknownCount = serviceStatuses.filter(s => s === 'unknown').length;
+
   let overallStatus = 'operational';
-  if (backendsHealthy === 0 || frontendResult.status === 'down') {
+  if (backendsHealthy === 0 || frontendResult.status === 'down' || externals?.mongodb?.status === 'down') {
     overallStatus = 'critical_outage';
-  } else if (backendsDown > 0 || backendsDegraded > 0 || localRedis?.status === 'failing' || redisFallbackCount > 0) {
+  } else if (backendsDown > 0 || backendsDegraded > 0 || localRedis?.status === 'failing' || redisFallbackCount > 0 || criticalCount > 0) {
     overallStatus = 'degraded';
   }
 
+  const nowIso = new Date().toISOString();
+  lastSuccessfulCheckAt = nowIso;
+
   return {
-    timestamp: new Date().toISOString(),
+    timestamp: nowIso,
+    lastSuccessfulCheck: lastSuccessfulCheckAt,
+    stale: false,
+    cacheAgeSeconds: 0,
     summary: {
       overallStatus,
       backendsHealthy,
@@ -613,7 +690,11 @@ async function getFleetHealth({ currentHost = null, protocol = 'https' } = {}) {
       frontendStatus: frontendResult.status,
       redisHealthyNodes: redisHealthyCount,
       redisFallbackNodes: redisFallbackCount,
-      fleetAvgLatencyMs
+      fleetAvgLatencyMs,
+      operationalCount,
+      warningCount,
+      criticalCount,
+      unknownCount
     },
     backends: backendResults,
     redis: {
@@ -624,6 +705,35 @@ async function getFleetHealth({ currentHost = null, protocol = 'https' } = {}) {
     frontend: frontendResult,
     externals
   };
+}
+
+async function getFleetHealth({ currentHost = null, protocol = 'https', forceRefresh = false } = {}) {
+  const now = Date.now();
+  if (!forceRefresh && cachedFleetResult && now - cachedFleetAt < FLEET_CACHE_TTL_MS) {
+    const ageMs = now - cachedFleetAt;
+    return {
+      ...cachedFleetResult,
+      cacheAgeSeconds: Math.round(ageMs / 1000),
+      stale: ageMs > STALE_THRESHOLD_MS,
+      fromCache: true
+    };
+  }
+
+  if (inFlightFleetPromise) {
+    return inFlightFleetPromise;
+  }
+
+  inFlightFleetPromise = runFreshFleetProbe({ currentHost, protocol })
+    .then((res) => {
+      cachedFleetResult = res;
+      cachedFleetAt = Date.now();
+      return res;
+    })
+    .finally(() => {
+      inFlightFleetPromise = null;
+    });
+
+  return inFlightFleetPromise;
 }
 
 module.exports = {

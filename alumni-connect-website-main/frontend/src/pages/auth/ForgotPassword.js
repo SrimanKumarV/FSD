@@ -276,10 +276,21 @@ const ForgotPassword = () => {
             </form>
           )}
 
-          <div className="mt-6 text-center">
+          <div className="mt-6 space-y-2 text-center">
+            <p className="text-[11px] text-gray-500 dark:text-gray-400">
+              Resetting your password does not disable two-factor authentication (MFA).
+            </p>
+            <div>
+              <Link
+                to="/account-recovery"
+                className="text-xs font-semibold text-gray-600 hover:text-primary-600 dark:text-gray-400 dark:hover:text-primary-400 transition-colors"
+              >
+                Lost access to your authenticator app?
+              </Link>
+            </div>
             <Link
               to="/login"
-              className="text-sm font-bold text-primary-600 hover:text-primary-500 dark:text-primary-400 dark:hover:text-primary-300 transition-colors"
+              className="block text-sm font-bold text-primary-600 hover:text-primary-500 dark:text-primary-400 dark:hover:text-primary-300 transition-colors"
             >
               Back to Sign in
             </Link>

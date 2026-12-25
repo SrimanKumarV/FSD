@@ -156,6 +156,49 @@ const sfuTokenLimiter = rateLimit({
   }
 });
 
+// 12. MFA Verification Limiter: 15 attempts per 15 minutes per IP (plus per-account DB lockout)
+const mfaVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => {
+    const customMax = Number(process.env.MFA_VERIFY_RATE_LIMIT_MAX);
+    return Number.isFinite(customMax) && customMax > 0 ? customMax : 15;
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many MFA verification attempts. Please wait 15 minutes before trying again.',
+    code: 'RATE_LIMIT_MFA_VERIFY'
+  }
+});
+
+// 13. MFA Enrollment / Sensitive Security Change Limiter: 10 requests per 15 minutes per user/IP
+const mfaEnrollLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.user?.id || req.ip || 'unknown'),
+  message: {
+    success: false,
+    message: 'Too many security configuration requests. Please wait before trying again.',
+    code: 'RATE_LIMIT_MFA_ENROLL'
+  }
+});
+
+// 14. Account Recovery Request Limiter: 5 requests per 15 minutes per IP
+const mfaRecoveryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many account recovery requests. Please wait 15 minutes before trying again.',
+    code: 'RATE_LIMIT_MFA_RECOVERY'
+  }
+});
+
 module.exports = {
   loginLimiter,
   registerLimiter,
@@ -167,5 +210,8 @@ module.exports = {
   searchLimiter,
   extractionLimiter,
   iceConfigLimiter,
-  sfuTokenLimiter
+  sfuTokenLimiter,
+  mfaVerifyLimiter,
+  mfaEnrollLimiter,
+  mfaRecoveryLimiter
 };

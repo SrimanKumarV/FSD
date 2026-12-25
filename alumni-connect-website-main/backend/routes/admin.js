@@ -131,7 +131,7 @@ router.get('/users', [protect, admin], async (req, res) => {
     }
 
     let usersQuery = User.find(query)
-      .select('-password -resetPasswordOtp -resetPasswordExpires -resetPasswordOtpAttempts -verificationOtp -verificationOtpExpires -verificationOtpAttempts -twoFactorOtp -twoFactorOtpExpires -twoFactorOtpAttempts -deleteAccountOtp -deleteAccountExpires -deleteAccountOtpAttempts')
+      .select('-password -resetPasswordOtp -resetPasswordExpires -resetPasswordOtpAttempts -verificationOtp -verificationOtpExpires -verificationOtpAttempts -twoFactorOtp -twoFactorOtpExpires -twoFactorOtpAttempts -deleteAccountOtp -deleteAccountExpires -deleteAccountOtpAttempts -mfa.totpSecretEncrypted -mfa.pendingTotpSecretEncrypted -mfa.pendingTotpExpiresAt -mfa.recoveryCodes -mfa.lastUsedTimeStep -mfa.failedAttempts -mfa.lockedUntil')
       .sort(sortOption);
 
     if (!fetchAll && parsedLimit > 0) {
@@ -1114,6 +1114,84 @@ router.post('/system-health/test-integration', [protect, admin], async (req, res
     res.json({ success: true, testResult: result });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// @desc    Get MFA adoption & administrator compliance overview (no secrets)
+// @route   GET /api/admin/mfa/overview
+// @access  Private (Admin only)
+router.get('/mfa/overview', [protect, admin], async (req, res) => {
+  try {
+    const MfaRecoveryRequest = require('../models/MfaRecoveryRequest');
+    const [totalUsers, mfaEnabledUsers, totalAdmins, adminsWithMfa, pendingRecoveries] = await Promise.all([
+      User.countDocuments({ isActive: true }),
+      User.countDocuments({ isActive: true, 'mfa.enabled': true }),
+      User.countDocuments({ isActive: true, role: 'admin' }),
+      User.countDocuments({ isActive: true, role: 'admin', 'mfa.enabled': true }),
+      MfaRecoveryRequest.countDocuments({ status: 'pending_review', expiresAt: { $gt: new Date() } })
+    ]);
+    res.json({
+      success: true,
+      totalUsers,
+      mfaEnabledUsers,
+      totalAdmins,
+      adminsWithMfa,
+      pendingRecoveries
+    });
+  } catch (error) {
+    console.error('Admin MFA overview error:', error.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @desc    List MFA account recovery requests for security review
+// @route   GET /api/admin/mfa/recovery-requests
+// @access  Private (Admin only)
+router.get('/mfa/recovery-requests', [protect, admin], async (req, res) => {
+  try {
+    const MfaRecoveryRequest = require('../models/MfaRecoveryRequest');
+    const allowedStatuses = ['pending_email', 'pending_review', 'approved', 'denied', 'completed', 'expired'];
+    const query = {};
+    if (req.query.status && allowedStatuses.includes(String(req.query.status))) {
+      query.status = String(req.query.status);
+    }
+    const requests = await MfaRecoveryRequest.find(query)
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .populate('userId', 'name email role')
+      .populate('reviewedBy', 'name email');
+    res.json({ success: true, requests });
+  } catch (error) {
+    console.error('Admin list MFA recovery requests error:', error.message);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// @desc    Approve or deny a verified lost-authenticator recovery request (cannot self-approve)
+// @route   POST /api/admin/mfa/recovery-requests/:id/review
+// @access  Private (Admin only)
+router.post('/mfa/recovery-requests/:id/review', [
+  protect,
+  admin,
+  body('decision').isIn(['approve', 'deny']),
+  body('reviewNote').optional().isString().trim().isLength({ max: 500 })
+], async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+    const mfaService = require('../services/mfaService');
+    const result = await mfaService.reviewRecoveryRequest({
+      requestId: req.params.id,
+      reviewerUser: req.user,
+      decision: req.body.decision,
+      reviewNote: req.body.reviewNote || '',
+      req
+    });
+    res.json({ success: true, ...result });
+  } catch (error) {
+    console.error('Admin MFA recovery review error:', error.message);
+    res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }
 });
 

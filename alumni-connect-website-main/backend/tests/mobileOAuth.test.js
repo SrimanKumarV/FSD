@@ -121,7 +121,10 @@ describe('Mobile Google OAuth Routes', () => {
       expect(res.statusCode).toBe(200);
       expect(res.text).toContain(`com.alumnex.connect://oauth/google?token=${mockSession}`);
       expect(res.text).toContain('Authentication Successful!');
-      expect(authService.processGoogleLogin).toHaveBeenCalledWith('google_access_token_123');
+      expect(authService.processGoogleLogin).toHaveBeenCalledWith(
+        'google_access_token_123',
+        expect.objectContaining({ provider: 'mobile_google' })
+      );
     });
 
     it('should redirect to role selection deep link if new user requires role selection', async () => {

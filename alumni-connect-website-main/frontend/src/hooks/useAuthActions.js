@@ -23,8 +23,24 @@ export const useAuthActions = (dispatch) => {
       
       if (requires2FA) {
         dispatch({ type: AUTH_ACTIONS.LOGOUT });
-        if(methodSent) toast.success(message || 'OTP sent successfully!');
-        return { success: true, requires2FA: true, email, availableMethods, methodSent };
+        if (response.data.methodSent && response.data.methodSent !== 'totp' && response.data.methodSent !== 'totp_setup') {
+          toast.success(message || 'OTP sent successfully!');
+        }
+        return {
+          success: true,
+          requires2FA: true,
+          email: response.data.email || email,
+          provider: response.data.provider || 'password',
+          mfaChallengeToken: response.data.mfaChallengeToken || null,
+          preAuthChallenge: response.data.preAuthChallenge || null,
+          challengeExpiresAt: response.data.challengeExpiresAt || null,
+          mfaMethods: response.data.mfaMethods || availableMethods || ['totp'],
+          availableMethods: availableMethods || ['totp'],
+          preferredMethod: response.data.preferredMethod || methodSent || 'totp',
+          methodSent,
+          requiresMfaSetup: Boolean(response.data.requiresMfaSetup),
+          mandatoryByRole: Boolean(response.data.mandatoryByRole)
+        };
       }
       
       dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: { user, token } });
@@ -45,8 +61,24 @@ export const useAuthActions = (dispatch) => {
 
           if (requires2FA) {
             dispatch({ type: AUTH_ACTIONS.LOGOUT });
-            if (methodSent) toast.success(message || 'OTP sent successfully!');
-            return { success: true, requires2FA: true, email, availableMethods, methodSent };
+            if (methodSent && methodSent !== 'totp' && methodSent !== 'totp_setup') {
+              toast.success(message || 'OTP sent successfully!');
+            }
+            return {
+              success: true,
+              requires2FA: true,
+              email: retryRes.data.email || email,
+              provider: retryRes.data.provider || 'password',
+              mfaChallengeToken: retryRes.data.mfaChallengeToken || null,
+              preAuthChallenge: retryRes.data.preAuthChallenge || null,
+              challengeExpiresAt: retryRes.data.challengeExpiresAt || null,
+              mfaMethods: retryRes.data.mfaMethods || availableMethods || ['totp'],
+              availableMethods: availableMethods || ['totp'],
+              preferredMethod: retryRes.data.preferredMethod || methodSent || 'totp',
+              methodSent,
+              requiresMfaSetup: Boolean(retryRes.data.requiresMfaSetup),
+              mandatoryByRole: Boolean(retryRes.data.mandatoryByRole)
+            };
           }
 
           dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: { user, token } });
@@ -78,8 +110,21 @@ export const useAuthActions = (dispatch) => {
 
       if (requires2FA) {
         dispatch({ type: AUTH_ACTIONS.LOGOUT });
-        if(methodSent) toast.success(message || 'OTP sent successfully!');
-        return { success: true, requires2FA: true, email: user?.email, availableMethods, methodSent };
+        return {
+          success: true,
+          requires2FA: true,
+          email: response.data.email || user?.email,
+          provider: response.data.provider || 'google',
+          mfaChallengeToken: response.data.mfaChallengeToken || null,
+          preAuthChallenge: response.data.preAuthChallenge || null,
+          challengeExpiresAt: response.data.challengeExpiresAt || null,
+          mfaMethods: response.data.mfaMethods || availableMethods || ['totp'],
+          availableMethods: availableMethods || ['totp'],
+          preferredMethod: response.data.preferredMethod || methodSent || 'totp',
+          methodSent,
+          requiresMfaSetup: Boolean(response.data.requiresMfaSetup),
+          mandatoryByRole: Boolean(response.data.mandatoryByRole)
+        };
       }
       
       dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: { user, token } });
@@ -106,8 +151,21 @@ export const useAuthActions = (dispatch) => {
 
       if (requires2FA) {
         dispatch({ type: AUTH_ACTIONS.LOGOUT });
-        if(methodSent) toast.success(message || 'OTP sent successfully!');
-        return { success: true, requires2FA: true, email: user?.email, availableMethods, methodSent };
+        return {
+          success: true,
+          requires2FA: true,
+          email: response.data.email || user?.email,
+          provider: response.data.provider || 'github',
+          mfaChallengeToken: response.data.mfaChallengeToken || null,
+          preAuthChallenge: response.data.preAuthChallenge || null,
+          challengeExpiresAt: response.data.challengeExpiresAt || null,
+          mfaMethods: response.data.mfaMethods || availableMethods || ['totp'],
+          availableMethods: availableMethods || ['totp'],
+          preferredMethod: response.data.preferredMethod || methodSent || 'totp',
+          methodSent,
+          requiresMfaSetup: Boolean(response.data.requiresMfaSetup),
+          mandatoryByRole: Boolean(response.data.mandatoryByRole)
+        };
       }
       
       dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: { user, token } });
@@ -223,10 +281,10 @@ export const useAuthActions = (dispatch) => {
   const verifyEmail = async (email, otp) => {
     try {
       const response = await api.post('/auth/verify-email', { email, otp });
-      const { user, token, message } = response.data;
+      const { user, token, message, inviteMfaSetup } = response.data;
       dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: { user, token } });
       toast.success(message);
-      return { success: true };
+      return { success: true, inviteMfaSetup: Boolean(inviteMfaSetup), user };
     } catch (error) {
       const message = error.response?.data?.message || 'Email verification failed';
       toast.error(message);
@@ -246,9 +304,9 @@ export const useAuthActions = (dispatch) => {
     }
   };
 
-  const send2FA = async (email, method) => {
+  const send2FA = async (email, method, preAuthChallenge) => {
     try {
-      const response = await api.post('/auth/send-2fa', { email, method });
+      const response = await api.post('/auth/send-2fa', { email, method, preAuthChallenge });
       toast.success(response.data.message);
       return { success: true };
     } catch (error) {
@@ -258,9 +316,9 @@ export const useAuthActions = (dispatch) => {
     }
   };
 
-  const verify2FA = async (email, otp) => {
+  const verify2FA = async (email, otp, preAuthChallenge) => {
     try {
-      const response = await api.post('/auth/verify-2fa', { email, otp });
+      const response = await api.post('/auth/verify-2fa', { email, otp, preAuthChallenge });
       const { user, token, message } = response.data;
       dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: { user, token } });
       toast.success(message || 'Login successful');
@@ -268,7 +326,46 @@ export const useAuthActions = (dispatch) => {
     } catch (error) {
       const message = error.response?.data?.message || '2FA Verification failed';
       toast.error(message);
-      return { success: false, error: message };
+      return { success: false, error: message, code: error.response?.data?.code };
+    }
+  };
+
+  const verifyTotp = async (code, mfaChallengeToken, trustDevice = false) => {
+    try {
+      const response = await api.post('/mfa/verify', {
+        code,
+        mfaChallengeToken,
+        trustDevice: Boolean(trustDevice)
+      });
+      const { user, token, message } = response.data;
+      dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: { user, token } });
+      toast.success(message || 'Login successful');
+      return { success: true, user };
+    } catch (error) {
+      const message = error.response?.data?.message || 'Invalid authenticator code';
+      return { success: false, error: message, code: error.response?.data?.code };
+    }
+  };
+
+  const verifyRecoveryCode = async (recoveryCode, mfaChallengeToken) => {
+    try {
+      const response = await api.post('/mfa/recovery-code', {
+        recoveryCode,
+        mfaChallengeToken
+      });
+      const { user, token, message, remainingRecoveryCodes, lowCodesWarning } = response.data;
+      dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: { user, token } });
+      toast.success(message || 'Signed in with recovery code');
+      return { success: true, user, remainingRecoveryCodes, lowCodesWarning };
+    } catch (error) {
+      const message = error.response?.data?.message || 'Invalid or already used recovery code';
+      return { success: false, error: message, code: error.response?.data?.code };
+    }
+  };
+
+  const completeSession = (user, token) => {
+    if (user && token) {
+      dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: { user, token } });
     }
   };
 
@@ -315,6 +412,9 @@ export const useAuthActions = (dispatch) => {
     resendVerification,
     send2FA,
     verify2FA,
+    verifyTotp,
+    verifyRecoveryCode,
+    completeSession,
     setAuthUser,
     clearError
   };

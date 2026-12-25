@@ -55,18 +55,26 @@ describe('Notifications Page Activity Intelligence Category', () => {
     });
   });
 
-  test('renders dedicated Activity Intelligence tab, filters activity notifications, and navigates on click', () => {
+  test('renders all category tabs inside a horizontally scrollable tablist, filters activity notifications, and navigates on click', () => {
     render(
       <MemoryRouter>
         <Notifications />
       </MemoryRouter>
     );
 
-    const activityTab = screen.getByRole('button', { name: /Activity Intelligence/i });
+    const tablist = screen.getByRole('tablist', { name: /Notification categories/i });
+    expect(tablist).toHaveClass('alumnex-horizontal-tabs');
+
+    expect(screen.getByRole('tab', { name: /^All/i })).toBeInTheDocument();
+    const activityTab = screen.getByRole('tab', { name: /Activity Intelligence/i });
     expect(activityTab).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Social/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Chat/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^System/i })).toBeInTheDocument();
 
     fireEvent.click(activityTab);
 
+    expect(activityTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('Streak at Risk')).toBeInTheDocument();
     expect(screen.getByText('Weekly Summary')).toBeInTheDocument();
     expect(screen.queryByText('Direct Message')).not.toBeInTheDocument();

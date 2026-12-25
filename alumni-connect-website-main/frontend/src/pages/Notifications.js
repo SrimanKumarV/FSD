@@ -155,46 +155,57 @@ const Notifications = () => {
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 px-4 sm:px-6 lg:px-8">
+    <div className="w-full max-w-4xl min-w-0 mx-auto space-y-4 sm:space-y-6 px-3 sm:px-6 lg:px-8 pb-20 sm:pb-6">
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        className="glass-card rounded-2xl overflow-x-clip"
+        className="glass-card rounded-2xl w-full max-w-full min-w-0 overflow-hidden"
       >
-        <div className="p-6 border-b border-gray-200/50 dark:border-gray-700/50 flex items-center justify-between">
-          <h1 className="text-xl font-bold text-gray-900 dark:text-white flex items-center">
-            <Bell className="w-6 h-6 mr-3 text-primary-600 dark:text-primary-400" />
-            All Notifications
+        <div className="p-4 sm:p-6 border-b border-gray-200/50 dark:border-gray-700/50 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+          <h1 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white flex items-center min-w-0">
+            <Bell className="w-5 h-5 sm:w-6 sm:h-6 mr-2.5 sm:mr-3 flex-shrink-0 text-primary-600 dark:text-primary-400" />
+            <span className="truncate">All Notifications</span>
           </h1>
           {unreadCount > 0 && (
             <button
+              type="button"
               onClick={() => markAllAsRead()}
-              className="px-4 py-2 text-sm font-medium text-primary-600 hover:bg-primary-50 dark:hover:bg-primary-900/30 dark:text-primary-400 rounded-xl transition-colors flex items-center"
+              className="px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-medium text-primary-600 hover:bg-primary-50 dark:hover:bg-primary-900/30 dark:text-primary-400 rounded-xl transition-colors flex items-center flex-shrink-0 whitespace-nowrap"
             >
-              <Check className="w-4 h-4 mr-2" />
+              <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1.5 sm:mr-2" />
               Mark all as read
             </button>
           )}
         </div>
 
-        {/* Categories Tab Switcher */}
-        <div className="px-3 sm:px-6 py-3 border-b border-gray-200/50 dark:border-gray-700/50 bg-gray-50/50 dark:bg-gray-800/20 min-w-0">
-          <div className="flex flex-nowrap items-center gap-2 w-full min-w-0 overflow-x-auto touch-pan-x pb-1 hide-scrollbar">
+        {/* Categories Tab Switcher (horizontally scrollable on mobile) */}
+        <div className="w-full max-w-full min-w-0 px-3 sm:px-6 py-2.5 sm:py-3 border-b border-gray-200/50 dark:border-gray-700/50 bg-gray-50/50 dark:bg-gray-800/20 overflow-hidden">
+          <div
+            role="tablist"
+            aria-label="Notification categories"
+            className="alumnex-horizontal-tabs flex flex-nowrap items-center gap-2 w-full max-w-full min-w-0 pb-1.5"
+          >
             {TABS.map(tab => (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-3.5 sm:px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap flex-shrink-0 transition-all duration-200 flex items-center gap-2 ${
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                onClick={(e) => {
+                  setActiveTab(tab.id);
+                  e.currentTarget?.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+                }}
+                className={`px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap flex-shrink-0 transition-all duration-200 flex items-center gap-1.5 sm:gap-2 ${
                   activeTab === tab.id
                     ? 'bg-primary-600 text-white shadow-md'
                     : 'text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
                 }`}
               >
-                {tab.id === 'activity' && <Flame className="w-3.5 h-3.5" />}
+                {tab.id === 'activity' && <Flame className="w-3.5 h-3.5 flex-shrink-0" />}
                 <span>{tab.label}</span>
                 {tabCounts[tab.id] > 0 && (
                   <span
-                    className={`px-1.5 py-0.5 text-[11px] font-bold rounded-full ${
+                    className={`px-1.5 py-0.5 text-[10px] sm:text-[11px] font-bold rounded-full ${
                       activeTab === tab.id
                         ? 'bg-white/20 text-white'
                         : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
@@ -208,17 +219,17 @@ const Notifications = () => {
           </div>
         </div>
 
-        <div className="p-0">
+        <div className="p-0 w-full max-w-full min-w-0">
           {filteredNotifications.length === 0 ? (
-            <div className="py-16 text-center flex flex-col items-center">
+            <div className="py-14 px-4 text-center flex flex-col items-center">
               <div className="w-16 h-16 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center mb-4">
                 <Bell className="w-8 h-8 text-gray-500 dark:text-gray-500" />
               </div>
               <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">No Notifications Yet</h3>
-              <p className="text-gray-500 dark:text-gray-400">When you get notifications, they'll show up here.</p>
+              <p className="text-sm text-gray-500 dark:text-gray-400">When you get notifications, they'll show up here.</p>
             </div>
           ) : (
-            <div className="divide-y divide-gray-200/50 dark:divide-gray-700/50">
+            <div className="divide-y divide-gray-200/50 dark:divide-gray-700/50 w-full max-w-full min-w-0">
               {filteredNotifications.map((notification) => (
                 <NotificationCard
                   key={notification._id}

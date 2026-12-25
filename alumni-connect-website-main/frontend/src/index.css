@@ -540,6 +540,30 @@ html.theme-stitch ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255
   }
 }
 
+.alumnex-horizontal-tabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+}
+
+.alumnex-horizontal-tabs::-webkit-scrollbar {
+  display: block;
+  height: 4px;
+}
+
+.alumnex-horizontal-tabs::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.alumnex-horizontal-tabs::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

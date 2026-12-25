@@ -812,19 +812,19 @@ const Layout = ({ children }) => {
       )}
 
       {/* Main Content Shell (no top navigation bar) */}
-      <div className={`alumnex-main-shell flex-1 flex flex-col min-h-0 ${isSidebarCollapsed ? 'is-collapsed' : ''}`}>
+      <div className={`alumnex-main-shell flex-1 flex flex-col w-full min-w-0 max-w-full min-h-0 ${isSidebarCollapsed ? 'is-collapsed' : ''}`}>
         <main
           className={
             location.pathname === '/chat'
-              ? 'alumnex-chat-body overflow-hidden flex flex-col flex-1 min-h-0 min-w-0'
-              : 'alumnex-main-body flex flex-col flex-1 w-full overflow-x-hidden'
+              ? 'alumnex-chat-body overflow-hidden flex flex-col flex-1 w-full min-w-0 max-w-full min-h-0'
+              : 'alumnex-main-body flex flex-col flex-1 w-full min-w-0 max-w-full overflow-x-clip'
           }
         >
           <div
             className={
               location.pathname === '/chat'
-                ? 'alumnex-chat-card w-full glass-card border-none overflow-hidden flex-1 flex flex-col min-h-0 min-w-0'
-                : 'w-full flex-1 flex flex-col'
+                ? 'alumnex-chat-card w-full glass-card border-none overflow-hidden flex-1 flex flex-col min-h-0 min-w-0 max-w-full'
+                : 'w-full min-w-0 max-w-full flex-1 flex flex-col'
             }
           >
             {isProfileIncomplete && location.pathname === '/profile' && (

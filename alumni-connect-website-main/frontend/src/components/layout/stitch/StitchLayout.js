@@ -288,7 +288,7 @@ const StitchLayout = ({ children }) => {
         )}
 
         {/* Main Content Area (no top bar) */}
-        <main className="alumnex-main-shell alumnex-main-body flex-1 px-4 md:px-8 overflow-y-auto w-full mx-auto min-h-screen">
+        <main className="alumnex-main-shell alumnex-main-body flex-1 px-3 sm:px-4 md:px-8 overflow-y-auto overflow-x-clip w-full min-w-0 max-w-full mx-auto min-h-screen">
           {children}
         </main>
 

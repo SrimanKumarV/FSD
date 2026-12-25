@@ -149,14 +149,31 @@ async function findAuthorizedCallSession(callId, userA, userB) {
 module.exports = (io, deps = {}) => {
   const coordRedis = deps.coordinationRedis || defaultCoordinationRedis;
   const instanceLabel = getInstanceLabel(coordRedis);
+  const ringTimeoutMs = Math.max(
+    100,
+    Number(deps.ringTimeoutMs || process.env.CALL_RING_TIMEOUT_MS || 60 * 1000)
+  );
+  const ringTimers = new Map();
 
   const commRuntimeStats = {
     instance: instanceLabel,
     callAttempts: 0,
     callDelivered: 0,
+    missedTimeouts: 0,
+    heartbeatsReceived: 0,
     callFailuresByCode: {},
     recentCallEvents: []
   };
+
+  function clearRingTimer(callId) {
+    if (!callId) return;
+    const key = String(callId);
+    const t = ringTimers.get(key);
+    if (t) {
+      clearTimeout(t);
+      ringTimers.delete(key);
+    }
+  }
 
   function recordCallEvent(entry) {
     if (entry.code) {
@@ -172,8 +189,65 @@ module.exports = (io, deps = {}) => {
     }
   }
 
+  async function restoreUserPresenceAfterCall(uid, sessionId = null) {
+    if (!uid) return;
+    try {
+      let p = null;
+      if (typeof coordRedis.restoreAvailabilityFromCall === 'function') {
+        p = await coordRedis.restoreAvailabilityFromCall(uid, sessionId);
+      } else if (typeof coordRedis.updateSessionAvailability === 'function') {
+        p = await coordRedis.updateSessionAvailability(uid, sessionId, 'online');
+      }
+      const status = p?.status || p?.availability || null;
+      if (status) {
+        io.emit('user:presence', {
+          userId: uid,
+          userName: p?.userName || null,
+          status,
+          availability: status,
+          activeSessions: p?.activeSessions || 1,
+          lastSeen: p?.lastSeen || new Date().toISOString(),
+          timestamp: new Date()
+        });
+      }
+    } catch { /* ignore presence restore error */ }
+  }
+
+  function scheduleRingTimeout(callId, callerId, calleeId, ttlMs = ringTimeoutMs) {
+    clearRingTimer(callId);
+    const key = String(callId);
+    const timer = setTimeout(async () => {
+      ringTimers.delete(key);
+      try {
+        if (User.db?.readyState !== 1) return;
+        const expired = await CallRecord.findOneAndUpdate(
+          { callId: key, status: 'ringing' },
+          { $set: { status: 'missed', endedAt: new Date(), endReason: 'timeout' } },
+          { new: true }
+        );
+        if (!expired) return;
+
+        commRuntimeStats.missedTimeouts++;
+        recordCallEvent({ callId: key, stage: 'ring_timeout', code: 'CALL_TIMEOUT', durationMs: ttlMs });
+        if (callerId) {
+          io.to(String(callerId)).emit('call:ended', { callId: key, reason: 'missed', code: 'CALL_TIMEOUT' });
+          await restoreUserPresenceAfterCall(String(callerId));
+        }
+        if (calleeId) {
+          io.to(String(calleeId)).emit('call:ended', { callId: key, reason: 'missed', code: 'CALL_TIMEOUT' });
+          await restoreUserPresenceAfterCall(String(calleeId));
+        }
+      } catch (timeoutErr) {
+        console.warn('[CallFlow] ring timeout cleanup skipped:', timeoutErr?.message);
+      }
+    }, ttlMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    ringTimers.set(key, timer);
+  }
+
   io._getCommunicationStats = () => ({
     ...commRuntimeStats,
+    activeRingTimers: ringTimers.size,
     connectedLocalSockets: io?.sockets?.sockets?.size || 0
   });
 
@@ -244,18 +318,21 @@ module.exports = (io, deps = {}) => {
       ? (uid, avail) => coordRedis.updateSessionAvailability(uid, sessionId, avail)
       : (uid, avail) => setActivePresence(uid, { userId: uid, userName, role: socket.user.role, availability: avail, lastSeen: new Date().toISOString() });
 
+    let isDisconnected = false;
+
     const broadcastPresenceUpdate = async (uid, forcedStatus = null, lastSeen = new Date().toISOString()) => {
       try {
         const p = forcedStatus === 'offline'
           ? null
           : (typeof coordRedis.getUserPresence === 'function' ? await coordRedis.getUserPresence(uid) : null);
-        const status = forcedStatus || p?.status || p?.availability || 'online';
+        // Never invent 'online' when presence lookup returns null
+        const status = forcedStatus || p?.status || p?.availability || 'offline';
         io.emit('user:presence', {
           userId: uid,
-          userName: p?.userName || userName,
+          userName: p?.userName || (uid === userId ? userName : null),
           status,
           availability: status,
-          activeSessions: p?.activeSessions || (status === 'offline' ? 0 : 1),
+          activeSessions: status === 'offline' ? 0 : (p?.activeSessions || 1),
           lastSeen: p?.lastSeen || lastSeen,
           timestamp: new Date()
         });
@@ -271,6 +348,29 @@ module.exports = (io, deps = {}) => {
     };
 
     socket.on('get:users:online', sendOnlineUsersList);
+
+    socket.on('user:heartbeat', async (data) => {
+      if (isDisconnected) return;
+      commRuntimeStats.heartbeatsReceived++;
+      const availabilityHint = data?.away === true ? 'away' : (data?.away === false ? 'online' : null);
+      try {
+        if (typeof coordRedis.heartbeatSession === 'function') {
+          const refreshed = await coordRedis.heartbeatSession(userId, sessionId, availabilityHint);
+          if (!refreshed && !isDisconnected) {
+            // Re-register session if Redis restarted/evicted while the socket remained connected
+            await setActivePresence(userId, {
+              userId,
+              userName,
+              role: socket.user.role,
+              availability: availabilityHint || 'online',
+              lastSeen: new Date().toISOString()
+            }).catch(() => {});
+          }
+        } else {
+          await setSessionAvailability(userId, availabilityHint || 'online').catch(() => {});
+        }
+      } catch { /* non-fatal heartbeat failure */ }
+    });
 
     initPresencePromise = (async () => {
       const userData = {
@@ -902,6 +1002,7 @@ module.exports = (io, deps = {}) => {
 
         // 4. Expire stale ringing records, deduplicate identical callId, and verify busy state
         let calleeBusy;
+        let callerBusy;
         try {
           await CallRecord.updateMany(
             { status: 'ringing', ringExpiresAt: { $lt: new Date() } },
@@ -918,10 +1019,16 @@ module.exports = (io, deps = {}) => {
             });
           }
 
-          calleeBusy = await CallRecord.findOne({
-            status: { $in: ['ringing', 'connecting', 'connected'] },
-            $or: [{ caller: receiverId }, { callee: receiverId }]
-          }).select('callId');
+          [calleeBusy, callerBusy] = await Promise.all([
+            CallRecord.findOne({
+              status: { $in: ['ringing', 'connecting', 'connected'] },
+              $or: [{ caller: receiverId }, { callee: receiverId }]
+            }).select('callId'),
+            CallRecord.findOne({
+              status: { $in: ['ringing', 'connecting', 'connected'] },
+              $or: [{ caller: userId }, { callee: userId }]
+            }).select('callId')
+          ]);
         } catch (dbErr) {
           console.error('[CallFlow] busy/stale call DB error:', dbErr?.message);
           return failCall({
@@ -949,6 +1056,11 @@ module.exports = (io, deps = {}) => {
           return reply({ ok: false, callId, code: 'CALL_RECIPIENT_BUSY', reason: 'busy', message: 'User is busy on another call' });
         }
 
+        if (callerBusy) {
+          recordCallEvent({ callId, stage: 'busy_check', code: 'CALL_CALLER_BUSY', durationMs: Date.now() - startedAt });
+          return reply({ ok: false, callId, code: 'CALL_CALLER_BUSY', reason: 'busy', message: 'You already have an active call.' });
+        }
+
         // 5. Cross-instance recipient availability resolution (safe against Redis adapter timeouts / NOPERM)
         const reachability = await resolveRecipientAvailability(io, coordRedis, receiverId);
 
@@ -972,7 +1084,7 @@ module.exports = (io, deps = {}) => {
             participants: [userId, receiverId],
             callType: isVideo ? 'video' : 'audio',
             status: reachability.reachable ? 'ringing' : 'missed',
-            ringExpiresAt: new Date(Date.now() + 60 * 1000),
+            ringExpiresAt: new Date(Date.now() + ringTimeoutMs),
             ...(!reachability.reachable ? { endedAt: new Date(), endReason: 'offline' } : {})
           });
         } catch (createErr) {
@@ -1008,6 +1120,8 @@ module.exports = (io, deps = {}) => {
               stage: 'dispatch_incoming'
             });
           }
+
+          scheduleRingTimeout(callRecord.callId, userId, receiverId, ringTimeoutMs);
 
           await setSessionAvailability(userId, 'in_call').catch(() => {});
           await broadcastPresenceUpdate(userId, 'in_call');
@@ -1064,13 +1178,47 @@ module.exports = (io, deps = {}) => {
           return;
         }
 
-        session.status = 'connecting';
-        await session.save();
+        const now = new Date();
+        if (session.ringExpiresAt && new Date(session.ringExpiresAt).getTime() <= now.getTime()) {
+          clearRingTimer(session.callId);
+          const expired = await CallRecord.findOneAndUpdate(
+            { _id: session._id, status: 'ringing' },
+            { $set: { status: 'missed', endedAt: now, endReason: 'timeout' } },
+            { new: true }
+          );
+          if (expired) {
+            io.to(callerId).emit('call:ended', { callId: session.callId, reason: 'missed', code: 'CALL_EXPIRED' });
+            await restoreUserPresenceAfterCall(callerId);
+          }
+          socket.emit('call:error', { callId: session.callId, code: 'CALL_EXPIRED', message: 'Incoming call has expired' });
+          return;
+        }
+
+        const accepted = await CallRecord.findOneAndUpdate(
+          {
+            _id: session._id,
+            callee: userId,
+            status: 'ringing',
+            $or: [
+              { ringExpiresAt: { $gt: now } },
+              { ringExpiresAt: { $exists: false } },
+              { ringExpiresAt: null }
+            ]
+          },
+          { $set: { status: 'connecting' } },
+          { new: true }
+        );
+        if (!accepted) {
+          socket.emit('call:error', { callId: session.callId, code: 'CALL_INVALID_SESSION', message: 'Call already answered or expired' });
+          return;
+        }
+
+        clearRingTimer(accepted.callId);
         await setSessionAvailability(userId, 'in_call').catch(() => {});
         await broadcastPresenceUpdate(userId, 'in_call');
 
         io.to(callerId).emit('call:accepted', {
-          callId: session.callId,
+          callId: accepted.callId,
           calleeId: userId,
           answer: data?.answer
         });
@@ -1084,16 +1232,24 @@ module.exports = (io, deps = {}) => {
       try {
         const callId = data?.callId ? String(data.callId) : null;
         if (!callId) return;
-        const session = await CallRecord.findOne({ callId });
-        if (!session) return;
-        if (String(session.caller) !== userId && String(session.callee) !== userId) return;
-        if (session.status !== 'connected') {
-          session.status = 'connected';
-          session.answeredAt = session.answeredAt || new Date();
-          await session.save();
-          if (session.startedAt) {
-            recordSetupTime(session.answeredAt.getTime() - new Date(session.startedAt).getTime());
-          }
+        const now = new Date();
+        // Strictly allow connecting -> connected transition (never resurrect ended/missed/rejected calls)
+        const updated = await CallRecord.findOneAndUpdate(
+          {
+            callId,
+            status: 'connecting',
+            $or: [{ caller: userId }, { callee: userId }]
+          },
+          {
+            $set: {
+              status: 'connected',
+              answeredAt: now
+            }
+          },
+          { new: true }
+        );
+        if (updated?.startedAt) {
+          recordSetupTime(now.getTime() - new Date(updated.startedAt).getTime());
         }
       } catch (err) {
         console.error('call:connected error:', err);
@@ -1132,6 +1288,7 @@ module.exports = (io, deps = {}) => {
 
         const session = await findAuthorizedCallSession(callId, userId, targetId);
         if (session) {
+          clearRingTimer(session.callId);
           const endTime = new Date();
           let durationSeconds = 0;
           if (session.answeredAt) {
@@ -1144,28 +1301,43 @@ module.exports = (io, deps = {}) => {
           else if (reason === 'busy') finalStatus = 'busy';
           else if (reason === 'network_error' || reason === 'failed') finalStatus = 'failed';
 
-          session.status = finalStatus;
-          session.endedAt = endTime;
-          session.durationSeconds = durationSeconds;
-          session.endReason = reason;
-          session.endedBy = userId;
-          await session.save();
+          // Atomic guard ensures concurrent hangups never emit duplicate call-logs or call:ended events
+          const closed = await CallRecord.findOneAndUpdate(
+            {
+              _id: session._id,
+              status: { $in: ['ringing', 'connecting', 'connected'] }
+            },
+            {
+              $set: {
+                status: finalStatus,
+                endedAt: endTime,
+                durationSeconds,
+                endReason: reason,
+                endedBy: userId
+              }
+            },
+            { new: true }
+          );
+
+          if (!closed) {
+            return;
+          }
 
           const mins = Math.floor(durationSeconds / 60).toString().padStart(2, '0');
           const secs = (durationSeconds % 60).toString().padStart(2, '0');
-          const conversationId = Message.generateConversationId(session.caller, session.callee);
+          const conversationId = Message.generateConversationId(closed.caller, closed.callee);
 
           // Server-authoritative persisted call-log message
           const logMsg = new Message({
-            sender: session.caller,
-            receiver: session.callee,
+            sender: closed.caller,
+            receiver: closed.callee,
             conversationId,
             messageType: 'call-log',
-            idempotencyKey: `calllog_${session.callId}`,
+            idempotencyKey: `calllog_${closed.callId}`,
             status: 'delivered',
             content: JSON.stringify({
-              callId: session.callId,
-              type: session.callType,
+              callId: closed.callId,
+              type: closed.callType,
               status: finalStatus,
               duration: `${mins}:${secs}`,
               durationSeconds
@@ -1175,19 +1347,34 @@ module.exports = (io, deps = {}) => {
           await logMsg.populate('sender', 'name photo role');
           await logMsg.populate('receiver', 'name photo role');
           const logJson = logMsg.toJSON();
-          io.to(String(session.caller)).emit('message:received', { message: logJson, timestamp: endTime });
-          io.to(String(session.callee)).emit('message:received', { message: logJson, timestamp: endTime });
+          io.to(String(closed.caller)).emit('message:received', { message: logJson, timestamp: endTime });
+          io.to(String(closed.callee)).emit('message:received', { message: logJson, timestamp: endTime });
+
+          io.to(targetId).emit('call:ended', {
+            callId: closed.callId,
+            reason
+          });
+
+          await restoreUserPresenceAfterCall(userId);
+          await restoreUserPresenceAfterCall(targetId);
+          return;
+        }
+
+        // If no active session exists, skip emitting duplicate call:ended for already-closed records
+        if (callId) {
+          clearRingTimer(callId);
+          const alreadyTerminal = await CallRecord.findOne({ callId }).select('status');
+          if (alreadyTerminal) {
+            return;
+          }
         }
 
         io.to(targetId).emit('call:ended', {
-          callId: session?.callId || callId,
+          callId,
           reason
         });
-
-        await setSessionAvailability(userId, 'online').catch(() => {});
-        await broadcastPresenceUpdate(userId, 'online');
-        await coordRedis.updateSessionAvailability?.(targetId, null, 'online').catch(() => {});
-        await broadcastPresenceUpdate(targetId);
+        await restoreUserPresenceAfterCall(userId);
+        await restoreUserPresenceAfterCall(targetId);
       } catch (err) {
         console.error('call:end error:', err);
       }
@@ -1217,6 +1404,7 @@ module.exports = (io, deps = {}) => {
 
     // Handle disconnect (per-session atomic removal; never fails on fetchSockets timeouts)
     socket.on('disconnect', async () => {
+      isDisconnected = true;
       const rem = await removeActivePresence(userId).catch(() => ({
         stillOnline: false,
         remainingSessions: 0,
@@ -1242,13 +1430,22 @@ module.exports = (io, deps = {}) => {
               $or: [{ caller: userId }, { callee: userId }]
             });
             for (const c of activeCalls) {
+              clearRingTimer(c.callId);
               const peerId = String(c.caller) === userId ? String(c.callee) : String(c.caller);
-              c.status = c.answeredAt ? 'failed' : 'missed';
-              c.endedAt = new Date();
-              c.endReason = 'disconnect';
-              await c.save();
-              if (peerId) {
+              const updated = await CallRecord.findOneAndUpdate(
+                { _id: c._id, status: { $in: ['ringing', 'connecting', 'connected'] } },
+                {
+                  $set: {
+                    status: c.answeredAt ? 'failed' : 'missed',
+                    endedAt: new Date(),
+                    endReason: 'disconnect'
+                  }
+                },
+                { new: true }
+              );
+              if (updated && peerId) {
                 io.to(peerId).emit('call:ended', { callId: c.callId, reason: 'disconnect' });
+                await restoreUserPresenceAfterCall(peerId);
               }
             }
           }

@@ -31,7 +31,11 @@ const runtimeCallDiagnostics = {
   lastSfuError: null,
   lastSfuSuccessAt: null,
   setupSamplesMs: [],
-  mediaUploadFailures: 0
+  mediaUploadFailures: 0,
+  audioAutoplayBlocked: 0,
+  micPermissionDenied: 0,
+  remoteAudioMissing: 0,
+  callConnectionFailures: 0
 };
 
 // Track dynamic Twilio cache keys so reset/tests can purge cleanly
@@ -48,6 +52,10 @@ function resetRuntimeCallDiagnostics() {
   runtimeCallDiagnostics.lastSfuSuccessAt = null;
   runtimeCallDiagnostics.setupSamplesMs = [];
   runtimeCallDiagnostics.mediaUploadFailures = 0;
+  runtimeCallDiagnostics.audioAutoplayBlocked = 0;
+  runtimeCallDiagnostics.micPermissionDenied = 0;
+  runtimeCallDiagnostics.remoteAudioMissing = 0;
+  runtimeCallDiagnostics.callConnectionFailures = 0;
 }
 
 async function clearIceCache() {
@@ -221,6 +229,10 @@ function getWebRtcReadiness() {
     telemetry: {
       iceFailures: runtimeCallDiagnostics.iceFailures,
       mediaUploadFailures: runtimeCallDiagnostics.mediaUploadFailures,
+      audioAutoplayBlocked: runtimeCallDiagnostics.audioAutoplayBlocked,
+      micPermissionDenied: runtimeCallDiagnostics.micPermissionDenied,
+      remoteAudioMissing: runtimeCallDiagnostics.remoteAudioMissing,
+      callConnectionFailures: runtimeCallDiagnostics.callConnectionFailures,
       avgSetupTimeMs
     }
   };
@@ -800,7 +812,11 @@ router.post('/telemetry', protect, (req, res) => {
     'ice_connection_failed',
     'livekit_connection_failed',
     'call_setup_measured',
-    'media_upload_failed'
+    'media_upload_failed',
+    'audio_autoplay_blocked',
+    'microphone_permission_denied',
+    'remote_audio_missing',
+    'call_connection_failed'
   ]);
   const eventType = String(req.body?.event || '').trim();
   if (!allowedEvents.has(eventType)) {
@@ -819,6 +835,14 @@ router.post('/telemetry', protect, (req, res) => {
     recordSetupTime(req.body?.setupTimeMs);
   } else if (eventType === 'media_upload_failed') {
     runtimeCallDiagnostics.mediaUploadFailures++;
+  } else if (eventType === 'audio_autoplay_blocked') {
+    runtimeCallDiagnostics.audioAutoplayBlocked++;
+  } else if (eventType === 'microphone_permission_denied') {
+    runtimeCallDiagnostics.micPermissionDenied++;
+  } else if (eventType === 'remote_audio_missing') {
+    runtimeCallDiagnostics.remoteAudioMissing++;
+  } else if (eventType === 'call_connection_failed') {
+    runtimeCallDiagnostics.callConnectionFailures++;
   }
 
   res.status(202).json({ accepted: true });

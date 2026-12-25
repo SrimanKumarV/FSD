@@ -138,6 +138,9 @@ function createCoordinationManager(options = {}) {
         state.lastConnectedAt = new Date().toISOString();
         if (!parsedUrl.readOnlyUser) state.lastError = null;
         console.log('[CoordinationRedis] Shared coordination Redis ready');
+        if (typeof flushLocalSessionsToRedis === 'function') {
+          flushLocalSessionsToRedis().catch(() => {});
+        }
       });
       coordClient.on?.('reconnecting', () => {
         state.connected = false;
@@ -387,29 +390,53 @@ function createCoordinationManager(options = {}) {
     return Array.from(byUser.values());
   }
 
+  async function flushLocalSessionsToRedis() {
+    if (localSessions.size === 0) return { flushed: 0 };
+    const client = getActiveRedisClient();
+    if (!isClientReady(client) || typeof client.hSet !== 'function') {
+      return { flushed: 0 };
+    }
+    const expiresAtMs = Date.now() + presenceTtlSeconds * 1000;
+    let flushed = 0;
+    for (const [sessionKey, data] of localSessions.entries()) {
+      const refreshed = { ...data, expiresAtMs };
+      localSessions.set(sessionKey, refreshed);
+      try {
+        await client.hSet(
+          INSTANCE_PRESENCE_HASH,
+          `${data.userId}::${instanceId}::${data.sessionId}`,
+          JSON.stringify(refreshed)
+        );
+        await client.hSet(
+          LEGACY_PRESENCE_HASH,
+          data.userId,
+          JSON.stringify({
+            userId: data.userId,
+            userName: data.userName,
+            role: data.role,
+            availability: data.availability || 'online',
+            lastSeen: data.lastSeen,
+            expiresAtMs
+          })
+        );
+        flushed++;
+      } catch (err) {
+        recordRedisWriteError(err, 'flushLocalSessionsToRedis');
+        break;
+      }
+    }
+    if (flushed > 0) {
+      state.writeHealthy = true;
+    }
+    return { flushed };
+  }
+
   function ensurePresenceHeartbeat() {
     if (presenceHeartbeatTimer || skipAutoConnect) return;
     const intervalMs = Math.max(5000, Math.floor((presenceTtlSeconds * 1000) / 3));
     presenceHeartbeatTimer = setInterval(async () => {
       if (localSessions.size === 0) return;
-      const client = getActiveRedisClient();
-      if (!isClientReady(client) || typeof client.hSet !== 'function') return;
-      const expiresAtMs = Date.now() + presenceTtlSeconds * 1000;
-      for (const [sessionKey, data] of localSessions.entries()) {
-        const refreshed = { ...data, expiresAtMs };
-        localSessions.set(sessionKey, refreshed);
-        try {
-          await client.hSet(
-            INSTANCE_PRESENCE_HASH,
-            `${data.userId}::${instanceId}::${data.sessionId}`,
-            JSON.stringify(refreshed)
-          );
-          if (state.writeHealthy === null) state.writeHealthy = true;
-        } catch (err) {
-          recordRedisWriteError(err, 'presence heartbeat');
-          break;
-        }
-      }
+      await flushLocalSessionsToRedis();
     }, intervalMs);
     if (typeof presenceHeartbeatTimer.unref === 'function') {
       presenceHeartbeatTimer.unref();
@@ -454,7 +481,7 @@ function createCoordinationManager(options = {}) {
           });
         }
         await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${sid}`, JSON.stringify(payload));
-        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...userData, userId: uid, availability }));
+        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...userData, userId: uid, availability, expiresAtMs }));
         state.writeHealthy = true;
       } catch (err) {
         recordRedisWriteError(err, 'setActiveSession');
@@ -478,6 +505,57 @@ function createCoordinationManager(options = {}) {
     return setActiveSession(userId, userData.sessionId || 'default', userData);
   }
 
+  async function heartbeatSession(userId, sessionId = null, availabilityHint = null) {
+    const uid = String(userId);
+    const explicitSid = sessionId && sessionId !== 'default' ? String(sessionId) : null;
+    if (!explicitSid) return getUserPresence(uid);
+
+    const sessionKey = `${uid}::${explicitSid}`;
+    const existing = localSessions.get(sessionKey);
+    if (!existing) {
+      // Do not recreate a session that has already disconnected
+      return null;
+    }
+
+    const nowIso = new Date().toISOString();
+    const expiresAtMs = Date.now() + presenceTtlSeconds * 1000;
+    const nextAvailability =
+      existing.availability === 'in_call'
+        ? 'in_call'
+        : (availabilityHint === 'away' || availabilityHint === 'online'
+            ? availabilityHint
+            : existing.availability || 'online');
+
+    const updated = {
+      ...existing,
+      availability: nextAvailability,
+      lastSeen: nowIso,
+      expiresAtMs
+    };
+    localSessions.set(sessionKey, updated);
+    localPresenceFallback.set(uid, updated);
+
+    const client = getActiveRedisClient();
+    if (isClientReady(client) && typeof client.hSet === 'function') {
+      try {
+        await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${explicitSid}`, JSON.stringify(updated));
+        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({
+          userId: uid,
+          userName: updated.userName,
+          role: updated.role,
+          availability: nextAvailability,
+          lastSeen: nowIso,
+          expiresAtMs
+        }));
+        state.writeHealthy = true;
+      } catch (err) {
+        recordRedisWriteError(err, 'heartbeatSession');
+      }
+    }
+
+    return getUserPresence(uid);
+  }
+
   async function updateSessionAvailability(userId, sessionId = null, availability = 'online') {
     const uid = String(userId);
     const explicitSid = sessionId && sessionId !== 'default' ? String(sessionId) : null;
@@ -490,7 +568,16 @@ function createCoordinationManager(options = {}) {
       let updatedAny = false;
       for (const [key, entry] of localSessions.entries()) {
         if (entry.userId !== uid) continue;
-        const updated = { ...entry, availability, lastSeen: nowIso, expiresAtMs: nextExpiry };
+        const previousAvailability = entry.availability !== 'in_call'
+          ? entry.availability
+          : (entry.previousAvailability || 'online');
+        const updated = {
+          ...entry,
+          availability,
+          ...(availability === 'in_call' ? { previousAvailability } : { previousAvailability: availability }),
+          lastSeen: nowIso,
+          expiresAtMs: nextExpiry
+        };
         localSessions.set(key, updated);
         localPresenceFallback.set(uid, updated);
         updatedAny = true;
@@ -512,7 +599,16 @@ function createCoordinationManager(options = {}) {
             try {
               const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
               if (!parsed || (parsed.expiresAtMs && parsed.expiresAtMs <= nowMs)) continue;
-              const nextParsed = { ...parsed, availability, lastSeen: nowIso, expiresAtMs: nextExpiry };
+              const prevAvail = parsed.availability !== 'in_call'
+                ? parsed.availability
+                : (parsed.previousAvailability || 'online');
+              const nextParsed = {
+                ...parsed,
+                availability,
+                ...(availability === 'in_call' ? { previousAvailability: prevAvail } : { previousAvailability: availability }),
+                lastSeen: nowIso,
+                expiresAtMs: nextExpiry
+              };
               await client.hSet(INSTANCE_PRESENCE_HASH, field, JSON.stringify(nextParsed));
               updatedAny = true;
             } catch { /* skip malformed entry */ }
@@ -524,7 +620,7 @@ function createCoordinationManager(options = {}) {
       }
       if (updatedAny && isClientReady(client) && typeof client.hSet === 'function') {
         const sample = localPresenceFallback.get(uid) || { userId: uid, lastSeen: nowIso };
-        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...sample, status: availability })).catch((err) => {
+        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...sample, status: availability, expiresAtMs: nextExpiry })).catch((err) => {
           recordRedisWriteError(err, 'updateSessionAvailability');
         });
       }
@@ -538,12 +634,17 @@ function createCoordinationManager(options = {}) {
       return getUserPresence(uid);
     }
 
+    const previousAvailability = existing.availability !== 'in_call'
+      ? existing.availability
+      : (existing.previousAvailability || 'online');
+
     const updated = {
       ...existing,
       userId: uid,
       sessionId: explicitSid,
       instanceId,
       availability,
+      ...(availability === 'in_call' ? { previousAvailability } : { previousAvailability: availability }),
       lastSeen: nowIso,
       expiresAtMs: nextExpiry
     };
@@ -553,12 +654,75 @@ function createCoordinationManager(options = {}) {
     if (isClientReady(client) && typeof client.hSet === 'function') {
       try {
         await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${explicitSid}`, JSON.stringify(updated));
-        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...updated, status: availability }));
+        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...updated, status: availability, expiresAtMs: nextExpiry }));
         state.writeHealthy = true;
       } catch (err) {
         recordRedisWriteError(err, 'updateSessionAvailability');
       }
     }
+    return getUserPresence(uid);
+  }
+
+  async function restoreAvailabilityFromCall(userId, sessionId = null) {
+    const uid = String(userId);
+    const explicitSid = sessionId && sessionId !== 'default' ? String(sessionId) : null;
+    const client = getActiveRedisClient();
+    const nowIso = new Date().toISOString();
+    const nextExpiry = Date.now() + presenceTtlSeconds * 1000;
+
+    let restoredAny = false;
+    for (const [key, entry] of localSessions.entries()) {
+      if (entry.userId !== uid) continue;
+      if (explicitSid && entry.sessionId !== explicitSid) continue;
+      if (entry.availability !== 'in_call') continue;
+      const targetAvail = entry.previousAvailability === 'away' ? 'away' : 'online';
+      const updated = {
+        ...entry,
+        availability: targetAvail,
+        lastSeen: nowIso,
+        expiresAtMs: nextExpiry
+      };
+      localSessions.set(key, updated);
+      localPresenceFallback.set(uid, updated);
+      restoredAny = true;
+      if (isClientReady(client) && typeof client.hSet === 'function') {
+        try {
+          await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${entry.sessionId}`, JSON.stringify(updated));
+          state.writeHealthy = true;
+        } catch (err) {
+          recordRedisWriteError(err, 'restoreAvailabilityFromCall');
+        }
+      }
+    }
+
+    if (isClientReady(client) && typeof client.hGetAll === 'function' && typeof client.hSet === 'function') {
+      try {
+        const allSessions = await client.hGetAll(INSTANCE_PRESENCE_HASH);
+        const nowMs = Date.now();
+        for (const [field, raw] of Object.entries(allSessions || {})) {
+          if (!field.startsWith(`${uid}::`)) continue;
+          if (explicitSid && !field.endsWith(`::${explicitSid}`)) continue;
+          try {
+            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (!parsed || (parsed.expiresAtMs && parsed.expiresAtMs <= nowMs)) continue;
+            if (parsed.availability !== 'in_call') continue;
+            const targetAvail = parsed.previousAvailability === 'away' ? 'away' : 'online';
+            const nextParsed = {
+              ...parsed,
+              availability: targetAvail,
+              lastSeen: nowIso,
+              expiresAtMs: nextExpiry
+            };
+            await client.hSet(INSTANCE_PRESENCE_HASH, field, JSON.stringify(nextParsed));
+            restoredAny = true;
+          } catch { /* skip malformed entry */ }
+        }
+        if (restoredAny) state.writeHealthy = true;
+      } catch (err) {
+        recordRedisWriteError(err, 'restoreAvailabilityFromCall');
+      }
+    }
+
     return getUserPresence(uid);
   }
 
@@ -649,10 +813,18 @@ function createCoordinationManager(options = {}) {
 
         if (collected.length === 0 && !state.permissionDenied && state.writeHealthy !== false) {
           const usersHash = await client.hGetAll(LEGACY_PRESENCE_HASH);
-          Object.values(usersHash || {}).forEach((raw) => {
+          Object.entries(usersHash || {}).forEach(([field, raw]) => {
             try {
               const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-              if (parsed?.userId) collected.push(parsed);
+              if (!parsed?.userId) return;
+              // Never revive ghost entries missing a valid future TTL
+              if (!parsed.expiresAtMs || parsed.expiresAtMs <= now) {
+                if (typeof client.hDel === 'function') {
+                  client.hDel(LEGACY_PRESENCE_HASH, field).catch(() => {});
+                }
+                return;
+              }
+              collected.push(parsed);
             } catch { /* ignore */ }
           });
         }
@@ -916,7 +1088,10 @@ function createCoordinationManager(options = {}) {
     setAdapterStatus,
     setActiveSession,
     setActiveUser,
+    heartbeatSession,
     updateSessionAvailability,
+    restoreAvailabilityFromCall,
+    flushLocalSessionsToRedis,
     removeActiveSession,
     removeActiveUser,
     getUserPresence,

@@ -73,6 +73,7 @@ export const CallProvider = ({ children }) => {
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [audioOutputs, setAudioOutputs] = useState([]);
   const [selectedAudioOutputId, setSelectedAudioOutputId] = useState('default');
+  const [isSpeakerOn, setIsSpeakerOn] = useState(true);
   const [groupCallSession, setGroupCallSession] = useState(null);
   const [incomingGroupCall, setIncomingGroupCall] = useState(null);
   const [activeGroupCallsById, setActiveGroupCallsById] = useState({});
@@ -214,7 +215,7 @@ export const CallProvider = ({ children }) => {
     const inActiveCall = callState !== 'idle' || Boolean(groupCallSession);
     if (typeof window !== 'undefined' && window.AlumnexAndroidCall?.setInCall) {
       try {
-        window.AlumnexAndroidCall.setInCall(inActiveCall, true);
+        window.AlumnexAndroidCall.setInCall(inActiveCall, Boolean(isSpeakerOn));
       } catch { /* ignore bridge invocation errors */ }
     }
 
@@ -247,7 +248,20 @@ export const CallProvider = ({ children }) => {
         wakeLockRef.current = null;
       }
     };
-  }, [callState, groupCallSession]);
+  }, [callState, groupCallSession, isSpeakerOn]);
+
+  const toggleSpeaker = useCallback(() => {
+    setIsSpeakerOn((prev) => {
+      const next = !prev;
+      const inActiveCall = callStateRef.current !== 'idle' || Boolean(groupCallSessionRef.current);
+      if (inActiveCall && typeof window !== 'undefined' && window.AlumnexAndroidCall?.setInCall) {
+        try {
+          window.AlumnexAndroidCall.setInCall(true, next);
+        } catch { /* ignore bridge invocation errors */ }
+      }
+      return next;
+    });
+  }, []);
 
   const fetchDynamicIceServers = useCallback(async () => {
     const hasTurnUrl = (urls) => {
@@ -430,6 +444,32 @@ export const CallProvider = ({ children }) => {
       }
     };
 
+    pc.onconnectionstatechange = () => {
+      if (pcRef.current !== pc) return;
+      const connState = pc.connectionState;
+      if (connState === 'connected') {
+        if (disconnectGraceRef.current) {
+          clearTimeout(disconnectGraceRef.current);
+          disconnectGraceRef.current = null;
+        }
+        setCallState('connected');
+        if (callId && socket) {
+          socket.emit('call:connected', { callId });
+        }
+      } else if (connState === 'failed') {
+        api.post('/calls/telemetry', { event: 'call_connection_failed' }).catch(() => {});
+        if (!disconnectGraceRef.current) {
+          disconnectGraceRef.current = setTimeout(() => {
+            if (pcRef.current === pc && pc.connectionState === 'failed') {
+              notify.error('Call media transport failed. Please try again.');
+              socket?.emit('call:end', { callId, targetId, reason: 'network_error' });
+              resetCall('failed');
+            }
+          }, 5000);
+        }
+      }
+    };
+
     pc.onnegotiationneeded = async () => {
       if (!isInitiator || pc.signalingState !== 'stable' || makingOfferRef.current) return;
       try {
@@ -487,7 +527,13 @@ export const CallProvider = ({ children }) => {
       }
 
       const iceConfig = await fetchDynamicIceServers();
-      if (callStateRef.current === 'idle' || callStateRef.current === 'ending') return;
+      if (
+        callStateRef.current === 'idle' ||
+        callStateRef.current === 'ending' ||
+        (callId && callInfoRef.current?.callId && callInfoRef.current.callId !== callId)
+      ) {
+        return;
+      }
       if (!iceConfig || iceConfig.relayUnavailable) {
         notify.error(iceConfig?.reason || 'Relay-only call aborted: TURN credentials unavailable.');
         socket.emit('call:end', { callId, targetId, reason: 'network_error' });
@@ -533,6 +579,13 @@ export const CallProvider = ({ children }) => {
           let pc = pcRef.current;
           if (!pc) {
             const iceConfig = await fetchDynamicIceServers();
+            if (
+              callStateRef.current === 'idle' ||
+              callStateRef.current === 'ending' ||
+              (activeCallId && callInfoRef.current?.callId && callInfoRef.current.callId !== activeCallId)
+            ) {
+              return;
+            }
             if (!iceConfig || iceConfig.relayUnavailable) {
               notify.error(iceConfig?.reason || 'Relay-only call aborted: TURN credentials unavailable.');
               socket.emit('call:end', { callId: activeCallId, targetId, reason: 'network_error' });
@@ -759,6 +812,11 @@ export const CallProvider = ({ children }) => {
         }
       }
 
+      if (!stream.getAudioTracks || stream.getAudioTracks().length === 0) {
+        stream.getTracks?.().forEach(t => t.stop());
+        throw Object.assign(new Error('No microphone audio track available'), { name: 'NotFoundError' });
+      }
+      setIsSpeakerOn(resolvedVideo);
       stream.getTracks().forEach(t => {
         t.enabled = true;
         t.onended = () => {
@@ -857,7 +915,17 @@ export const CallProvider = ({ children }) => {
       }, 45000);
     } catch (err) {
       console.error('Media acquisition error:', err);
-      notify.error('Could not access microphone/camera. Please allow device permissions.');
+      const errName = err?.name || '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        api.post('/calls/telemetry', { event: 'microphone_permission_denied' }).catch(() => {});
+        notify.error('Microphone permission denied. Please enable microphone access in your browser or app settings.');
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        notify.error('No working microphone was found on this device.');
+      } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+        notify.error('Your microphone is busy or being used by another app.');
+      } else {
+        notify.error('Could not access microphone/camera. Please allow device permissions.');
+      }
       resetCall('failed');
     }
   };
@@ -888,6 +956,11 @@ export const CallProvider = ({ children }) => {
         }
       }
 
+      if (!stream.getAudioTracks || stream.getAudioTracks().length === 0) {
+        stream.getTracks?.().forEach(t => t.stop());
+        throw Object.assign(new Error('No microphone audio track available'), { name: 'NotFoundError' });
+      }
+      setIsSpeakerOn(resolvedVideo);
       stream.getTracks().forEach(t => {
         t.enabled = true;
         t.onended = () => {
@@ -914,7 +987,17 @@ export const CallProvider = ({ children }) => {
       });
     } catch (err) {
       console.error('Failed to get local media on answer:', err);
-      notify.error('Could not access microphone to answer call.');
+      const errName = err?.name || '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        api.post('/calls/telemetry', { event: 'microphone_permission_denied' }).catch(() => {});
+        notify.error('Microphone permission denied. Please enable microphone access to answer calls.');
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        notify.error('No working microphone was found on this device.');
+      } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+        notify.error('Your microphone is busy or being used by another app.');
+      } else {
+        notify.error('Could not access microphone to answer call.');
+      }
       rejectCall();
     }
   };
@@ -1114,6 +1197,8 @@ export const CallProvider = ({ children }) => {
     audioOutputs,
     selectedAudioOutputId,
     setSelectedAudioOutputId,
+    isSpeakerOn,
+    toggleSpeaker,
     groupCallSession,
     startCall,
     acceptCall,

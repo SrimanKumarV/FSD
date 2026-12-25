@@ -97,6 +97,7 @@ const LiveKitGroupCallModal = ({ session, onLeave }) => {
   const [showParticipantsDrawer, setShowParticipantsDrawer] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [durationSeconds, setDurationSeconds] = useState(0);
+  const [audioBlocked, setAudioBlocked] = useState(false);
 
   useEffect(() => {
     if (connState !== 'connected') return undefined;
@@ -161,6 +162,11 @@ const LiveKitGroupCallModal = ({ session, onLeave }) => {
         setSpeakingIds(new Set((speakers || []).map(s => s.identity)));
       }
     });
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+      if (!cancelled) {
+        setAudioBlocked(!room.canPlaybackAudio);
+      }
+    });
 
     (async () => {
       try {
@@ -170,12 +176,14 @@ const LiveKitGroupCallModal = ({ session, onLeave }) => {
           room.disconnect(true);
           return;
         }
+        setAudioBlocked(room.canPlaybackAudio === false);
         try {
           await room.localParticipant.setMicrophoneEnabled(true);
           setMicEnabled(true);
         } catch (micErr) {
           setMicEnabled(false);
           notify.warning('Microphone permission denied or unavailable.');
+          api.post('/calls/telemetry', { event: 'microphone_permission_denied' }).catch(() => {});
         }
 
         if (session.callType === 'video') {
@@ -207,6 +215,17 @@ const LiveKitGroupCallModal = ({ session, onLeave }) => {
   }, [session?.url, session?.token, session?.configured, session?.callType]);
 
   if (!session) return null;
+
+  const enableAudioPlayback = async () => {
+    const room = roomRef.current;
+    if (!room || typeof room.startAudio !== 'function') return;
+    try {
+      await room.startAudio();
+      setAudioBlocked(room.canPlaybackAudio === false);
+    } catch {
+      notify.warning('Please tap again or check device audio settings.');
+    }
+  };
 
   const toggleMic = async () => {
     const room = roomRef.current;
@@ -307,6 +326,18 @@ const LiveKitGroupCallModal = ({ session, onLeave }) => {
           {connState === 'reconnecting' && (
             <div className="max-w-md mx-auto mb-4 px-4 py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-semibold text-center">
               Network unstable — reconnecting to LiveKit SFU room...
+            </div>
+          )}
+          {audioBlocked && connState === 'connected' && (
+            <div className="max-w-md mx-auto mb-4 px-4 py-2.5 rounded-xl bg-indigo-600/90 border border-indigo-400/50 text-white text-xs font-semibold flex items-center justify-between gap-3 shadow-lg">
+              <span>Audio playback is paused by your browser.</span>
+              <button
+                type="button"
+                onClick={enableAudioPlayback}
+                className="px-3 py-1.5 rounded-lg bg-white text-indigo-700 font-bold hover:bg-indigo-50 shrink-0"
+              >
+                Enable Audio
+              </button>
             </div>
           )}
           {connState === 'error' ? (

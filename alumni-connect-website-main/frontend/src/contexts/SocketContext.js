@@ -124,11 +124,36 @@ export const SocketProvider = ({ children }) => {
       backendUrl: currentSocketUrl,
     }));
 
+    let secondarySyncTimer = null;
+    let failoverTimer = null;
+    let consecutiveConnectErrors = 0;
+
     const requestOnlineUsers = () => {
       newSocket.emit('get:users:online');
     };
 
+    const handleReconnectAttempt = (attempt) => {
+      setSocketDiagnostics((prev) => ({
+        ...prev,
+        status: 'reconnecting',
+        reconnectAttempts: attempt || (prev.reconnectAttempts || 0) + 1,
+      }));
+    };
+
+    const handleReconnectFailed = () => {
+      setIsConnected(false);
+      setSocketDiagnostics((prev) => ({
+        ...prev,
+        status: 'error',
+        lastError: prev.lastError || 'Reconnection failed',
+      }));
+    };
+
+    newSocket.io?.on?.('reconnect_attempt', handleReconnectAttempt);
+    newSocket.io?.on?.('reconnect_failed', handleReconnectFailed);
+
     newSocket.on('connect', () => {
+      consecutiveConnectErrors = 0;
       setIsConnected(true);
       setSocketDiagnostics((prev) => ({
         ...prev,
@@ -137,10 +162,12 @@ export const SocketProvider = ({ children }) => {
         transport: newSocket.io?.engine?.transport?.name || 'unknown',
         lastConnectedAt: new Date().toISOString(),
         lastError: null,
+        reconnectAttempts: 0,
       }));
       requestOnlineUsers();
       // Issue a secondary presence sync slightly after connection so async Redis/session setup completes cleanly
-      setTimeout(() => {
+      if (secondarySyncTimer) clearTimeout(secondarySyncTimer);
+      secondarySyncTimer = setTimeout(() => {
         if (socketRef.current === newSocket && newSocket.connected) {
           requestOnlineUsers();
         }
@@ -149,9 +176,13 @@ export const SocketProvider = ({ children }) => {
 
     newSocket.on('disconnect', (reason) => {
       setIsConnected(false);
+      // Distinguish transient reconnectable disconnects from intentional client/server closes
+      const nextStatus = (reason === 'io client disconnect' || reason === 'io server disconnect')
+        ? 'disconnected'
+        : 'reconnecting';
       setSocketDiagnostics((prev) => ({
         ...prev,
-        status: 'disconnected',
+        status: nextStatus,
         lastError: reason || prev.lastError,
       }));
     });
@@ -160,9 +191,10 @@ export const SocketProvider = ({ children }) => {
       const errMsg = error?.message || 'Socket connection error';
       console.error('Socket connection error:', errMsg);
       setIsConnected(false);
+      consecutiveConnectErrors += 1;
       setSocketDiagnostics((prev) => ({
         ...prev,
-        status: 'error',
+        status: 'reconnecting',
         lastError: errMsg,
         lastErrorAt: new Date().toISOString(),
         reconnectAttempts: (prev.reconnectAttempts || 0) + 1,
@@ -176,6 +208,7 @@ export const SocketProvider = ({ children }) => {
           const refreshedToken = refreshRes?.data?.token;
           if (refreshedToken) {
             mobileTokenStore.set(refreshedToken);
+            consecutiveConnectErrors = 0;
             try {
               window.dispatchEvent(
                 new CustomEvent('auth:token-refreshed', {
@@ -190,16 +223,22 @@ export const SocketProvider = ({ children }) => {
             }
           }
         } catch (refreshErr) {
-          // Allow failover below if backend unreachable
+          // Allow failover below if backend remains unreachable
         } finally {
           refreshingAuthRef.current = false;
         }
+      }
+
+      // Avoid bouncing active sessions across Render backends on a single transient blip
+      if (consecutiveConnectErrors < 2) {
+        return;
       }
 
       const failedApiUrl = currentSocketUrl + '/api';
       const nextApiUrl = triggerFailover(failedApiUrl);
 
       if (nextApiUrl !== failedApiUrl) {
+        consecutiveConnectErrors = 0;
         const nextSocketUrl = nextApiUrl.replace(/\/api$/, '');
         currentSocketUrl = nextSocketUrl;
         newSocket.io.uri = nextSocketUrl;
@@ -207,7 +246,8 @@ export const SocketProvider = ({ children }) => {
           ...prev,
           backendUrl: nextSocketUrl,
         }));
-        setTimeout(() => {
+        if (failoverTimer) clearTimeout(failoverTimer);
+        failoverTimer = setTimeout(() => {
           if (socketRef.current === newSocket) newSocket.connect();
         }, 1000);
       }
@@ -220,7 +260,8 @@ export const SocketProvider = ({ children }) => {
         currentSocketUrl = newSocketUrl;
         newSocket.io.uri = newSocketUrl;
         newSocket.disconnect();
-        setTimeout(() => {
+        if (failoverTimer) clearTimeout(failoverTimer);
+        failoverTimer = setTimeout(() => {
           if (socketRef.current === newSocket) newSocket.connect();
         }, 1000);
       }
@@ -285,6 +326,10 @@ export const SocketProvider = ({ children }) => {
     setSocket(newSocket);
 
     return () => {
+      if (secondarySyncTimer) clearTimeout(secondarySyncTimer);
+      if (failoverTimer) clearTimeout(failoverTimer);
+      newSocket.io?.off?.('reconnect_attempt', handleReconnectAttempt);
+      newSocket.io?.off?.('reconnect_failed', handleReconnectFailed);
       window.removeEventListener('backend-failover', handleFailoverEvent);
       newSocket.disconnect();
       if (socketRef.current === newSocket) socketRef.current = null;
@@ -310,11 +355,14 @@ export const SocketProvider = ({ children }) => {
       const handleVisibilityChange = () => {
         if (!socket.connected) return;
         socket.emit(document.hidden ? 'user:away' : 'user:back');
+        if (!document.hidden) {
+          socket.emit('get:users:online');
+        }
       };
 
       const heartbeatInterval = setInterval(() => {
-        if (socket.connected && !document.hidden) {
-          socket.emit('user:heartbeat');
+        if (socket.connected) {
+          socket.emit('user:heartbeat', { away: Boolean(document.hidden) });
         }
       }, 45000);
 
@@ -355,16 +403,15 @@ export const SocketProvider = ({ children }) => {
     const uid = normalizeUserId(userId || fallbackUser?._id || fallbackUser?.id);
     const live = uid ? presenceMap.get(uid) : null;
     if (live) return live;
+    // Never infer 'online' solely from a stale database timestamp
     if (fallbackUser) {
-      const lastActive = fallbackUser.lastActive ? new Date(fallbackUser.lastActive).getTime() : 0;
-      const recentlyActive = lastActive > 0 && Date.now() - lastActive < 2 * 60 * 1000;
       return {
         userId: uid,
         userName: fallbackUser.name || null,
-        status: recentlyActive ? 'online' : 'offline',
-        isOnline: recentlyActive,
-        lastSeen: fallbackUser.lastActive || null,
-        activeSessions: recentlyActive ? 1 : 0,
+        status: 'offline',
+        isOnline: false,
+        lastSeen: fallbackUser.lastActive || fallbackUser.lastSeen || null,
+        activeSessions: 0,
       };
     }
     return {

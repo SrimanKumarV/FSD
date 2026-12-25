@@ -6,6 +6,7 @@ import {
   Volume2, Wifi, ShieldCheck, Users
 } from 'lucide-react';
 import { useCall } from '../../contexts/CallContext';
+import api from '../../utils/api';
 import LiveKitGroupCallModal from './LiveKitGroupCallModal';
 
 const VideoCallOverlay = () => {
@@ -24,6 +25,8 @@ const VideoCallOverlay = () => {
     audioOutputs,
     selectedAudioOutputId,
     setSelectedAudioOutputId,
+    isSpeakerOn,
+    toggleSpeaker,
     acceptCall,
     rejectCall,
     acceptGroupCall,
@@ -46,12 +49,14 @@ const VideoCallOverlay = () => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showAudioMenu, setShowAudioMenu] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
+  const [audioBlocked, setAudioBlocked] = useState(false);
 
   useEffect(() => {
     if (callStatus === 'idle') {
       setIsMuted(false);
       setIsVideoOff(false);
       setShowAudioMenu(false);
+      setAudioBlocked(false);
     }
   }, [callStatus]);
 
@@ -80,19 +85,46 @@ const VideoCallOverlay = () => {
   }, [localStream, callStatus]);
 
   useEffect(() => {
+    const applySink = (el) => {
+      if (el && selectedAudioOutputId && selectedAudioOutputId !== 'default' && typeof el.setSinkId === 'function') {
+        el.setSinkId(selectedAudioOutputId).catch(() => {});
+      }
+    };
+
+    const tryPlay = (el, label) => {
+      if (!el || !remoteStream) return;
+      el.srcObject = remoteStream;
+      el.muted = false;
+      applySink(el);
+      const p = el.play?.();
+      if (p && typeof p.then === 'function') {
+        p.then(() => setAudioBlocked(false)).catch((err) => {
+          console.warn(`Browser blocked autoplay of remote ${label} stream:`, err);
+          setAudioBlocked(true);
+          api.post('/calls/telemetry', { event: 'audio_autoplay_blocked' }).catch(() => {});
+        });
+      }
+    };
+
     if (remoteVideoRef.current && remoteStream) {
-      remoteVideoRef.current.srcObject = remoteStream;
-      remoteVideoRef.current.play().catch(err => {
-        console.warn('Browser blocked autoplay of remote video stream:', err);
-      });
+      tryPlay(remoteVideoRef.current, 'video');
     }
     if (remoteAudioRef.current && remoteStream) {
-      remoteAudioRef.current.srcObject = remoteStream;
-      remoteAudioRef.current.play().catch(err => {
-        console.warn('Browser blocked autoplay of remote audio stream:', err);
-      });
+      tryPlay(remoteAudioRef.current, 'audio');
     }
-  }, [remoteStream, callStatus]);
+  }, [remoteStream, callStatus, selectedAudioOutputId]);
+
+  const handleEnableAudio = async () => {
+    const el = callInfo?.isVideo ? remoteVideoRef.current : remoteAudioRef.current;
+    if (!el) return;
+    try {
+      el.muted = false;
+      await el.play();
+      setAudioBlocked(false);
+    } catch (err) {
+      console.warn('Manual audio unlock failed:', err);
+    }
+  };
 
   const handleSelectAudioOutput = async (deviceId) => {
     setSelectedAudioOutputId(deviceId);
@@ -380,6 +412,23 @@ const VideoCallOverlay = () => {
 
             {/* Main Remote Media */}
             <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
+              {audioBlocked && (
+                <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-2 rounded-full bg-indigo-600/95 border border-indigo-400/50 text-white text-xs font-semibold shadow-2xl">
+                  <span>Remote audio paused by browser.</span>
+                  <button
+                    type="button"
+                    onClick={handleEnableAudio}
+                    className="px-3 py-1 rounded-full bg-white text-indigo-700 font-bold hover:bg-indigo-50"
+                  >
+                    Enable Audio
+                  </button>
+                </div>
+              )}
+              {callState === 'connected' && remoteStream && remoteStream.getAudioTracks?.().length === 0 && (
+                <div className="absolute top-28 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-medium">
+                  No remote audio track detected yet
+                </div>
+              )}
               {!callInfo?.isVideo ? (
                 <div className="flex flex-col items-center justify-center text-center px-6 space-y-5">
                   <div className="relative">
@@ -468,6 +517,17 @@ const VideoCallOverlay = () => {
                     <MonitorUp className="w-5 h-5 sm:w-6 sm:h-6" />
                   </button>
                 </>
+              )}
+
+              {audioOutputs.length === 0 && (
+                <button
+                  type="button"
+                  onClick={toggleSpeaker}
+                  title={isSpeakerOn ? 'Switch to Earpiece' : 'Switch to Speakerphone'}
+                  className={`p-3.5 sm:p-4 rounded-full transition-colors ${isSpeakerOn ? 'bg-indigo-600/80 text-white hover:bg-indigo-600' : 'bg-gray-800 hover:bg-gray-700 text-gray-300'}`}
+                >
+                  <Volume2 className="w-5 h-5 sm:w-6 sm:h-6" />
+                </button>
               )}
 
               {audioOutputs.length > 0 && (

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import api from '../../utils/api';
+import SafeMessageRenderer from '../../components/ui/SafeMessageRenderer';
 
 const StitchTechHub = () => {
   const [messages, setMessages] = useState([
@@ -92,7 +93,7 @@ const StitchTechHub = () => {
               <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0 border border-primary/20">
                 <span className="material-symbols-outlined text-primary" style={{ fontVariationSettings: "'FILL' 1" }}>psychology</span>
               </div>
-              <div className="glass-panel rounded-2xl rounded-tl-sm p-4 md:p-md text-on-surface">
+              <div className="glass-panel rounded-2xl rounded-tl-sm p-4 md:p-md text-on-surface min-w-0">
                 {msg.isGreeting ? (
                   <>
                     <p className="mb-2">{msg.text}</p>
@@ -104,7 +105,7 @@ const StitchTechHub = () => {
                     <p className="font-body-sm">How can we level up your career today?</p>
                   </>
                 ) : (
-                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                  <SafeMessageRenderer content={msg.text} />
                 )}
               </div>
             </div>
@@ -113,8 +114,8 @@ const StitchTechHub = () => {
               <div className="w-10 h-10 rounded-full bg-surface-variant flex items-center justify-center shrink-0">
                 <span className="material-symbols-outlined text-on-surface-variant" style={{ fontVariationSettings: "'FILL' 1" }}>person</span>
               </div>
-              <div className="bg-primary-container text-on-primary-container rounded-2xl rounded-tr-sm p-4 md:p-md shadow-sm">
-                <p>{msg.text}</p>
+              <div className="bg-primary-container text-on-primary-container rounded-2xl rounded-tr-sm p-4 md:p-md shadow-sm min-w-0">
+                <p className="whitespace-pre-wrap break-words">{msg.text}</p>
               </div>
             </div>
           )

@@ -38,6 +38,8 @@ import MobileBottomNav from './MobileBottomNav';
 import UserAvatar from '../UserAvatar';
 import CommandPalette from './CommandPalette';
 import PageWrapper from './PageWrapper';
+import { getNotificationPresentation } from '../notifications/NotificationCard';
+import { toPlainTextPreview } from '../../utils/messageFormatting';
 
 import StitchLayout from './stitch/StitchLayout';
 
@@ -387,38 +389,54 @@ const Layout = ({ children }) => {
           </div>
         ) : (
           <div className="divide-y divide-gray-100 dark:divide-gray-700/60">
-            {notifications.map((notification) => (
-              <div
-                key={notification._id}
-                className={`px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/40 transition-colors cursor-pointer ${
-                  !notification.isRead ? 'bg-primary-50/50 dark:bg-primary-900/10' : ''
-                }`}
-                onClick={() => handleNotificationClick(notification)}
-              >
-                <div className="flex gap-3">
-                  <div className="flex-1 min-w-0">
-                    <p
-                      className={`text-sm text-gray-900 dark:text-white ${
-                        !notification.isRead ? 'font-semibold' : 'font-medium'
-                      }`}
-                    >
-                      {notification.title}
-                    </p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 mt-1">
-                      {notification.content}
-                    </p>
-                    <p className="text-[11px] text-gray-400 mt-1">
-                      {formatNotificationTime(notification.createdAt)}
-                    </p>
-                  </div>
-                  {!notification.isRead && (
-                    <div className="flex-shrink-0 self-center">
-                      <span className="w-2 h-2 bg-primary-500 rounded-full inline-block" />
+            {notifications.map((notification) => {
+              const meta = getNotificationPresentation(notification);
+              const TypeIcon = meta.Icon;
+              const previewText = toPlainTextPreview(notification.content || notification.message || '', 160);
+              const safeTitle = toPlainTextPreview(notification.title || meta.label, 90);
+              return (
+                <div
+                  key={notification._id}
+                  className={`px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/40 transition-colors cursor-pointer ${
+                    !notification.isRead ? 'bg-primary-50/50 dark:bg-primary-900/10' : ''
+                  }`}
+                  onClick={() => handleNotificationClick(notification)}
+                >
+                  <div className="flex gap-3">
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${meta.iconBg}`}>
+                      <TypeIcon className="w-4 h-4" />
                     </div>
-                  )}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 mb-0.5">
+                        <span className={`text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border ${meta.badgeClass}`}>
+                          {meta.label}
+                        </span>
+                        <span className="text-[11px] text-gray-400 ml-auto whitespace-nowrap">
+                          {formatNotificationTime(notification.createdAt)}
+                        </span>
+                      </div>
+                      <p
+                        className={`text-sm text-gray-900 dark:text-white truncate ${
+                          !notification.isRead ? 'font-semibold' : 'font-medium'
+                        }`}
+                      >
+                        {safeTitle}
+                      </p>
+                      {previewText && (
+                        <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 mt-0.5 break-words">
+                          {previewText}
+                        </p>
+                      )}
+                    </div>
+                    {!notification.isRead && (
+                      <div className="flex-shrink-0 self-center">
+                        <span className="w-2 h-2 bg-primary-500 rounded-full inline-block" />
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

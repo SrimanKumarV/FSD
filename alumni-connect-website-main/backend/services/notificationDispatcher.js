@@ -6,6 +6,7 @@ const fcmService = require('./fcmService');
 const sendEmail = require('../utils/sendEmail');
 const cache = require('../utils/cache');
 const coordinationRedis = require('../utils/coordinationRedis');
+const { escapeHtml, toPlainText, formatEmailBodyHtml } = require('../utils/messageFormat');
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // 1. NOTIFICATION TYPE REGISTRY
@@ -252,7 +253,7 @@ class NotificationDispatcher {
             _id: notifDoc._id,
             title,
             content: body,
-            message: title,
+            message: toPlainText(title, 140),
             type: notifDoc.type,
             actionUrl: deepLink,
             priority,
@@ -275,8 +276,8 @@ class NotificationDispatcher {
       results.webPush.attempted = true;
       try {
         const webResult = await webPushService.sendToUser(userId, {
-          title,
-          body,
+          title: toPlainText(title),
+          body: toPlainText(body, 280),
           deepLink,
           type,
           data,
@@ -297,8 +298,8 @@ class NotificationDispatcher {
       results.androidPush.attempted = true;
       try {
         const fcmResult = await fcmService.sendToUser(userId, {
-          title,
-          body,
+          title: toPlainText(title),
+          body: toPlainText(body, 280),
           deepLink,
           type,
           data,
@@ -325,18 +326,23 @@ class NotificationDispatcher {
     if (isEmailAllowed && user.email) {
       results.email.attempted = true;
       try {
-        const subject = `${priority === 'urgent' ? '🚨 ' : ''}${title}`;
+        const safeEmailTitle = escapeHtml(toPlainText(title));
+        const safeEmailBody = formatEmailBodyHtml(body);
+        const safeDeepLink = deepLink && String(deepLink).startsWith('/') && !String(deepLink).startsWith('//')
+          ? escapeHtml(String(deepLink))
+          : '';
+        const subject = `${priority === 'urgent' ? '🚨 ' : ''}${toPlainText(title)}`;
         const messageHtml = emailHtml || `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b;">
             <div style="text-align: center; margin-bottom: 24px;">
               <h2 style="color: #4f46e5; margin: 0;">Alumnex Connect</h2>
             </div>
             <div style="background-color: #f8fafc; border-radius: 16px; padding: 24px; border: 1px solid #e2e8f0;">
-              <h3 style="margin-top: 0; color: #0f172a;">${title}</h3>
-              <p style="font-size: 15px; line-height: 1.6; color: #334155;">${body}</p>
-              ${deepLink ? `
+              <h3 style="margin-top: 0; color: #0f172a;">${safeEmailTitle}</h3>
+              <p style="font-size: 15px; line-height: 1.6; color: #334155;">${safeEmailBody}</p>
+              ${safeDeepLink ? `
                 <div style="margin-top: 24px;">
-                  <a href="https://alumnex-connect.onrender.com${deepLink}" style="display: inline-block; background-color: #4f46e5; color: #ffffff; padding: 12px 24px; border-radius: 10px; text-decoration: none; font-weight: bold; font-size: 14px;">
+                  <a href="https://alumnex-connect.onrender.com${safeDeepLink}" style="display: inline-block; background-color: #4f46e5; color: #ffffff; padding: 12px 24px; border-radius: 10px; text-decoration: none; font-weight: bold; font-size: 14px;">
                     View in Alumnex
                   </a>
                 </div>

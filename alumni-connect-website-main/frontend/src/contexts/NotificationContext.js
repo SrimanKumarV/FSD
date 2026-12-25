@@ -6,6 +6,7 @@ import { api } from '../utils/api';
 import toast from 'react-hot-toast';
 import { webPushManager } from '../utils/webPushManager';
 import { mobilePushManager } from '../utils/mobilePushManager';
+import { toPlainTextPreview } from '../utils/messageFormatting';
 
 const NotificationContext = createContext();
 
@@ -85,35 +86,60 @@ export const NotificationProvider = ({ children }) => {
   useEffect(() => {
     if (!socket || !isConnected) return;
 
-    // Listen for new notifications
-    socket.on('new-notification', (notification) => {
-      setNotifications(prev => [notification, ...prev]);
-      setUnreadCount(prev => prev + 1);
-      
-      // Show toast notification
-      toast(notification.message, {
-        icon: getNotificationIcon(notification.type),
-        duration: 5000,
-        position: 'top-right',
-      });
-    });
+    const handleIncomingNotification = (notification) => {
+      if (!notification) return;
+      const incomingId = notification._id ? String(notification._id) : null;
+      let wasAdded = false;
 
-    // Listen for notification updates
-    socket.on('notification-updated', (updatedNotification) => {
-      setNotifications(prev => 
-        prev.map(n => 
+      setNotifications(prev => {
+        if (incomingId && prev.some(n => String(n._id) === incomingId)) {
+          return prev;
+        }
+        wasAdded = true;
+        return [notification, ...prev];
+      });
+
+      if (wasAdded || !incomingId) {
+        if (!notification.isRead) {
+          setUnreadCount(prev => prev + 1);
+        }
+
+        const toastText = toPlainTextPreview(
+          notification.message || notification.title || notification.content || 'New notification',
+          140
+        );
+        if (toastText) {
+          toast(toastText, {
+            icon: getNotificationIcon(notification.type),
+            duration: 5000,
+            position: 'top-right',
+          });
+        }
+      }
+    };
+
+    const handleUpdatedNotification = (updatedNotification) => {
+      if (!updatedNotification?._id) return;
+      setNotifications(prev =>
+        prev.map(n =>
           n._id === updatedNotification._id ? updatedNotification : n
         )
       );
-      
+
       if (updatedNotification.isRead) {
         setUnreadCount(prev => Math.max(0, prev - 1));
       }
-    });
+    };
+
+    // Listen on both legacy ('new-notification') and service ('notification:received') channels
+    socket.on('new-notification', handleIncomingNotification);
+    socket.on('notification:received', handleIncomingNotification);
+    socket.on('notification-updated', handleUpdatedNotification);
 
     return () => {
-      socket.off('new-notification');
-      socket.off('notification-updated');
+      socket.off('new-notification', handleIncomingNotification);
+      socket.off('notification:received', handleIncomingNotification);
+      socket.off('notification-updated', handleUpdatedNotification);
     };
   }, [socket, isConnected]);
 

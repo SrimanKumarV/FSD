@@ -4,6 +4,8 @@ import { Bell, Check, Flame } from 'lucide-react';
 import { useNotifications } from '../contexts/NotificationContext';
 import { useNavigate } from 'react-router-dom';
 
+import NotificationCard, { getNotificationPresentation } from '../components/notifications/NotificationCard';
+
 const ACTIVITY_NOTIFICATION_TYPES = new Set([
   'activity-reminder',
   'activity-milestone',
@@ -63,15 +65,17 @@ const Notifications = () => {
         return [
           'forum-reply', 'forum-like', 'forum_reply',
           'follow_request', 'follow_accept', 'follow_decline',
-          'connection-request', 'connection-accepted', 'profile-view'
+          'connection-request', 'connection-accepted', 'profile-view',
+          'mentorship-request', 'mentorship-accepted', 'mentorship-rejected'
         ].includes(notification.type);
       case 'chat':
-        return ['message-received', 'chat-message'].includes(notification.type);
+        return ['message-received', 'chat-message'].includes(notification.type)
+          || Boolean(notification.relatedData?.callId || notification.relatedData?.data?.callId);
       case 'system':
         return [
           'system-announcement', 'admin-approval', 'admin-rejection',
           'account_approved', 'account_rejected', 'role_changed',
-          'account_suspended', 'account_unsuspended'
+          'account_suspended', 'account_unsuspended', 'security-alert'
         ].includes(notification.type);
       default:
         return true;
@@ -124,21 +128,29 @@ const Notifications = () => {
         navigate('/mentorship');
         break;
       case 'job-posted':
-        navigate('/jobs');
+      case 'job-referral':
+      case 'job-alert':
+        navigate(notification.actionUrl && notification.actionUrl.startsWith('/') ? notification.actionUrl : '/jobs');
         break;
       case 'event-reminder':
       case 'event-registration':
-        navigate('/events');
+        navigate(notification.actionUrl && notification.actionUrl.startsWith('/') ? notification.actionUrl : '/events');
         break;
       case 'contest-reminder':
       case 'contest-result':
-        navigate('/contests');
+        navigate(notification.actionUrl && notification.actionUrl.startsWith('/') ? notification.actionUrl : '/contests');
         break;
-      default:
+      default: {
         if (notification.actionUrl && notification.actionUrl.startsWith('/')) {
           navigate(notification.actionUrl);
+        } else {
+          const meta = getNotificationPresentation(notification);
+          if (meta.defaultRoute && meta.defaultRoute.startsWith('/')) {
+            navigate(meta.defaultRoute);
+          }
         }
         break;
+      }
     }
   };
 
@@ -208,36 +220,13 @@ const Notifications = () => {
           ) : (
             <div className="divide-y divide-gray-200/50 dark:divide-gray-700/50">
               {filteredNotifications.map((notification) => (
-                <motion.div 
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
+                <NotificationCard
                   key={notification._id}
-                  className={`p-6 transition-colors cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50 ${
-                    !notification.isRead ? 'bg-primary-50/30 dark:bg-primary-900/10' : ''
-                  }`}
-                  onClick={() => handleNotificationClick(notification)}
-                >
-                  <div className="flex gap-4">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between mb-1">
-                        <p className={`text-base text-gray-900 dark:text-white ${!notification.isRead ? 'font-bold' : 'font-medium'}`}>
-                          {notification.title}
-                        </p>
-                        <p className="text-sm text-gray-500 whitespace-nowrap ml-4">
-                          {formatNotificationTime(notification.createdAt)}
-                        </p>
-                      </div>
-                      <p className={`text-sm text-gray-600 dark:text-gray-300 mt-1 ${!notification.isRead ? 'font-medium' : ''}`}>
-                        {notification.content}
-                      </p>
-                    </div>
-                    {!notification.isRead && (
-                      <div className="flex-shrink-0 self-center">
-                        <span className="w-3 h-3 bg-primary-500 rounded-full inline-block shadow-sm"></span>
-                      </div>
-                    )}
-                  </div>
-                </motion.div>
+                  notification={notification}
+                  formattedTime={formatNotificationTime(notification.createdAt)}
+                  onClick={handleNotificationClick}
+                  onActionClick={handleNotificationClick}
+                />
               ))}
             </div>
           )}

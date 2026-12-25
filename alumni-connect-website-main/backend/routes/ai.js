@@ -5,6 +5,7 @@ const multer = require('multer');
 const pdfParse = require('pdf-parse');
 const { protect } = require('../middleware/auth');
 const { callAIWithFallback, generateSmartFallbackReply } = require('../utils/aiHelper');
+const { normalizeAiMarkdown } = require('../utils/messageFormat');
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -39,7 +40,8 @@ Whenever you mention, suggest, or are asked about any platform feature or servic
 
 STYLE & TONE:
 - Be encouraging, concise, highly structured, and insightful.
-- Use GitHub-flavored markdown: bold key concepts, use bullet points, and highlight code snippets.
+- Use GitHub-flavored markdown: bold key concepts, use bullet points, tables when helpful, and highlight code snippets.
+- Use real blank lines and newlines for formatting — NEVER emit raw HTML tags such as <br>, <p>, or <div> outside code blocks.
 - Support multi-language requests (English, Hindi, Spanish, French, Tamil, etc.) seamlessly when requested.`;
 
 // @route   POST /api/ai/chat
@@ -71,18 +73,18 @@ router.post('/chat', protect, async (req, res) => {
 
     // Offline mode if no keys are provided
     if (!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) {
-      const offlineReply = generateSmartFallbackReply(formattedHistory);
+      const offlineReply = normalizeAiMarkdown(generateSmartFallbackReply(formattedHistory));
       return res.json({ reply: offlineReply });
     }
 
     const reply = await callAIWithFallback(formattedHistory, ALUMNEX_SYSTEM_INSTRUCTION, false);
-    res.json({ reply });
+    res.json({ reply: normalizeAiMarkdown(reply) });
 
   } catch (error) {
     console.error('AI Chat Error:', error);
     // Graceful offline fallback even on unexpected route error
     const fallbackHistory = [{ role: 'user', content: req.body?.message || '' }];
-    res.json({ reply: generateSmartFallbackReply(fallbackHistory) });
+    res.json({ reply: normalizeAiMarkdown(generateSmartFallbackReply(fallbackHistory)) });
   }
 });
 
@@ -300,7 +302,7 @@ Conduct a mock interview. Follow these strict rules:
     });
 
     const reply = await callAIWithFallback(formattedHistory, systemInstruction, false);
-    res.json({ reply });
+    res.json({ reply: normalizeAiMarkdown(reply) });
 
   } catch (error) {
     console.error('AI Mock Interview Error:', error);

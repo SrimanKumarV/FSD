@@ -1,5 +1,6 @@
 const NotificationDevice = require('../models/NotificationDevice');
 const firebaseAdmin = require('./firebaseAdmin');
+const { toPlainText } = require('../utils/messageFormat');
 
 /**
  * Alumnex Connect — Production FCM Push Notification Service
@@ -148,12 +149,14 @@ class FCMService {
       };
     }
 
-    // Prepare string-only data payload
+    // Prepare string-only data payload with plain-text previews
+    const plainTitle = toPlainText(payload.title || 'Alumnex Connect') || 'Alumnex Connect';
+    const plainBody = toPlainText(payload.body || '', 280);
     const safeData = this.sanitizeData({
       url: String(payload.deepLink || '/notifications'),
       type: String(payload.type || 'NOTIFICATION'),
-      title: String(payload.title || ''),
-      body: String(payload.body || ''),
+      title: plainTitle,
+      body: plainBody,
       timestamp: String(Date.now()),
       ...payload.data
     });
@@ -161,8 +164,8 @@ class FCMService {
     const fcmMessage = {
       token,
       notification: {
-        title: String(payload.title || 'Alumnex Connect').trim(),
-        body: String(payload.body || '').trim()
+        title: plainTitle,
+        body: plainBody
       },
       data: safeData,
       android: {

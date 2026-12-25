@@ -1,5 +1,6 @@
 const webpush = require('web-push');
 const NotificationDevice = require('../models/NotificationDevice');
+const { toPlainText } = require('../utils/messageFormat');
 
 class WebPushService {
   constructor() {
@@ -59,8 +60,8 @@ class WebPushService {
     }
 
     const notificationPayload = JSON.stringify({
-      title: payload.title || 'Alumnex Connect',
-      body: payload.body || 'You have a new update.',
+      title: toPlainText(payload.title || 'Alumnex Connect') || 'Alumnex Connect',
+      body: toPlainText(payload.body || 'You have a new update.', 280) || 'You have a new update.',
       icon: payload.icon || '/logo.png',
       badge: payload.badge || '/logo.png',
       tag: payload.tag || 'general-notification',

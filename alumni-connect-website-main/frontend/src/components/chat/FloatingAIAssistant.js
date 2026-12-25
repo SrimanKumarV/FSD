@@ -1,11 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useLocation, Link } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Bot, X, Send, Sparkles, Loader2, Compass } from 'lucide-react';
 import { api } from '../../utils/api';
-import ReactMarkdown from 'react-markdown';
 import { useAuth } from '../../contexts/AuthContext';
-import { getSafeExternalUrl } from '../../utils/safeUrl';
+import SafeMessageRenderer from '../ui/SafeMessageRenderer';
 
 const QUICK_PROMPTS = [
   { label: '📄 Resume ATS Check', query: 'How can I optimize my resume for ATS on Alumnex Connect?' },
@@ -164,49 +163,9 @@ const FloatingAIAssistant = () => {
                     }`}
                   >
                     {msg.role === 'model' ? (
-                      <ReactMarkdown
-                        components={{
-                          p: ({node, children, ...props}) => <p className="mb-2 last:mb-0" {...props}>{children}</p>,
-                          a: ({node, href, children, ...props}) => {
-                            const isInternal = href && (href.startsWith('/') || href.startsWith('#'));
-                            if (isInternal) {
-                              return (
-                                <Link 
-                                  to={href}
-                                  className="font-semibold text-indigo-600 dark:text-indigo-400 underline decoration-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 transition-colors"
-                                  {...props}
-                                >
-                                  {children}
-                                </Link>
-                              );
-                            }
-                            const safeHref = getSafeExternalUrl(href);
-                            if (!safeHref) {
-                              return <span className="font-medium text-slate-700 dark:text-slate-300">{children}</span>;
-                            }
-                            return (
-                              <a 
-                                href={safeHref}
-                                target="_blank" 
-                                rel="noopener noreferrer" 
-                                className="font-semibold text-indigo-600 dark:text-indigo-400 underline hover:text-indigo-800 transition-colors"
-                                {...props}
-                              >
-                                {children}
-                              </a>
-                            );
-                          },
-                          ul: ({node, children, ...props}) => <ul className="list-disc pl-4 mb-2 space-y-1" {...props}>{children}</ul>,
-                          ol: ({node, children, ...props}) => <ol className="list-decimal pl-4 mb-2 space-y-1" {...props}>{children}</ol>,
-                          li: ({node, children, ...props}) => <li className="mb-0.5" {...props}>{children}</li>,
-                          h3: ({node, children, ...props}) => <h3 className="font-bold text-base mt-2 mb-1 text-slate-900 dark:text-white" {...props}>{children}</h3>,
-                          h4: ({node, children, ...props}) => <h4 className="font-semibold text-sm mt-1.5 mb-1 text-slate-800 dark:text-slate-200" {...props}>{children}</h4>,
-                        }}
-                      >
-                        {msg.text}
-                      </ReactMarkdown>
+                      <SafeMessageRenderer content={msg.text} />
                     ) : (
-                      <p>{msg.text}</p>
+                      <p className="whitespace-pre-wrap break-words">{msg.text}</p>
                     )}
                   </div>
                 </motion.div>

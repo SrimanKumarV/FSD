@@ -96,7 +96,7 @@ const StitchLayout = ({ children }) => {
 
   return (
     <div className="theme-stitch">
-      <div className="flex min-h-screen">
+      <div className="flex min-h-screen w-full min-w-0 max-w-full overflow-x-clip">
         {/* Desktop, Landscape & Mobile Drawer Left Sidebar */}
         <nav
           className={`alumnex-stitch-sidebar bg-glass-light backdrop-blur-lg text-primary font-body-sm fixed left-0 top-0 h-full w-64 z-50 border-r border-white/50 shadow-primary-500/10 flex flex-col p-4 gap-2 transition-transform duration-300 ${

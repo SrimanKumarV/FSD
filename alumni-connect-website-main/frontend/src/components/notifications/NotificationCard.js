@@ -244,51 +244,74 @@ const NotificationCard = ({
   return (
     <article
       onClick={() => onClick?.(notification)}
-      className={`p-3.5 sm:p-5 w-full max-w-full min-w-0 overflow-hidden transition-colors cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50 ${
-        !notification.isRead ? 'bg-primary-50/35 dark:bg-primary-900/10' : ''
+      className={`p-3.5 sm:p-5 w-full max-w-full min-w-0 overflow-hidden transition-colors cursor-pointer hover:bg-gray-50/80 dark:hover:bg-gray-800/50 ${
+        !notification.isRead ? 'bg-primary-50/40 dark:bg-primary-900/10' : ''
       }`}
     >
-      <div className="flex items-start gap-2.5 sm:gap-4 w-full min-w-0">
-        <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${meta.iconBg}`}>
-          <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
+      <div className="flex items-start gap-3 sm:gap-4 w-full min-w-0">
+        <div
+          className={`w-9 h-9 sm:w-10 sm:h-10 mt-0.5 rounded-xl flex items-center justify-center flex-shrink-0 ${meta.iconBg}`}
+        >
+          <Icon className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
         </div>
 
         <div className="flex-1 min-w-0 max-w-full">
-          <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 mb-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
-              <span className={`px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold rounded-full border flex-shrink-0 ${meta.badgeClass}`}>
-                {meta.label}
-              </span>
-              <h3 className={`text-sm sm:text-base text-gray-900 dark:text-white break-words [overflow-wrap:anywhere] min-w-0 ${!notification.isRead ? 'font-bold' : 'font-semibold'}`}>
-                {safeTitle}
-              </h3>
-            </div>
-            <span className="text-[11px] sm:text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap flex-shrink-0">
-              {formattedTime}
+          {/* Row 1: Category badge + right-aligned timestamp & unread indicator */}
+          <div className="flex items-center justify-between gap-2 mb-1.5 min-w-0">
+            <span
+              className={`px-2 py-0.5 text-[11px] leading-tight font-semibold rounded-full border flex-shrink-0 whitespace-nowrap ${meta.badgeClass}`}
+            >
+              {meta.label}
             </span>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <span className="text-[11.5px] sm:text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                {formattedTime}
+              </span>
+              {!notification.isRead && (
+                <span
+                  className="w-2 h-2 sm:w-2.5 sm:h-2.5 bg-primary-500 rounded-full inline-block shadow-sm flex-shrink-0"
+                  aria-label="Unread"
+                />
+              )}
+            </div>
           </div>
 
+          {/* Row 2: Full-width title */}
+          <h3
+            className={`text-[14.5px] leading-[1.35] sm:text-base text-gray-900 dark:text-white break-words [overflow-wrap:anywhere] min-w-0 ${
+              !notification.isRead ? 'font-bold' : 'font-semibold'
+            }`}
+          >
+            {safeTitle}
+          </h3>
+
+          {/* Formatted message body */}
           {bodyContent && (
             <SafeMessageRenderer
               content={bodyContent}
               compact
-              className={`text-xs sm:text-sm text-gray-600 dark:text-gray-300 mt-1 [overflow-wrap:anywhere] ${!notification.isRead ? 'font-medium' : ''}`}
+              className={`text-[13px] leading-[1.5] sm:text-sm sm:leading-relaxed text-gray-600 dark:text-gray-300 mt-1.5 [overflow-wrap:anywhere] ${
+                !notification.isRead ? 'font-medium' : ''
+              }`}
               onInternalLinkClick={(e) => e.stopPropagation()}
             />
           )}
 
+          {/* Metadata chips & responsive action button */}
           {(chips.length > 0 || showAction) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                {chips.map((chip, idx) => (
-                  <span
-                    key={`${chip}-${idx}`}
-                    className="px-2 py-0.5 text-[10px] sm:text-[11px] font-medium rounded-md bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 break-words max-w-full"
-                  >
-                    {chip}
-                  </span>
-                ))}
-              </div>
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 sm:gap-2.5 mt-3 min-w-0">
+              {chips.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  {chips.map((chip, idx) => (
+                    <span
+                      key={`${chip}-${idx}`}
+                      className="px-2 py-1 sm:py-0.5 text-[11px] leading-tight font-medium rounded-md bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 break-words [overflow-wrap:anywhere] max-w-full"
+                    >
+                      {chip}
+                    </span>
+                  ))}
+                </div>
+              )}
               {showAction && (
                 <button
                   type="button"
@@ -296,21 +319,15 @@ const NotificationCard = ({
                     e.stopPropagation();
                     (onActionClick || onClick)?.(notification);
                   }}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300 flex-shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 self-start sm:self-auto sm:ml-auto min-h-[36px] px-3 py-1.5 rounded-lg text-[12.5px] sm:text-xs font-semibold text-primary-700 dark:text-primary-300 bg-primary-500/10 hover:bg-primary-500/20 active:bg-primary-500/25 transition-colors flex-shrink-0 whitespace-nowrap"
                 >
-                  {meta.actionLabel}
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>{meta.actionLabel}</span>
+                  <ArrowRight className="w-3.5 h-3.5 flex-shrink-0" />
                 </button>
               )}
             </div>
           )}
         </div>
-
-        {!notification.isRead && (
-          <div className="flex-shrink-0 pt-2">
-            <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 bg-primary-500 rounded-full inline-block shadow-sm" aria-label="Unread" />
-          </div>
-        )}
       </div>
     </article>
   );

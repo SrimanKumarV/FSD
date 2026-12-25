@@ -564,6 +564,22 @@ html.theme-stitch ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255
   border-radius: 9999px;
 }
 
+/* Keep the full Notifications container steady on touch/hover in Stitch theme */
+html.theme-stitch .alumnex-notifications-card:hover {
+  transform: none !important;
+  background: rgba(255, 255, 255, 0.055) !important;
+  border-color: rgba(255, 255, 255, 0.10) !important;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.07) !important;
+}
+
+/* Avoid double horizontal padding inside StitchLayout <main> on mobile */
+@media (max-width: 639px) {
+  html.theme-stitch .alumnex-notifications-page {
+    padding-left: 0;
+    padding-right: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

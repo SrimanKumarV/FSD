@@ -82,4 +82,67 @@ describe('Notifications Page Activity Intelligence Category', () => {
     fireEvent.click(screen.getByText('Streak at Risk'));
     expect(mockNavigate).toHaveBeenCalledWith('/activity');
   });
+
+  test('renders skeleton loading state when isLoading is true and list is empty', () => {
+    mockUseNotifications.mockReturnValue({
+      notifications: [],
+      unreadCount: 0,
+      isLoading: true,
+      markAsRead: jest.fn(),
+      markAllAsRead: jest.fn(),
+      formatNotificationTime: () => 'Just now',
+    });
+
+    render(
+      <MemoryRouter>
+        <Notifications />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByLabelText(/Loading notifications/i)).toBeInTheDocument();
+  });
+
+  test('shows contextual empty state for filtered tab and returns to All on button click', () => {
+    render(
+      <MemoryRouter>
+        <Notifications />
+      </MemoryRouter>
+    );
+
+    const systemTab = screen.getByRole('tab', { name: /^System/i });
+    fireEvent.click(systemTab);
+
+    expect(screen.getByText(/No System Notifications/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /View all notifications/i }));
+    expect(screen.getByRole('tab', { name: /^All/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Streak at Risk')).toBeInTheDocument();
+  });
+
+  test('caps tab count badges at 99+ for large notification counts', () => {
+    const many = Array.from({ length: 105 }, (_, i) => ({
+      _id: `m-${i}`,
+      type: 'message-received',
+      title: `Message ${i}`,
+      content: 'Body',
+      isRead: i > 10,
+      createdAt: new Date().toISOString(),
+    }));
+    mockUseNotifications.mockReturnValue({
+      notifications: many,
+      unreadCount: 11,
+      isLoading: false,
+      markAsRead: jest.fn(),
+      markAllAsRead: jest.fn(),
+      formatNotificationTime: () => 'Just now',
+    });
+
+    render(
+      <MemoryRouter>
+        <Notifications />
+      </MemoryRouter>
+    );
+
+    const badges = screen.getAllByText('99+');
+    expect(badges.length).toBeGreaterThanOrEqual(2);
+  });
 });

@@ -32,7 +32,7 @@ function renderInline(text, keyPrefix, { onInternalLinkClick } = {}) {
       nodes.push(
         <code
           key={key}
-          className="px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700/80 text-indigo-700 dark:text-indigo-200 text-[0.85em] font-mono break-words"
+          className="px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700/80 text-indigo-700 dark:text-indigo-200 text-[0.85em] font-mono break-words [overflow-wrap:anywhere]"
         >
           {token.slice(1, -1)}
         </code>
@@ -380,14 +380,14 @@ const SafeMessageRenderer = ({
       {blocks.map((block, idx) => {
         if (block.type === 'table') {
           return (
-            <div key={`tbl-${idx}`} className="my-2.5 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+            <div key={`tbl-${idx}`} className="my-2.5 max-w-full overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
               <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-xs">
                 <thead className="bg-slate-100/90 dark:bg-slate-800/90">
                   <tr>
                     {block.headers.map((header, hIdx) => (
                       <th
                         key={`th-${hIdx}`}
-                        className="px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                        className="px-2.5 py-1.5 sm:px-3 sm:py-2 font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
                         style={{ textAlign: block.alignments[hIdx] || 'left' }}
                       >
                         {renderInline(header, `th-${idx}-${hIdx}`, opts)}
@@ -401,7 +401,7 @@ const SafeMessageRenderer = ({
                       {block.headers.map((_, cIdx) => (
                         <td
                           key={`td-${cIdx}`}
-                          className="px-3 py-2 text-slate-700 dark:text-slate-300 align-top"
+                          className="px-2.5 py-1.5 sm:px-3 sm:py-2 text-slate-700 dark:text-slate-300 align-top"
                           style={{ textAlign: block.alignments[cIdx] || 'left' }}
                         >
                           {renderInline(row[cIdx] || '', `td-${idx}-${rIdx}-${cIdx}`, opts)}

@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
-import { Copy, Download, Check, ShieldAlert } from 'lucide-react';
+import { Copy, Download, Check, ShieldAlert, Share2 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { downloadTextFile, shareDownloadedFile } from '../../utils/fileDownload';
 
 const MfaRecoveryCodesDisplay = ({ codes = [], email = '', onDone, confirmLabel = 'I have saved these codes' }) => {
   const [copied, setCopied] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [lastSavedFile, setLastSavedFile] = useState(null);
 
   const formattedText = [
     'Alumnex Connect — Single-Use MFA Recovery Codes',
@@ -27,17 +30,40 @@ const MfaRecoveryCodesDisplay = ({ codes = [], email = '', onDone, confirmLabel 
     }
   };
 
-  const handleDownload = () => {
-    const blob = new Blob([formattedText], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'alumnex-connect-recovery-codes.txt';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success('Recovery codes downloaded');
+  const handleDownload = async () => {
+    if (isDownloading) return;
+    setIsDownloading(true);
+    try {
+      const result = await downloadTextFile({
+        content: formattedText,
+        filename: 'alumnex-connect-recovery-codes.txt',
+        mimeType: 'text/plain',
+        requiredExt: '.txt'
+      });
+      setLastSavedFile(result);
+      toast.success(
+        result.method === 'mediastore-downloads' || result.method === 'app-external-downloads'
+          ? `Saved to ${result.displayPath}`
+          : 'Recovery codes downloaded'
+      );
+    } catch (err) {
+      if (err?.code === 'DOWNLOAD_CANCELLED') {
+        toast('Download cancelled');
+      } else {
+        toast.error(err?.message || 'Could not download recovery codes.');
+      }
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  const handleShare = async () => {
+    if (!lastSavedFile) return;
+    try {
+      await shareDownloadedFile(lastSavedFile, formattedText);
+    } catch (err) {
+      toast.error(err?.message || 'Could not open share dialog.');
+    }
   };
 
   return (
@@ -75,11 +101,22 @@ const MfaRecoveryCodesDisplay = ({ codes = [], email = '', onDone, confirmLabel 
         <button
           type="button"
           onClick={handleDownload}
-          className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-sm font-semibold text-gray-800 dark:text-gray-100 transition-colors"
+          disabled={isDownloading}
+          className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-60 text-sm font-semibold text-gray-800 dark:text-gray-100 transition-colors"
         >
           <Download className="w-4 h-4" />
-          Download (.txt)
+          {isDownloading ? 'Saving...' : 'Download (.txt)'}
         </button>
+        {lastSavedFile?.canShare && (
+          <button
+            type="button"
+            onClick={handleShare}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-primary-300 dark:border-primary-700 bg-primary-50 dark:bg-primary-900/30 text-sm font-semibold text-primary-700 dark:text-primary-300 transition-colors"
+          >
+            <Share2 className="w-4 h-4" />
+            Share
+          </button>
+        )}
       </div>
 
       {onDone && (

@@ -128,7 +128,7 @@ const corsOptions = {
     }
   },
   credentials: true,
-  exposedHeaders: ['X-CSRF-Token', 'X-Correlation-ID']
+  exposedHeaders: ['X-CSRF-Token', 'X-Correlation-ID', 'Content-Disposition']
 };
 app.use(cors(corsOptions));
 app.use(require('./middleware/correlation'));

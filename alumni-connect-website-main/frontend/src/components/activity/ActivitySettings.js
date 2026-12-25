@@ -18,12 +18,20 @@ import {
   ExternalLink,
   ChevronRight,
   ChevronLeft,
-  Info
+  Info,
+  Share2,
+  FolderOpen
 } from 'lucide-react';
 import api from '../../utils/api';
 import toast from 'react-hot-toast';
 import { sendTestStreakNotification } from '../../utils/streakPushNotification';
 import { webPushManager } from '../../utils/webPushManager';
+import {
+  downloadJsonFile,
+  extractFilenameFromHeader,
+  openDownloadedFile,
+  shareDownloadedFile
+} from '../../utils/fileDownload';
 
 const POPULAR_TIMEZONES = [
   { region: 'India', tz: 'Asia/Kolkata', label: 'India Standard Time (IST, UTC+5:30)' },
@@ -55,6 +63,8 @@ const ActivitySettings = ({ initialPreferences, onPreferencesSaved, onDataReset,
   const [preferences, setPreferences] = useState(initialPreferences || {});
   const [isSaving, setIsSaving] = useState(false);
   const [isTogglingWebPush, setIsTogglingWebPush] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [lastExportResult, setLastExportResult] = useState(null);
   const [lastSavedTime, setLastSavedTime] = useState(null);
 
   // Timezone Detection & Modal State
@@ -270,20 +280,47 @@ const ActivitySettings = ({ initialPreferences, onPreferencesSaved, onDataReset,
     toast.success(`Timezone updated to ${pendingTz}`);
   };
 
-  // Export Activity Data
+  // Export Activity Data (cross-platform: browser Blob download + native Android Scoped Storage)
   const handleExportData = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
     try {
       const res = await api.get('/activity/export');
-      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(res.data, null, 2));
-      const downloadAnchor = document.createElement('a');
-      downloadAnchor.setAttribute('href', dataStr);
-      downloadAnchor.setAttribute('download', `alumnex-activity-export-${new Date().toISOString().slice(0, 10)}.json`);
-      document.body.appendChild(downloadAnchor);
-      downloadAnchor.click();
-      downloadAnchor.remove();
-      toast.success('Activity data exported successfully');
+      const headerFilename = extractFilenameFromHeader(res.headers?.['content-disposition']);
+      const filename = headerFilename || `alumnex-activity-export-${new Date().toISOString().slice(0, 10)}.json`;
+      const result = await downloadJsonFile(res.data, filename, { pretty: true });
+      setLastExportResult(result);
+      toast.success(
+        result.method === 'mediastore-downloads' || result.method === 'app-external-downloads'
+          ? `Saved to ${result.displayPath}`
+          : 'Activity data exported successfully'
+      );
     } catch (err) {
-      toast.error('Failed to export activity data');
+      if (err?.code === 'DOWNLOAD_CANCELLED') {
+        toast('Export cancelled');
+      } else {
+        toast.error(err?.message || 'Failed to export activity data');
+      }
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleOpenExport = async () => {
+    if (!lastExportResult) return;
+    try {
+      await openDownloadedFile(lastExportResult);
+    } catch (err) {
+      toast.error(err?.message || 'Could not open saved file. Try Share instead.');
+    }
+  };
+
+  const handleShareExport = async () => {
+    if (!lastExportResult) return;
+    try {
+      await shareDownloadedFile(lastExportResult);
+    } catch (err) {
+      toast.error(err?.message || 'Could not share exported file.');
     }
   };
 
@@ -815,19 +852,55 @@ const ActivitySettings = ({ initialPreferences, onPreferencesSaved, onDataReset,
                 </div>
 
                 {/* Export Data */}
-                <div className="p-4 rounded-2xl bg-white/40 dark:bg-white/[0.02] border border-gray-200/60 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-bold text-gray-900 dark:text-white">Export Activity Data</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">Download a JSON archive of all your activity records, goals, and history.</p>
+                <div className="p-4 rounded-2xl bg-white/40 dark:bg-white/[0.02] border border-gray-200/60 dark:border-gray-800 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-gray-900 dark:text-white">Export Activity Data</p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">Download a UTF-8 JSON archive of all your activity records, goals, and history.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleExportData}
+                      disabled={isExporting}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-60 text-gray-800 dark:text-gray-200 text-xs font-bold transition-all shadow-sm flex-shrink-0"
+                    >
+                      {isExporting ? (
+                        <RefreshCw className="w-4 h-4 text-indigo-500 animate-spin" />
+                      ) : (
+                        <Download className="w-4 h-4 text-indigo-500" />
+                      )}
+                      <span>{isExporting ? 'Exporting...' : 'Download JSON'}</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleExportData}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 text-xs font-bold transition-all shadow-sm flex-shrink-0"
-                  >
-                    <Download className="w-4 h-4 text-indigo-500" />
-                    <span>Download JSON</span>
-                  </button>
+                  {lastExportResult && (lastExportResult.canOpen || lastExportResult.canShare) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-200/60 dark:border-gray-800 text-xs">
+                      <span className="text-emerald-600 dark:text-emerald-400 font-medium truncate">
+                        Saved: {lastExportResult.displayPath}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {lastExportResult.canOpen && (
+                          <button
+                            type="button"
+                            onClick={handleOpenExport}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-semibold hover:bg-indigo-500/20"
+                          >
+                            <FolderOpen className="w-3.5 h-3.5" />
+                            Open
+                          </button>
+                        )}
+                        {lastExportResult.canShare && (
+                          <button
+                            type="button"
+                            onClick={handleShareExport}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold hover:bg-emerald-500/20"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            Share
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Clear History Only */}

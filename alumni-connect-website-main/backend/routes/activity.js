@@ -543,6 +543,10 @@ router.get('/export', protect, async (req, res) => {
       ActivityRecord.find({ userId: req.user._id }).sort({ date: -1 }).lean(),
       ReminderPreference.findOne({ userId: req.user._id }).lean()
     ]);
+    const exportFilename = `alumnex-activity-export-${new Date().toISOString().slice(0, 10)}.json`;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${exportFilename}"`);
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       exportedAt: new Date().toISOString(),
       user: req.user.email,

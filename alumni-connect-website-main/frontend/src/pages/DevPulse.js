@@ -290,21 +290,21 @@ const PlatformSummaryCard = ({ platformKey, label, icon: Icon, color, value, sub
     <motion.div
       whileHover={{ y: -4, scale: 1.02 }}
       onClick={onClick}
-      className="cursor-pointer bg-white dark:bg-slate-800/40 rounded-3xl p-5 border border-gray-200 dark:border-slate-700/50 hover:border-slate-500/50 transition-all relative overflow-hidden group"
+      className="cursor-pointer h-full min-w-0 flex flex-col justify-between bg-white dark:bg-slate-800/40 rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-gray-200 dark:border-slate-700/50 hover:border-slate-500/50 transition-all relative overflow-hidden group"
     >
-      <div className="absolute top-0 right-0 w-24 h-24 rounded-full blur-2xl opacity-20 group-hover:opacity-40 transition-opacity" style={{ background: color }}></div>
-      <div className="flex items-start justify-between mb-4">
-        <div className="w-10 h-10 rounded-xl flex items-center justify-center border" style={{ background: `${color}15`, borderColor: `${color}30` }}>
-          <Icon className="w-5 h-5" style={{ color }} />
+      <div className="absolute top-0 right-0 w-20 sm:w-24 h-20 sm:h-24 rounded-full blur-2xl opacity-20 group-hover:opacity-40 transition-opacity" style={{ background: color }}></div>
+      <div className="flex items-start justify-between gap-1.5 mb-3 sm:mb-4">
+        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center border flex-shrink-0" style={{ background: `${color}15`, borderColor: `${color}30` }}>
+          <Icon className="w-4 h-4 sm:w-5 sm:h-5" style={{ color }} />
         </div>
-        <div className="relative z-10 flex items-center">
-          {hasError && <AlertCircle className="w-4 h-4 text-red-400" title="Sync Failed" />}
-          {!isLinked && !hasError && <span className="text-[10px] uppercase font-bold tracking-wider text-gray-500 dark:text-slate-500">Not Linked</span>}
+        <div className="relative z-10 flex items-center min-w-0">
+          {hasError && <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" title="Sync Failed" />}
+          {!isLinked && !hasError && <span className="text-[10px] uppercase font-bold tracking-wider text-gray-500 dark:text-slate-500 text-right leading-tight">Not Linked</span>}
         </div>
       </div>
-      <div className="relative z-10">
-        <h3 className="text-2xl font-black text-gray-900 dark:text-white mb-0.5">{value ?? '—'}</h3>
-        <p className="text-[11px] font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">{subtitle || label}</p>
+      <div className="relative z-10 min-w-0">
+        <h3 className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white mb-0.5 tabular-nums truncate">{value ?? '—'}</h3>
+        <p className="text-[10.5px] sm:text-[11px] font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider leading-snug break-words">{subtitle || label}</p>
       </div>
     </motion.div>
   );
@@ -471,7 +471,7 @@ const DevPulse = () => {
         return (
           <div className="space-y-6">
             {/* Platform Summary Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 items-stretch">
               <PlatformSummaryCard 
                 platformKey="github" label="GitHub" icon={GitCommit} color="#475569"
                 value={stats?.github?.publicRepos ?? '—'} subtitle="Public Repos"
@@ -635,7 +635,7 @@ const DevPulse = () => {
             <PlatformHeader label="GitHub" username={uname} icon={(props) => <PlatformIcon platform="github" {...props} />} color="#e2e8f0" url={url} />
 
             {/* Top Metrics Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-5 border border-gray-200 dark:border-slate-700/50 flex flex-col justify-center">
                 <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{g.totalContributions?.toLocaleString() || '—'}</h3>
                 <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Total Contributions</p>
@@ -808,7 +808,7 @@ const DevPulse = () => {
             <PlatformHeader label="LeetCode" username={uname} icon={(props) => <PlatformIcon platform="leetcode" {...props} />} color="#f59e0b" url={url} />
 
             {/* Top Metrics Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 sm:gap-4">
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-5 border border-gray-200 dark:border-slate-700/50 flex flex-col justify-center">
                 <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{totalDsa}</h3>
                 <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Questions Solved</p>
@@ -1230,7 +1230,7 @@ const DevPulse = () => {
               </div>
             </div>
             
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-6">
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50 flex items-center justify-between">
                 <div>
                   <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{cc.problemsSolved ?? 0}</h3>
@@ -1383,7 +1383,7 @@ const DevPulse = () => {
           <div className="space-y-6">
             <PlatformHeader label="Duolingo" username={uname} icon={(props) => <PlatformIcon platform="duolingo" {...props} />} color="#58CC02" url={url} />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
               <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-5 border border-gray-200 dark:border-slate-700/50 flex flex-col justify-center">
                 <h3 className="text-3xl font-black text-gray-900 dark:text-white mb-1">{duo.totalXp?.toLocaleString() || '—'}</h3>
                 <p className="text-xs font-semibold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Total XP</p>

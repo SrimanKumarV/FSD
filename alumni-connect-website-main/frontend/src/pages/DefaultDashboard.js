@@ -193,26 +193,28 @@ const DefaultDashboard = () => {
       <TodayScheduleWidget />
 
       {/* 3. Stats Grid: Mentorship, Jobs, Events, Forum */}
-      <StaggerGrid className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <StaggerGrid className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-6 items-stretch">
         {(stats || []).map((stat) => {
           const Icon = iconMap[stat.iconName] || Info;
           return (
-            <StaggerItem key={stat.name}>
+            <StaggerItem key={stat.name} className="h-full min-w-0">
               <motion.div
                 whileHover={{ y: -4, scale: 1.015 }}
                 transition={{ duration: 0.2 }}
-                className="glass-card alumnex-interactive-card rounded-2xl p-6 relative overflow-hidden group border border-white/5 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.12)]"
+                className="glass-card alumnex-interactive-card h-full rounded-2xl p-3.5 sm:p-5 lg:p-6 relative overflow-hidden group border border-white/5 dark:border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.12)] flex flex-col justify-between"
               >
-                <div className="alumnex-ambient-orb absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-indigo-500/20 to-transparent dark:from-indigo-500/10 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-500"></div>
-                <div className="relative z-10 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-[#94a3b8]">{stat.name}</p>
-                    <p className="text-4xl font-extrabold text-gray-900 dark:text-white mt-1">
+                <div className="alumnex-ambient-orb absolute top-0 right-0 w-24 sm:w-32 h-24 sm:h-32 bg-gradient-to-br from-indigo-500/20 to-transparent dark:from-indigo-500/10 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2 group-hover:scale-150 transition-transform duration-500"></div>
+                <div className="relative z-10 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 min-w-0 h-full">
+                  <div className="min-w-0">
+                    <p className="text-[12px] sm:text-sm leading-snug font-medium text-slate-600 dark:text-[#94a3b8] break-words">
+                      {stat.name}
+                    </p>
+                    <p className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-gray-900 dark:text-white mt-0.5 sm:mt-1 tabular-nums leading-tight">
                       {typeof stat.value === 'number' ? <AnimatedCounter value={stat.value} /> : stat.value}
                     </p>
                   </div>
-                  <div className="p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-500/20 shadow-inner">
-                    <Icon className="w-7 h-7 text-indigo-600 dark:text-indigo-400" />
+                  <div className="w-fit p-2.5 sm:p-3.5 lg:p-4 rounded-xl sm:rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-500/20 shadow-inner flex-shrink-0">
+                    <Icon className="w-5 h-5 sm:w-6 sm:h-6 lg:w-7 lg:h-7 text-indigo-600 dark:text-indigo-400" />
                   </div>
                 </div>
               </motion.div>

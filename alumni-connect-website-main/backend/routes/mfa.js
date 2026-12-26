@@ -11,6 +11,9 @@ const {
   mfaEnrollLimiter,
   mfaRecoveryLimiter
 } = require('../middleware/rateLimiters');
+const { createDatabaseReadyMiddleware } = require('../middleware/dbReady');
+
+router.use(createDatabaseReadyMiddleware(User));
 
 const setTokenCookie = (res, token) => {
   res.cookie('token', token, {

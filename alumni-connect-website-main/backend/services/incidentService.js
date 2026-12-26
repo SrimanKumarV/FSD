@@ -256,9 +256,26 @@ class IncidentService {
       return this._integrationHealthCache.value;
     }
 
-    const activeIncidents = await AdminIncident.find({
-      status: { $in: ['open', 'acknowledged', 'investigating'] }
-    }).sort({ severity: -1, lastSeen: -1 }).lean();
+    if (!forceRefresh && this._integrationHealthInFlight) {
+      return this._integrationHealthInFlight;
+    }
+
+    const computeHealth = async () => {
+      const mongoose = require('mongoose');
+      const { isDatabaseOperationalForRequest } = require('../middleware/dbReady');
+      let activeIncidents = [];
+      let dbConnected = isDatabaseOperationalForRequest(AdminIncident);
+
+      if (dbConnected) {
+        activeIncidents = await AdminIncident.find({
+          status: { $in: ['open', 'acknowledged', 'investigating'] }
+        }).sort({ severity: -1, lastSeen: -1 }).lean();
+      } else if (mongoose.connection?.readyState === 1) {
+        dbConnected = true;
+        activeIncidents = await AdminIncident.find({
+          status: { $in: ['open', 'acknowledged', 'investigating'] }
+        }).sort({ severity: -1, lastSeen: -1 }).lean();
+      }
 
     const getProviderStatus = (providerName) => {
       const providerIncidents = activeIncidents.filter(i => i.provider === providerName);
@@ -415,13 +432,25 @@ class IncidentService {
             ? livekitBaseStatus.issues
             : (webrtcReadiness.livekit.lastError ? [{ title: webrtcReadiness.livekit.lastError }] : [])
         }
-      }
+      },
+      databaseReady: dbConnected
     };
 
-    if (process.env.NODE_ENV !== 'test') {
-      this._integrationHealthCache = { value: health, ts: Date.now() };
+      if (process.env.NODE_ENV !== 'test') {
+        this._integrationHealthCache = { value: health, ts: Date.now() };
+      }
+      return health;
+    };
+
+    const promise = computeHealth().finally(() => {
+      if (this._integrationHealthInFlight === promise) {
+        this._integrationHealthInFlight = null;
+      }
+    });
+    if (!forceRefresh) {
+      this._integrationHealthInFlight = promise;
     }
-    return health;
+    return promise;
   }
 
   /**

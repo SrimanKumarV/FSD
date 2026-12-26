@@ -396,7 +396,17 @@ function classifyError(error, context = {}) {
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   // 5. DATABASE / REDIS INFRASTRUCTURE
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  if (fullErrorString.includes('mongoservererror') || fullErrorString.includes('mongooseerror') || fullErrorString.includes('redis') || fullErrorString.includes('econnrefused')) {
+  if (
+    fullErrorString.includes('mongoservererror') ||
+    fullErrorString.includes('mongoserverselectionerror') ||
+    fullErrorString.includes('mongooseserverselectionerror') ||
+    fullErrorString.includes('mongonetworkerror') ||
+    fullErrorString.includes('mongooseerror') ||
+    fullErrorString.includes('buffering timed out') ||
+    fullErrorString.includes('topology is closed') ||
+    fullErrorString.includes('redis') ||
+    fullErrorString.includes('econnrefused')
+  ) {
     result.provider = fullErrorString.includes('redis') ? 'redis' : 'mongodb';
     result.internalCode = fullErrorString.includes('redis') ? 'REDIS_CONNECTION_FAILURE' : 'DATABASE_TEMPORARILY_UNAVAILABLE';
     result.category = CATEGORIES.TEMPORARY_SERVICE_FAILURE;

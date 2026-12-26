@@ -27,8 +27,14 @@ function validateEnv() {
 
   // 2. MONGODB_URI
   const mongoUri = process.env.MONGODB_URI?.trim();
+  const isValidMongoScheme = /^mongodb(?:\+srv)?:\/\/.+/i.test(mongoUri || '');
+  const isLocalMongo = /^mongodb:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?:[:/]|$)/i.test(mongoUri || '');
   if (!mongoUri && isProduction) {
     errors.push('CRITICAL: MONGODB_URI must be configured in production (cannot fallback to localhost).');
+  } else if (mongoUri && !isValidMongoScheme) {
+    errors.push('CRITICAL: MONGODB_URI has an invalid scheme (expected mongodb:// or mongodb+srv://).');
+  } else if (isProduction && isLocalMongo && process.env.ALLOW_LOCAL_MONGO_IN_PROD !== 'true') {
+    errors.push('CRITICAL: MONGODB_URI cannot point to localhost in production.');
   }
 
   // 3. ENCRYPTION_KEY

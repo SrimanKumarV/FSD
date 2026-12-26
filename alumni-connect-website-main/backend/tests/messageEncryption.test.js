@@ -69,7 +69,7 @@ describe('Chat Message Encryption & Legacy Key Compatibility', () => {
 
   it('validateEnv MUST NOT overwrite process.env.ENCRYPTION_KEY with a random per-boot value', () => {
     process.env.NODE_ENV = 'production';
-    process.env.MONGODB_URI = 'mongodb://127.0.0.1:27017/test';
+    process.env.MONGODB_URI = 'mongodb+srv://cluster0.mongodb.net/test';
     delete process.env.ENCRYPTION_KEY;
     delete process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY;
 

@@ -1,4 +1,5 @@
 import api, { mobileTokenStore } from '../utils/api';
+import { getUserSafeErrorMessage } from '../utils/userSafeError';
 import toast from 'react-hot-toast';
 
 export const AUTH_ACTIONS = {
@@ -14,11 +15,31 @@ export const AUTH_ACTIONS = {
   SET_LOADING: 'SET_LOADING'
 };
 
+export function formatAuthErrorMessage(error, fallback = 'Login failed') {
+  const status = error?.response?.status;
+  const code = error?.response?.data?.code;
+  const rawMessage = String(error?.response?.data?.message || '');
+
+  if (
+    status === 503 ||
+    code === 'DB_UNAVAILABLE' ||
+    /buffering timed out|server selection|topology is closed|mongonetwork/i.test(rawMessage)
+  ) {
+    return 'Service is temporarily unavailable while connecting to the database. Your data is safe—please try again in a moment.';
+  }
+
+  if (!error?.response || status >= 500 || status === 502 || status === 504) {
+    return getUserSafeErrorMessage(error, 'Unable to reach the authentication service right now. Please try again in a moment.');
+  }
+
+  return rawMessage || fallback;
+}
+
 export const useAuthActions = (dispatch) => {
   const login = async (email, password) => {
     try {
       dispatch({ type: AUTH_ACTIONS.LOGIN_START });
-      const response = await api.post('/auth/login', { email, password });
+      const response = await api.post('/auth/login', { email, password }, { timeout: 15000 });
       const { user, token, requires2FA, availableMethods, methodSent, message } = response.data;
       
       if (requires2FA) {
@@ -56,7 +77,7 @@ export const useAuthActions = (dispatch) => {
       if (isCsrf) {
         // Silently retry login once with refreshed CSRF credentials
         try {
-          const retryRes = await api.post('/auth/login', { email, password });
+          const retryRes = await api.post('/auth/login', { email, password }, { timeout: 15000 });
           const { user, token, requires2FA, availableMethods, methodSent, message } = retryRes.data;
 
           if (requires2FA) {
@@ -89,18 +110,26 @@ export const useAuthActions = (dispatch) => {
         }
       }
 
-      const message = finalError.response?.data?.message || 'Login failed';
+      const message = formatAuthErrorMessage(finalError, 'Login failed');
       const requiresVerification = finalError.response?.data?.requiresVerification;
       dispatch({ type: AUTH_ACTIONS.LOGIN_FAILURE, payload: message });
-      if (!requiresVerification) toast.error(message);
-      return { success: false, error: message, requiresVerification, email: finalError.response?.data?.email || email };
+      if (!requiresVerification && !finalError._userNotified) {
+        toast.error(message);
+      }
+      return {
+        success: false,
+        error: message,
+        code: finalError.response?.data?.code || null,
+        requiresVerification,
+        email: finalError.response?.data?.email || email
+      };
     }
   };
 
   const loginWithGoogle = async (credential) => {
     try {
       dispatch({ type: AUTH_ACTIONS.LOGIN_START });
-      const response = await api.post('/auth/google', { credential });
+      const response = await api.post('/auth/google', { credential }, { timeout: 15000 });
       const { user, token, isNewUser, requiresRoleSelection, tempToken, requires2FA, availableMethods, methodSent, message } = response.data;
       
       if (requiresRoleSelection) {
@@ -131,9 +160,9 @@ export const useAuthActions = (dispatch) => {
       toast.success(message || 'Google Login successful!');
       return { success: true, isNewUser };
     } catch (error) {
-      const message = error.response?.data?.message || 'Google Login failed';
+      const message = formatAuthErrorMessage(error, 'Google Login failed');
       dispatch({ type: AUTH_ACTIONS.LOGIN_FAILURE, payload: message });
-      toast.error(message);
+      if (!error._userNotified) toast.error(message);
       return { success: false, error: message };
     }
   };
@@ -141,7 +170,7 @@ export const useAuthActions = (dispatch) => {
   const loginWithGithub = async (code) => {
     try {
       dispatch({ type: AUTH_ACTIONS.LOGIN_START });
-      const response = await api.post('/auth/github', { code, clientId: process.env.REACT_APP_GITHUB_CLIENT_ID });
+      const response = await api.post('/auth/github', { code, clientId: process.env.REACT_APP_GITHUB_CLIENT_ID }, { timeout: 15000 });
       const { user, token, isNewUser, requiresRoleSelection, tempToken, requires2FA, availableMethods, methodSent, message } = response.data;
       
       if (requiresRoleSelection) {
@@ -172,9 +201,9 @@ export const useAuthActions = (dispatch) => {
       toast.success(message || 'GitHub Login successful!');
       return { success: true, isNewUser };
     } catch (error) {
-      const message = error.response?.data?.message || 'GitHub Login failed';
+      const message = formatAuthErrorMessage(error, 'GitHub Login failed');
       dispatch({ type: AUTH_ACTIONS.LOGIN_FAILURE, payload: message });
-      toast.error(message);
+      if (!error._userNotified) toast.error(message);
       return { success: false, error: message };
     }
   };
@@ -182,16 +211,16 @@ export const useAuthActions = (dispatch) => {
   const completeOAuthLogin = async (tempToken, role, additionalData = {}) => {
     try {
       dispatch({ type: AUTH_ACTIONS.LOGIN_START });
-      const response = await api.post('/auth/oauth-complete', { tempToken, role, ...additionalData });
+      const response = await api.post('/auth/oauth-complete', { tempToken, role, ...additionalData }, { timeout: 15000 });
       const { user, token, message } = response.data;
       
       dispatch({ type: AUTH_ACTIONS.LOGIN_SUCCESS, payload: { user, token } });
       toast.success(message || 'Login successful!');
       return { success: true };
     } catch (error) {
-      const message = error.response?.data?.message || 'Failed to complete registration';
+      const message = formatAuthErrorMessage(error, 'Failed to complete registration');
       dispatch({ type: AUTH_ACTIONS.LOGIN_FAILURE, payload: message });
-      toast.error(message);
+      if (!error._userNotified) toast.error(message);
       return { success: false, error: message };
     }
   };

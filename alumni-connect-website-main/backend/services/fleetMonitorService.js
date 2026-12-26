@@ -8,9 +8,9 @@ const { getWebRtcReadiness } = require('../routes/calls');
 const MAX_HISTORY_POINTS = 20;
 const PROBE_TIMEOUT_MS = 5500;
 const FLEET_CACHE_TTL_MS = Math.max(15000, Number(process.env.FLEET_CACHE_TTL_MS || 60000));
-const STALE_THRESHOLD_MS = 180000; // Mark cached snapshots stale after 3 minutes
-const DB_STATS_CACHE_TTL_MS = 120000; // 2 minutes for db.stats() & counts
-const EXT_SUBPROBE_CACHE_TTL_MS = 600000; // 10 minutes for Cloudinary, Brevo & Remotive external pings
+const STALE_THRESHOLD_MS = Math.max(FLEET_CACHE_TTL_MS * 2, Number(process.env.FLEET_STALE_THRESHOLD_MS || 180000));
+const DB_STATS_CACHE_TTL_MS = Math.max(60000, Number(process.env.DB_STATS_CACHE_TTL_MS || 300000)); // 5 minutes for db.stats()
+const EXT_SUBPROBE_CACHE_TTL_MS = Math.max(120000, Number(process.env.EXT_SUBPROBE_CACHE_TTL_MS || 600000)); // 10 minutes for external pings
 
 let cachedFleetResult = null;
 let cachedFleetAt = 0;
@@ -665,29 +665,49 @@ async function runFreshFleetProbe({ currentHost = null, protocol = 'https', forc
   const redisHealthyCount = redisNodes.filter(r => r.status === 'healthy').length;
   const redisFallbackCount = redisNodes.filter(r => r.mode === 'memory-fallback').length;
 
-  // Compute honest category counts across core services
-  const serviceStatuses = [
-    backendsDown === backends.length ? 'down' : (backendsDown > 0 || backendsDegraded > 0 ? 'degraded' : 'healthy'),
-    externals?.mongodb?.status || 'unknown',
-    localRedis?.status || 'unknown',
-    sharedCoordRedis?.status || 'unknown',
-    externals?.brevo?.status || 'unknown',
-    externals?.firebase?.status || 'unknown',
-    externals?.cloudinary?.status || 'unknown',
-    externals?.aiProviders?.status || 'unknown',
-    externals?.livekitSfu?.status || 'unknown',
-    externals?.webrtcTurn?.status || 'unknown'
-  ];
+  const singleInstanceMode = process.env.SINGLE_INSTANCE_MODE === 'true';
 
-  const operationalCount = serviceStatuses.filter(s => s === 'healthy').length;
-  const warningCount = serviceStatuses.filter(s => s === 'degraded' || s === 'unconfigured').length;
-  const criticalCount = serviceStatuses.filter(s => s === 'down' || s === 'failing').length;
-  const unknownCount = serviceStatuses.filter(s => s === 'unknown').length;
+  function classifyService(status, { optional = false } = {}) {
+    const s = String(status || 'unknown').toLowerCase();
+    if (s === 'healthy' || s === 'operational') return 'operational';
+    if (s === 'unconfigured') return 'unconfigured';
+    if (s === 'unknown') return 'unknown';
+    if (s === 'stale') return 'stale';
+    if (s === 'degraded' || s === 'warning') return optional ? 'warning' : 'degraded';
+    if (s === 'down' || s === 'failing' || s === 'critical') return optional ? 'warning' : 'critical';
+    return 'unknown';
+  }
+
+  const classifications = {
+    backends: classifyService(backendsDown === backends.length ? 'down' : (backendsDown > 0 || backendsDegraded > 0 ? 'degraded' : 'healthy')),
+    mongodb: classifyService(externals?.mongodb?.status),
+    redis: classifyService(localRedis?.status, { optional: singleInstanceMode || localRedis?.mode === 'memory-fallback' }),
+    coordinationRedis: classifyService(sharedCoordRedis?.status, { optional: singleInstanceMode || !sharedCoordRedis?.sharedConfigured }),
+    brevo: classifyService(externals?.brevo?.status, { optional: true }),
+    firebase: classifyService(externals?.firebase?.status, { optional: true }),
+    cloudinary: classifyService(externals?.cloudinary?.status, { optional: true }),
+    aiProviders: classifyService(externals?.aiProviders?.status, { optional: true }),
+    livekitSfu: classifyService(externals?.livekitSfu?.status, { optional: true }),
+    webrtcTurn: classifyService(externals?.webrtcTurn?.status, { optional: true })
+  };
+
+  const classificationList = Object.values(classifications);
+  const operationalCount = classificationList.filter(c => c === 'operational').length;
+  const warningCount = classificationList.filter(c => c === 'warning' || c === 'unconfigured' || c === 'degraded').length;
+  const criticalCount = classificationList.filter(c => c === 'critical').length;
+  const unknownCount = classificationList.filter(c => c === 'unknown').length;
 
   let overallStatus = 'operational';
-  if (backendsHealthy === 0 || frontendResult.status === 'down' || externals?.mongodb?.status === 'down') {
+  if (backendsHealthy === 0 || externals?.mongodb?.status === 'down' || classifications.mongodb === 'critical') {
     overallStatus = 'critical_outage';
-  } else if (backendsDown > 0 || backendsDegraded > 0 || localRedis?.status === 'failing' || redisFallbackCount > 0 || criticalCount > 0) {
+  } else if (
+    backendsDown > 0 ||
+    backendsDegraded > 0 ||
+    frontendResult.status === 'down' ||
+    classifications.redis === 'critical' ||
+    classifications.coordinationRedis === 'critical' ||
+    classifications.coordinationRedis === 'degraded'
+  ) {
     overallStatus = 'degraded';
   }
 
@@ -699,6 +719,8 @@ async function runFreshFleetProbe({ currentHost = null, protocol = 'https', forc
     lastSuccessfulCheck: lastSuccessfulCheckAt,
     stale: false,
     cacheAgeSeconds: 0,
+    singleInstanceMode,
+    classifications,
     summary: {
       overallStatus,
       backendsHealthy,
@@ -746,6 +768,19 @@ async function getFleetHealth({ currentHost = null, protocol = 'https', forceRef
       cachedFleetResult = res;
       cachedFleetAt = Date.now();
       return res;
+    })
+    .catch((err) => {
+      if (cachedFleetResult) {
+        const ageMs = Date.now() - cachedFleetAt;
+        return {
+          ...cachedFleetResult,
+          cacheAgeSeconds: Math.round(ageMs / 1000),
+          stale: true,
+          staleReason: err?.message || 'Fresh probe failed',
+          fromCache: true
+        };
+      }
+      throw err;
     })
     .finally(() => {
       inFlightFleetPromise = null;

@@ -126,6 +126,7 @@ describe('Google Calendar Integration Tests', () => {
         status: 'confirmed'
       };
 
+      await GoogleCalendarEvent.init();
       await GoogleCalendarEvent.create(eventData);
 
       // Attempting to insert duplicate should fail unique index constraint

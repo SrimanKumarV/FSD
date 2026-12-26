@@ -12,7 +12,9 @@ const Notification = require('../models/Notification');
 const sendEmail = require('../utils/sendEmail');
 
 const ADMIN_CACHE_TTL_MS = Math.max(5000, Number(process.env.ADMIN_STATS_CACHE_TTL_MS || 30000));
+const MAX_ADMIN_QUERY_CONCURRENCY = Math.max(1, Math.min(5, Number(process.env.MAX_ADMIN_QUERY_CONCURRENCY || 3)));
 const adminStatsCache = new Map();
+const inFlightAdminQueries = new Map();
 
 function getAdminCached(key, req) {
   if (process.env.NODE_ENV === 'test' || req?.query?.fresh === '1') return null;
@@ -33,6 +35,35 @@ function setAdminCached(key, value) {
   adminStatsCache.set(key, { value, expiresAt: Date.now() + ADMIN_CACHE_TTL_MS });
 }
 
+async function runBounded(taskFns, concurrency = MAX_ADMIN_QUERY_CONCURRENCY) {
+  const results = new Array(taskFns.length);
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < taskFns.length) {
+      const idx = cursor++;
+      results[idx] = await taskFns[idx]();
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(concurrency, taskFns.length) }, () => worker());
+  await Promise.all(workers);
+  return results;
+}
+
+async function coalesceAdminQuery(key, req, factory) {
+  if (req?.query?.fresh !== '1' && inFlightAdminQueries.has(key)) {
+    return inFlightAdminQueries.get(key);
+  }
+  const promise = Promise.resolve()
+    .then(factory)
+    .finally(() => {
+      inFlightAdminQueries.delete(key);
+    });
+  inFlightAdminQueries.set(key, promise);
+  return promise;
+}
+
 // @desc    Get admin dashboard statistics
 // @route   GET /api/admin/dashboard
 // @access  Private (Admin only)
@@ -41,53 +72,9 @@ router.get('/dashboard', [protect, admin], async (req, res) => {
     const cached = getAdminCached('admin:dashboard', req);
     if (cached) return res.json(cached);
 
-    const nowDate = new Date();
-    const [
-      totalUsers,
-      totalAlumni,
-      totalStudents,
-      pendingApprovals,
-      totalJobs,
-      activeJobs,
-      totalEvents,
-      upcomingEvents,
-      totalForumPosts,
-      totalContests,
-      activeContests,
-      recentUsers,
-      recentJobs,
-      recentEvents
-    ] = await Promise.all([
-      User.countDocuments(),
-      User.countDocuments({ role: 'alumni' }),
-      User.countDocuments({ role: 'student' }),
-      User.countDocuments({ isApproved: false, role: 'alumni' }),
-      Job.countDocuments(),
-      Job.countDocuments({ status: 'active' }),
-      Event.countDocuments(),
-      Event.countDocuments({ status: 'published', startDate: { $gt: nowDate } }),
-      ForumPost.countDocuments(),
-      Contest.countDocuments(),
-      Contest.countDocuments({ status: 'ongoing' }),
-      User.find()
-        .sort({ createdAt: -1 })
-        .limit(5)
-        .select('name email role createdAt isApproved')
-        .lean(),
-      Job.find()
-        .sort({ createdAt: -1 })
-        .limit(5)
-        .select('title company status createdAt')
-        .lean(),
-      Event.find()
-        .sort({ createdAt: -1 })
-        .limit(5)
-        .select('title eventType status startDate')
-        .lean()
-    ]);
-
-    const payload = {
-      stats: {
+    const payload = await coalesceAdminQuery('admin:dashboard', req, async () => {
+      const nowDate = new Date();
+      const [
         totalUsers,
         totalAlumni,
         totalStudents,
@@ -98,16 +85,64 @@ router.get('/dashboard', [protect, admin], async (req, res) => {
         upcomingEvents,
         totalForumPosts,
         totalContests,
-        activeContests
-      },
-      recentActivities: {
-        users: recentUsers,
-        jobs: recentJobs,
-        events: recentEvents
-      }
-    };
+        activeContests,
+        recentUsers,
+        recentJobs,
+        recentEvents
+      ] = await runBounded([
+        () => User.countDocuments(),
+        () => User.countDocuments({ role: 'alumni' }),
+        () => User.countDocuments({ role: 'student' }),
+        () => User.countDocuments({ isApproved: false, role: 'alumni' }),
+        () => Job.countDocuments(),
+        () => Job.countDocuments({ status: 'active' }),
+        () => Event.countDocuments(),
+        () => Event.countDocuments({ status: 'published', startDate: { $gt: nowDate } }),
+        () => ForumPost.countDocuments(),
+        () => Contest.countDocuments(),
+        () => Contest.countDocuments({ status: 'ongoing' }),
+        () => User.find()
+          .sort({ createdAt: -1 })
+          .limit(5)
+          .select('name email role createdAt isApproved')
+          .lean(),
+        () => Job.find()
+          .sort({ createdAt: -1 })
+          .limit(5)
+          .select('title company status createdAt')
+          .lean(),
+        () => Event.find()
+          .sort({ createdAt: -1 })
+          .limit(5)
+          .select('title eventType status startDate')
+          .lean()
+      ]);
 
-    setAdminCached('admin:dashboard', payload);
+      const built = {
+        stats: {
+          totalUsers,
+          totalAlumni,
+          totalStudents,
+          pendingApprovals,
+          totalJobs,
+          activeJobs,
+          totalEvents,
+          upcomingEvents,
+          totalForumPosts,
+          totalContests,
+          activeContests
+        },
+        recentActivities: {
+          users: recentUsers,
+          jobs: recentJobs,
+          events: recentEvents
+        }
+      };
+
+      setAdminCached('admin:dashboard', built);
+      return built;
+    });
+
     res.json(payload);
   } catch (error) {
     console.error('Error fetching admin dashboard:', error);
@@ -601,98 +636,102 @@ router.get('/analytics', [protect, admin], async (req, res) => {
     const cacheKey = `admin:analytics:${period}`;
     const cached = getAdminCached(cacheKey, req);
     if (cached) return res.json(cached);
-    
-    let startDate;
-    switch (period) {
-      case '7_days':
-        startDate = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-        break;
-      case '30_days':
-        startDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-        break;
-      case '90_days':
-        startDate = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-        break;
-      case '1_year':
-        startDate = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
-        break;
-      default:
-        startDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    }
 
-    // Calculate real user growth series (cumulative for last 4 weeks)
-    const now = Date.now();
-    const oneWeek = 7 * 24 * 60 * 60 * 1000;
-    
-    const week1Date = new Date(now - 3 * oneWeek);
-    const week2Date = new Date(now - 2 * oneWeek);
-    const week3Date = new Date(now - 1 * oneWeek);
-    const week4Date = new Date(now);
+    const payload = await coalesceAdminQuery(cacheKey, req, async () => {
+      let startDate;
+      switch (period) {
+        case '7_days':
+          startDate = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+          break;
+        case '30_days':
+          startDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+          break;
+        case '90_days':
+          startDate = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+          break;
+        case '1_year':
+          startDate = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
+          break;
+        default:
+          startDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      }
 
-    const Mentorship = require('../models/Mentorship');
-    const Message = require('../models/Message');
+      // Calculate real user growth series (cumulative for last 4 weeks)
+      const now = Date.now();
+      const oneWeek = 7 * 24 * 60 * 60 * 1000;
 
-    const [
-      week1Users,
-      week2Users,
-      week3Users,
-      week4Users,
-      newUsersCount,
-      activeUsersCount,
-      jobsCount,
-      eventsCount,
-      postsCount,
-      contestsCount,
-      connectionsAgg,
-      totalMentorships,
-      totalMessages
-    ] = await Promise.all([
-      User.countDocuments({ createdAt: { $lte: week1Date } }),
-      User.countDocuments({ createdAt: { $lte: week2Date } }),
-      User.countDocuments({ createdAt: { $lte: week3Date } }),
-      User.countDocuments({ createdAt: { $lte: week4Date } }),
-      User.countDocuments({ createdAt: { $gte: startDate } }),
-      User.countDocuments({ lastActive: { $gte: startDate } }),
-      Job.countDocuments({ createdAt: { $gte: startDate } }),
-      Event.countDocuments({ createdAt: { $gte: startDate } }),
-      ForumPost.countDocuments({ createdAt: { $gte: startDate } }),
-      Contest.countDocuments({ createdAt: { $gte: startDate } }),
-      User.aggregate([
-        { $group: { _id: null, total: { $sum: { $cond: [{ $isArray: '$connections' }, { $size: '$connections' }, 0] } } } }
-      ]).then(result => result[0]?.total || 0),
-      Mentorship.countDocuments(),
-      Message.countDocuments()
-    ]);
+      const week1Date = new Date(now - 3 * oneWeek);
+      const week2Date = new Date(now - 2 * oneWeek);
+      const week3Date = new Date(now - 1 * oneWeek);
+      const week4Date = new Date(now);
 
-    const userGrowthSeries = [
-      { name: 'Week 1', Users: week1Users },
-      { name: 'Week 2', Users: week2Users },
-      { name: 'Week 3', Users: week3Users },
-      { name: 'Week 4', Users: week4Users }
-    ];
+      const Mentorship = require('../models/Mentorship');
+      const Message = require('../models/Message');
 
-    const analytics = {
-      userGrowth: {
-        total: week4Users,
-        new: newUsersCount,
-        active: activeUsersCount
-      },
-      contentGrowth: {
-        jobs: jobsCount,
-        events: eventsCount,
-        posts: postsCount,
-        contests: contestsCount
-      },
-      engagement: {
-        totalConnections: connectionsAgg,
+      const [
+        week1Users,
+        week2Users,
+        week3Users,
+        week4Users,
+        newUsersCount,
+        activeUsersCount,
+        jobsCount,
+        eventsCount,
+        postsCount,
+        contestsCount,
+        connectionsAgg,
         totalMentorships,
         totalMessages
-      },
-      userGrowthSeries
-    };
+      ] = await runBounded([
+        () => User.countDocuments({ createdAt: { $lte: week1Date } }),
+        () => User.countDocuments({ createdAt: { $lte: week2Date } }),
+        () => User.countDocuments({ createdAt: { $lte: week3Date } }),
+        () => User.countDocuments({ createdAt: { $lte: week4Date } }),
+        () => User.countDocuments({ createdAt: { $gte: startDate } }),
+        () => User.countDocuments({ lastActive: { $gte: startDate } }),
+        () => Job.countDocuments({ createdAt: { $gte: startDate } }),
+        () => Event.countDocuments({ createdAt: { $gte: startDate } }),
+        () => ForumPost.countDocuments({ createdAt: { $gte: startDate } }),
+        () => Contest.countDocuments({ createdAt: { $gte: startDate } }),
+        () => User.aggregate([
+          { $group: { _id: null, total: { $sum: { $cond: [{ $isArray: '$connections' }, { $size: '$connections' }, 0] } } } }
+        ]).then(result => result[0]?.total || 0),
+        () => Mentorship.countDocuments(),
+        () => Message.countDocuments()
+      ]);
 
-    const payload = { analytics };
-    setAdminCached(cacheKey, payload);
+      const userGrowthSeries = [
+        { name: 'Week 1', Users: week1Users },
+        { name: 'Week 2', Users: week2Users },
+        { name: 'Week 3', Users: week3Users },
+        { name: 'Week 4', Users: week4Users }
+      ];
+
+      const analytics = {
+        userGrowth: {
+          total: week4Users,
+          new: newUsersCount,
+          active: activeUsersCount
+        },
+        contentGrowth: {
+          jobs: jobsCount,
+          events: eventsCount,
+          posts: postsCount,
+          contests: contestsCount
+        },
+        engagement: {
+          totalConnections: connectionsAgg,
+          totalMentorships,
+          totalMessages
+        },
+        userGrowthSeries
+      };
+
+      const built = { analytics };
+      setAdminCached(cacheKey, built);
+      return built;
+    });
+
     res.json(payload);
   } catch (error) {
     console.error('Error fetching analytics:', error);

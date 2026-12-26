@@ -162,63 +162,56 @@ app.use(require('./middleware/csrf'));
 app.use(mongoSanitize());
 app.use(hpp());
 
-// Database connection
-// Uses the MONGODB_URI from your .env or Render environment variables
+const { connectMongo, getDbDiagnostics, isDbReady } = require('./config/db');
+
+async function runPostConnectStartupHooks() {
+  // Firebase Admin Diagnostics (Section 44)
+  const firebaseAdmin = require('./services/firebaseAdmin');
+  firebaseAdmin.logDiagnostics();
+
+  // Database Cleanup: Purge legacy fake fcm_dev_* tokens (Section 48)
+  try {
+    const NotificationDevice = require('./models/NotificationDevice');
+    const cleaned = await NotificationDevice.deleteMany({
+      platform: 'android',
+      pushToken: { $regex: /^fcm_dev_/ }
+    });
+    if (cleaned.deletedCount > 0) {
+      console.log(`[NotificationDevice] Database cleanup: Removed ${cleaned.deletedCount} legacy mock token(s).`);
+    }
+  } catch (cleanErr) {
+    console.warn('[NotificationDevice] Startup cleanup note:', cleanErr.message);
+  }
+
+  // Google Calendar Configuration & Encryption Key Startup Validation (Step 20)
+  try {
+    const encryptionKey = process.env.ENCRYPTION_KEY || process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY;
+    if (!encryptionKey) {
+      console.warn('[Startup] [GoogleCalendar] Warning: Neither ENCRYPTION_KEY nor GOOGLE_CALENDAR_ENCRYPTION_KEY is configured. Dedicated encryption requires a secure 32-byte secret.');
+    } else {
+      console.log('[Startup] [GoogleCalendar] Token encryption engine validated.');
+    }
+
+    const rawCalClientId = (process.env.GOOGLE_CALENDAR_CLIENT_ID || process.env.GOOGLE_CLIENT_ID || '').trim();
+    const rawCalSecret = (process.env.GOOGLE_CALENDAR_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET || '').trim();
+    if (rawCalClientId && rawCalSecret) {
+      const calMask = rawCalClientId.length > 25
+        ? `${rawCalClientId.substring(0, 8)}...${rawCalClientId.substring(rawCalClientId.length - 20)}`
+        : 'configured';
+      console.log(`[Startup] [GoogleCalendar] OAuth client loaded: ${calMask}`);
+    } else {
+      console.warn('[Startup] [GoogleCalendar] Note: Google Calendar OAuth client credentials are not fully set.');
+    }
+  } catch (calInitErr) {
+    console.warn('[Startup] [GoogleCalendar] Init note:', calInitErr.message);
+  }
+}
 
 if (process.env.NODE_ENV !== 'test') {
-  mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/alumnex-connect', {
-    family: 4, // Force IPv4
-    maxPoolSize: Math.max(5, Number(process.env.MONGO_MAX_POOL_SIZE || 10)),
-    minPoolSize: 1,
-    serverSelectionTimeoutMS: 5000,
-    socketTimeoutMS: 20000,
-    maxIdleTimeMS: 60000
-  })
-    .then(async () => {
-      console.log('Connected to MongoDB');
-
-      // Firebase Admin Diagnostics (Section 44)
-      const firebaseAdmin = require('./services/firebaseAdmin');
-      firebaseAdmin.logDiagnostics();
-
-      // Database Cleanup: Purge legacy fake fcm_dev_* tokens (Section 48)
-      try {
-        const NotificationDevice = require('./models/NotificationDevice');
-        const cleaned = await NotificationDevice.deleteMany({
-          platform: 'android',
-          pushToken: { $regex: /^fcm_dev_/ }
-        });
-        if (cleaned.deletedCount > 0) {
-          console.log(`[NotificationDevice] Database cleanup: Removed ${cleaned.deletedCount} legacy mock token(s).`);
-        }
-      } catch (cleanErr) {
-        console.warn('[NotificationDevice] Startup cleanup note:', cleanErr.message);
-      }
-
-      // Google Calendar Configuration & Encryption Key Startup Validation (Step 20)
-      try {
-        const encryptionKey = process.env.ENCRYPTION_KEY || process.env.GOOGLE_CALENDAR_ENCRYPTION_KEY;
-        if (!encryptionKey) {
-          console.warn('[Startup] [GoogleCalendar] Warning: Neither ENCRYPTION_KEY nor GOOGLE_CALENDAR_ENCRYPTION_KEY is configured. Dedicated encryption requires a secure 32-byte secret.');
-        } else {
-          console.log('[Startup] [GoogleCalendar] Token encryption engine validated.');
-        }
-
-        const rawCalClientId = (process.env.GOOGLE_CALENDAR_CLIENT_ID || process.env.GOOGLE_CLIENT_ID || '').trim();
-        const rawCalSecret = (process.env.GOOGLE_CALENDAR_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET || '').trim();
-        if (rawCalClientId && rawCalSecret) {
-          const calMask = rawCalClientId.length > 25 
-            ? `${rawCalClientId.substring(0, 8)}...${rawCalClientId.substring(rawCalClientId.length - 20)}` 
-            : 'configured';
-          console.log(`[Startup] [GoogleCalendar] OAuth client loaded: ${calMask}`);
-        } else {
-          console.warn('[Startup] [GoogleCalendar] Note: Google Calendar OAuth client credentials are not fully set.');
-        }
-      } catch (calInitErr) {
-        console.warn('[Startup] [GoogleCalendar] Init note:', calInitErr.message);
-      }
-    })
-    .catch(err => console.error('MongoDB connection error:', err));
+  connectMongo({ onConnected: runPostConnectStartupHooks })
+    .catch((err) => {
+      console.error('MongoDB startup connection warning (automatic reconnect scheduled):', err.message);
+    });
 }
 
 // --- API ROUTES ---
@@ -303,29 +296,71 @@ async function getHealthDependencies(fresh = false) {
   return run;
 }
 
+function buildLivenessPayload() {
+  const mem = process.memoryUsage();
+  const os = require('os');
+  return {
+    status: 'ok',
+    mode: 'liveness',
+    service: 'alumnex-backend',
+    instance: process.env.RENDER_SERVICE_NAME || process.env.RENDER_EXTERNAL_URL || os.hostname(),
+    uptimeSeconds: Math.round(process.uptime()),
+    nodeVersion: process.version,
+    memory: {
+      rssMb: Math.round(mem.rss / (1024 * 1024)),
+      heapUsedMb: Math.round(mem.heapUsed / (1024 * 1024)),
+      heapTotalMb: Math.round(mem.heapTotal / (1024 * 1024))
+    },
+    timestamp: new Date().toISOString()
+  };
+}
+
+// Level 1: Process Liveness (must ALWAYS succeed when Node is alive, even during Mongo outages)
+app.get('/api/health/live', (req, res) => {
+  return res.status(200).json(buildLivenessPayload());
+});
+
+// Level 2: Service Readiness (verifies MongoDB is connected and ready for database-dependent requests)
+app.get('/api/health/ready', (req, res) => {
+  const dbDiag = getDbDiagnostics();
+  const ready = isDbReady();
+  const os = require('os');
+
+  if (!ready) {
+    res.set('Retry-After', '5');
+  }
+
+  return res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    ready,
+    mode: 'readiness',
+    service: 'alumnex-backend',
+    instance: process.env.RENDER_SERVICE_NAME || process.env.RENDER_EXTERNAL_URL || os.hostname(),
+    uptimeSeconds: Math.round(process.uptime()),
+    dependencies: {
+      mongodb: {
+        status: ready ? 'operational' : (dbDiag.readyState === 2 ? 'degraded' : 'critical'),
+        ...dbDiag
+      }
+    },
+    timestamp: new Date().toISOString()
+  });
+});
+
 app.get('/api/health', async (req, res) => {
   const mongoState = mongoose.connection.readyState;
   const mongoHealthy = mongoState === 1;
+  const dbDiag = getDbDiagnostics();
   const mem = process.memoryUsage();
   const os = require('os');
   const isLivenessOnly = req.query.mode === 'live' || req.query.mode === 'liveness';
 
   if (isLivenessOnly) {
-    return res.status(mongoHealthy ? 200 : 503).json({
-      status: mongoHealthy ? 'ok' : 'degraded',
-      mode: 'liveness',
-      service: 'alumnex-backend',
-      instance: process.env.RENDER_SERVICE_NAME || process.env.RENDER_EXTERNAL_URL || os.hostname(),
-      uptimeSeconds: Math.round(process.uptime()),
-      memory: {
-        rssMb: Math.round(mem.rss / (1024 * 1024)),
-        heapUsedMb: Math.round(mem.heapUsed / (1024 * 1024)),
-        heapTotalMb: Math.round(mem.heapTotal / (1024 * 1024))
-      },
+    return res.status(200).json({
+      ...buildLivenessPayload(),
       dependencies: {
         mongodb: { status: mongoHealthy ? 'healthy' : 'failing', readyState: mongoState }
-      },
-      timestamp: new Date().toISOString()
+      }
     });
   }
 
@@ -341,15 +376,26 @@ app.get('/api/health', async (req, res) => {
     coordStats?.writable !== false &&
     !coordStats?.permissionDenied
   );
+  const redisRequiredAndFailing = Boolean(
+    redisStats?.status === 'failing' && !singleInstanceMode
+  );
+  const coordRequiredAndFailing = Boolean(
+    coordStats?.sharedConfigured &&
+    !singleInstanceMode &&
+    (coordStats?.status === 'failing' || coordStats?.status === 'degraded' || coordStats?.permissionDenied || coordStats?.writable === false)
+  );
   const coordinationDegraded = !mongoHealthy
-    || redisStats?.status === 'failing'
-    || (coordStats?.sharedConfigured && (coordStats?.status === 'failing' || coordStats?.status === 'degraded' || coordStats?.permissionDenied || coordStats?.writable === false))
+    || redisRequiredAndFailing
+    || coordRequiredAndFailing
     || (process.env.NODE_ENV === 'production' && !singleInstanceMode && !multiInstanceCoordinated);
 
-  const overallStatus = coordinationDegraded ? 'degraded' : 'ok';
+  const overallStatus = !mongoHealthy
+    ? 'degraded'
+    : (coordinationDegraded ? 'degraded' : 'ok');
 
   res.status(200).json({
     status: overallStatus,
+    ready: mongoHealthy,
     coordinationStatus: singleInstanceMode ? 'single-instance' : (multiInstanceCoordinated ? 'healthy' : 'degraded'),
     service: 'alumnex-backend',
     instance: process.env.RENDER_SERVICE_NAME || process.env.RENDER_EXTERNAL_URL || os.hostname(),
@@ -365,7 +411,8 @@ app.get('/api/health', async (req, res) => {
     dependencies: {
       mongodb: {
         status: mongoHealthy ? 'healthy' : 'failing',
-        readyState: mongoState
+        classification: mongoHealthy ? 'operational' : (dbDiag.readyState === 2 ? 'degraded' : 'critical'),
+        ...dbDiag
       },
       redis: redisStats,
       coordinationRedis: coordStats,

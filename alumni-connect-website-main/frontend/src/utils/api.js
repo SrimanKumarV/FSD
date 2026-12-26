@@ -407,7 +407,33 @@ api.interceptors.response.use(
 
     // ── Client-Side Failover Logic ──
     // Triggers on network drop, timeout, or 502/503/504 Bad Gateway / Service Suspended
-    if (isServerUnavailable(error) && !originalRequest._retryFailover) {
+    // NEVER auto-retry non-idempotent auth/MFA POST endpoints or shared DB_UNAVAILABLE 503s
+    const reqUrlLower = String(originalRequest.url || '').toLowerCase();
+    const reqMethod = String(originalRequest.method || 'get').toLowerCase();
+    const isMutatingAuthRequest = reqMethod !== 'get' && reqMethod !== 'head' && reqMethod !== 'options' && (
+      reqUrlLower.includes('/auth/login') ||
+      reqUrlLower.includes('/auth/register') ||
+      reqUrlLower.includes('/auth/google') ||
+      reqUrlLower.includes('/auth/github') ||
+      reqUrlLower.includes('/auth/oauth-complete') ||
+      reqUrlLower.includes('/auth/refresh') ||
+      reqUrlLower.includes('/auth/forgot-password') ||
+      reqUrlLower.includes('/auth/verify-reset-otp') ||
+      reqUrlLower.includes('/auth/reset-password') ||
+      reqUrlLower.includes('/auth/verify-email') ||
+      reqUrlLower.includes('/auth/resend-verification') ||
+      reqUrlLower.includes('/auth/send-2fa') ||
+      reqUrlLower.includes('/auth/verify-2fa') ||
+      reqUrlLower.includes('/mfa/')
+    );
+    const isSharedDbUnavailable = error.response?.data?.code === 'DB_UNAVAILABLE';
+
+    if (
+      isServerUnavailable(error) &&
+      !originalRequest._retryFailover &&
+      !isMutatingAuthRequest &&
+      !isSharedDbUnavailable
+    ) {
       originalRequest._retryFailover = true;
       const currentFailedUrl = originalRequest.baseURL || activeBackendUrls[0];
       const nextUrl = triggerFailover(currentFailedUrl);
@@ -515,12 +541,16 @@ api.interceptors.response.use(
       console.warn('Access denied:', error.response.data?.message);
     }
 
-    // ── Network / Server unavailable (After failovers have been exhausted) ──
+    // ── Network / Server unavailable (After failovers have been exhausted or non-retryable 503) ──
     if (isServerUnavailable(error)) {
-      console.warn('All backend servers currently unavailable:', error.message);
+      console.warn('Backend unavailable:', error.message);
       error._userNotified = true;
       if (!originalRequest._toastShown) {
-        toast.error('Network error. Servers are currently unreachable.', { id: 'api-network-error' });
+        const isServiceBusy = error.response?.status === 503 || error.response?.data?.code === 'DB_UNAVAILABLE';
+        const msg = isServiceBusy
+          ? (error.response?.data?.message || 'Service is temporarily unavailable while connecting. Your data is safe. Please try again in a moment.')
+          : 'Network error. Servers are currently unreachable.';
+        toast.error(msg, { id: isServiceBusy ? 'api-service-unavailable' : 'api-network-error' });
         originalRequest._toastShown = true;
       }
     } else if (error.response?.status >= 500) {

@@ -294,10 +294,13 @@ const Login = () => {
     register,
     handleSubmit,
     formState: { errors },
-    setError
+    setError,
+    clearErrors
   } = useForm();
 
   const onSubmit = async (data) => {
+    if (isLoading) return;
+    clearErrors('root');
     setIsLoading(true);
 
     try {
@@ -319,7 +322,7 @@ const Login = () => {
         type: 'manual',
         message: 'An unexpected error occurred. Please try again.'
       });
-      } finally {
+    } finally {
       setIsLoading(false);
     }
   };

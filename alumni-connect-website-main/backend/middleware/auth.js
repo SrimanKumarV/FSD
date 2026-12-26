@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const UserSession = require('../models/UserSession');
+const { isDatabaseOperationalForRequest, isDatabaseError, sendDatabaseUnavailable } = require('./dbReady');
 
 const SESSION_TOUCH_THROTTLE_MS = Math.max(30000, Number(process.env.SESSION_TOUCH_THROTTLE_MS || 3 * 60 * 1000));
 const sessionTouchCache = new Map();
@@ -29,6 +30,9 @@ const protect = async (req, res, next) => {
       const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
       if (isRestrictedToken(decoded)) {
         return res.status(401).json({ message: 'Restricted token cannot access protected resources', code: 'INVALID_TOKEN_TYPE' });
+      }
+      if (!isDatabaseOperationalForRequest(User)) {
+        return sendDatabaseUnavailable(res, 5);
       }
       const user = await User.findById(decoded.id).select('-password');
 
@@ -80,6 +84,9 @@ const protect = async (req, res, next) => {
       user.updateLastActive().catch(() => { });
       return next();
     } catch (err) {
+      if (isDatabaseError(err)) {
+        return sendDatabaseUnavailable(res, 5);
+      }
       lastError = err;
     }
   }

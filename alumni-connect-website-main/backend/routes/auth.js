@@ -5,6 +5,8 @@ const jwt = require('jsonwebtoken');
 const axios = require('axios');
 const { body, validationResult } = require('express-validator');
 const { protect } = require('../middleware/auth');
+const User = require('../models/User');
+const { createDatabaseReadyMiddleware, isDatabaseError, sendDatabaseUnavailable } = require('../middleware/dbReady');
 const authService = require('../services/authService');
 const {
   loginLimiter,
@@ -13,6 +15,8 @@ const {
   otpVerifyLimiter,
   passwordResetLimiter
 } = require('../middleware/rateLimiters');
+
+const requireAuthDbReady = createDatabaseReadyMiddleware(User);
 
 const setTokenCookie = (res, token) => {
   res.cookie('token', token, {
@@ -40,7 +44,7 @@ const setChallengeCookie = (res, result) => {
 
 const getTrustedDeviceCookie = (req) => req.cookies?.alumnex_trusted_device || null;
 
-router.post('/google', async (req, res) => {
+router.post('/google', requireAuthDbReady, async (req, res) => {
   try {
     const { credential } = req.body;
     const result = await authService.processGoogleLogin(credential, {
@@ -60,12 +64,13 @@ router.post('/google', async (req, res) => {
     setTokenCookie(res, result.token);
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Google auth error:', error);
     res.status(error.status || 401).json({ message: error.message || 'Invalid Google token' });
   }
 });
 
-router.post('/github', async (req, res) => {
+router.post('/github', requireAuthDbReady, async (req, res) => {
   try {
     const { code, clientId } = req.body;
     if (!code) {
@@ -89,12 +94,13 @@ router.post('/github', async (req, res) => {
     setTokenCookie(res, result.token);
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('GitHub auth error:', error);
     res.status(error.status || 401).json({ message: error.message || 'Invalid GitHub authentication' });
   }
 });
 
-router.post('/oauth-complete', [
+router.post('/oauth-complete', requireAuthDbReady, [
   body('tempToken', 'Token is required').exists(),
   body('role', 'Role must be student or alumni').isIn(['student', 'alumni']),
   body('country').optional().trim(),
@@ -112,12 +118,13 @@ router.post('/oauth-complete', [
     setTokenCookie(res, result.token);
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('OAuth complete error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }
 });
 
-router.post('/register', registerLimiter, [
+router.post('/register', requireAuthDbReady, registerLimiter, [
   body('name', 'Name is required').notEmpty().trim().isLength({ min: 2, max: 50 }),
   body('email', 'Please include a valid email').isEmail().normalizeEmail(),
   body('password', 'Password must be at least 6 characters').isLength({ min: 6 }),
@@ -148,12 +155,13 @@ router.post('/register', registerLimiter, [
     const result = await authService.register(req.body);
     res.status(201).json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Registration error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error during registration' });
   }
 });
 
-router.post('/login', loginLimiter, [
+router.post('/login', requireAuthDbReady, loginLimiter, [
   body('email', 'Please include a valid email').isEmail().normalizeEmail(),
   body('password', 'Password is required').exists()
 ], async (req, res) => {
@@ -166,7 +174,7 @@ router.post('/login', loginLimiter, [
       req,
       trustedDeviceToken: getTrustedDeviceCookie(req)
     });
-
+    
     if (result.requires2FA) {
       setChallengeCookie(res, result);
       return res.json({ success: true, ...result });
@@ -177,6 +185,9 @@ router.post('/login', loginLimiter, [
   } catch (error) {
     if (error.requiresVerification) {
       return res.status(error.status || 403).json(error);
+    }
+    if (isDatabaseError(error)) {
+      return sendDatabaseUnavailable(res, 5);
     }
     console.error('Login error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error during login' });
@@ -194,7 +205,7 @@ router.get('/me', protect, async (req, res) => {
   }
 });
 
-router.post('/refresh', async (req, res) => {
+router.post('/refresh', requireAuthDbReady, async (req, res) => {
   try {
     let token = req.body?.token;
     if (!token && req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
@@ -207,6 +218,7 @@ router.post('/refresh', async (req, res) => {
     setTokenCookie(res, newToken);
     res.json({ success: true, token: newToken, user });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Token refresh error:', error.message || error);
     res.status(error.status || 401).json({ message: error.message || 'Session expired', code: 'REFRESH_FAILED' });
   }
@@ -225,12 +237,13 @@ router.post('/change-password', [
     const result = await authService.changePassword(req.user._id, currentPassword, newPassword, { req });
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Change password error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }
 });
 
-router.post('/forgot-password', passwordResetLimiter, [
+router.post('/forgot-password', requireAuthDbReady, passwordResetLimiter, [
   body('email', 'Please include a valid email').isEmail().normalizeEmail()
 ], async (req, res) => {
   try {
@@ -241,12 +254,13 @@ router.post('/forgot-password', passwordResetLimiter, [
     const result = await authService.forgotPassword(email, { req });
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Forgot password error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }
 });
 
-router.post('/verify-reset-otp', otpVerifyLimiter, [
+router.post('/verify-reset-otp', requireAuthDbReady, otpVerifyLimiter, [
   body('email', 'Valid email is required').isEmail().normalizeEmail(),
   body('otp', 'OTP is required').isLength({ min: 6, max: 6 })
 ], async (req, res) => {
@@ -258,12 +272,13 @@ router.post('/verify-reset-otp', otpVerifyLimiter, [
     const result = await authService.verifyResetOtp(email, otp);
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Verify reset OTP error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }
 });
 
-router.post('/reset-password', otpVerifyLimiter, [
+router.post('/reset-password', requireAuthDbReady, otpVerifyLimiter, [
   body('email', 'Valid email is required').isEmail().normalizeEmail(),
   body('otp', 'OTP is required').exists(),
   body('newPassword', 'New password must be at least 6 characters').isLength({ min: 6 }),
@@ -277,6 +292,7 @@ router.post('/reset-password', otpVerifyLimiter, [
     const result = await authService.resetPassword(email, otp, newPassword, confirmPassword, { req });
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Reset password error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }
@@ -290,11 +306,10 @@ router.post('/logout', async (req, res) => {
     const cookieToken = req.cookies?.token || null;
     const token = headerToken || cookieToken;
 
-    if (token) {
+    if (token && require('../config/db').isDbReady()) {
       try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-        const User = require('../models/User');
-        await User.updateOne({ _id: decoded.id }, { $set: { lastActive: new Date() } });
+        await User.updateOne({ _id: decoded.id }, { $set: { lastActive: new Date() } }).catch(() => {});
         if (decoded.sid) {
           const mfaService = require('../services/mfaService');
           await mfaService.revokeSessionById(decoded.id, decoded.sid).catch(() => {});
@@ -319,7 +334,7 @@ router.post('/logout', async (req, res) => {
   }
 });
 
-router.post('/verify-email', otpVerifyLimiter, [
+router.post('/verify-email', requireAuthDbReady, otpVerifyLimiter, [
   body('email', 'Valid email is required').isEmail().normalizeEmail(),
   body('otp', 'OTP is required').exists()
 ], async (req, res) => {
@@ -333,12 +348,13 @@ router.post('/verify-email', otpVerifyLimiter, [
     setTokenCookie(res, result.token);
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Email verification error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }
 });
 
-router.post('/resend-verification', otpSendLimiter, [
+router.post('/resend-verification', requireAuthDbReady, otpSendLimiter, [
   body('email', 'Valid email is required').isEmail().normalizeEmail()
 ], async (req, res) => {
   try {
@@ -349,12 +365,13 @@ router.post('/resend-verification', otpSendLimiter, [
     const result = await authService.resendVerification(email);
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Resend verification error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }
 });
 
-router.post('/send-2fa', otpSendLimiter, [
+router.post('/send-2fa', requireAuthDbReady, otpSendLimiter, [
   body('email', 'Valid email is required').isEmail().normalizeEmail(),
   body('method', 'Method must be email or sms').isIn(['email', 'sms'])
 ], async (req, res) => {
@@ -367,12 +384,13 @@ router.post('/send-2fa', otpSendLimiter, [
     const result = await authService.send2FA(email, method, preAuthChallenge);
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Send 2FA error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }
 });
 
-router.post('/verify-2fa', otpVerifyLimiter, [
+router.post('/verify-2fa', requireAuthDbReady, otpVerifyLimiter, [
   body('email', 'Valid email is required').isEmail().normalizeEmail(),
   body('otp', 'OTP is required').exists()
 ], async (req, res) => {
@@ -389,6 +407,7 @@ router.post('/verify-2fa', otpVerifyLimiter, [
     setTokenCookie(res, result.token);
     res.json({ success: true, ...result });
   } catch (error) {
+    if (isDatabaseError(error)) return sendDatabaseUnavailable(res, 5);
     console.error('Verify 2FA error:', error);
     res.status(error.status || 500).json({ message: error.message || 'Server error' });
   }

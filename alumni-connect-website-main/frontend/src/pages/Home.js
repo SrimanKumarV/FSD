@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import NetworkBackground from '../components/NetworkBackground';
+const NetworkBackground = React.lazy(() => import('../components/NetworkBackground'));
 import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { 
@@ -136,7 +136,9 @@ const Home = () => {
 
       {/* Hero Section */}
       <section className="relative overflow-hidden min-h-screen flex items-center justify-center pt-20 pb-32 mt-[-4rem]">
-        <NetworkBackground />
+        <Suspense fallback={null}>
+          <NetworkBackground />
+        </Suspense>
         <div className="absolute top-0 right-0 w-96 h-96 bg-gradient-to-br from-primary-400/20 to-transparent dark:from-primary-500/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
         <div className="absolute bottom-0 left-0 w-96 h-96 bg-gradient-to-tr from-alumni-400/20 to-transparent dark:from-alumni-500/10 rounded-full blur-3xl translate-y-1/2 -translate-x-1/2"></div>
         

@@ -170,10 +170,19 @@ function DashboardSkeleton() {
 
 export const SystemHealthAdminTab = () => {
   const queryClient = useQueryClient();
-  const [pollIntervalMs, setPollIntervalMs] = useState(30000);
+  const [pollIntervalMs, setPollIntervalMs] = useState(0);
+  const [isPageHidden, setIsPageHidden] = useState(() => typeof document !== 'undefined' ? Boolean(document.hidden) : false);
   const [expandedService, setExpandedService] = useState(null);
   const [severityFilter, setSeverityFilter] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
+
+  React.useEffect(() => {
+    const onVisChange = () => setIsPageHidden(Boolean(document.hidden));
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => document.removeEventListener('visibilitychange', onVisChange);
+  }, []);
+
+  const effectivePollMs = pollIntervalMs && !isPageHidden ? pollIntervalMs : false;
 
   const {
     data: fleetData,
@@ -186,9 +195,9 @@ export const SystemHealthAdminTab = () => {
     ['admin-fleet-health'],
     () => api.get('/admin/fleet-health').then((res) => res.data),
     {
-      refetchInterval: pollIntervalMs || false,
+      refetchInterval: effectivePollMs,
       retry: 1,
-      staleTime: 10000
+      staleTime: 30000
     }
   );
 
@@ -200,9 +209,9 @@ export const SystemHealthAdminTab = () => {
     ['admin-communication-diagnostics'],
     () => api.get('/admin/communication-diagnostics').then((res) => res.data),
     {
-      refetchInterval: pollIntervalMs || false,
+      refetchInterval: effectivePollMs,
       retry: 1,
-      staleTime: 10000
+      staleTime: 30000
     }
   );
 
@@ -478,7 +487,6 @@ export const SystemHealthAdminTab = () => {
               className="min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200"
             >
               <option value={0}>Auto: Off</option>
-              <option value={15000}>Auto: 15s</option>
               <option value={30000}>Auto: 30s</option>
               <option value={60000}>Auto: 60s</option>
             </select>

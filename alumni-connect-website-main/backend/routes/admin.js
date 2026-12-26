@@ -11,49 +11,104 @@ const Contest = require('../models/Contest');
 const Notification = require('../models/Notification');
 const sendEmail = require('../utils/sendEmail');
 
+const ADMIN_CACHE_TTL_MS = Math.max(5000, Number(process.env.ADMIN_STATS_CACHE_TTL_MS || 30000));
+const adminStatsCache = new Map();
+
+function getAdminCached(key, req) {
+  if (process.env.NODE_ENV === 'test' || req?.query?.fresh === '1') return null;
+  const entry = adminStatsCache.get(key);
+  if (entry && entry.expiresAt > Date.now()) {
+    return entry.value;
+  }
+  if (entry) adminStatsCache.delete(key);
+  return null;
+}
+
+function setAdminCached(key, value) {
+  if (process.env.NODE_ENV === 'test') return;
+  if (adminStatsCache.size >= 20) {
+    const oldest = adminStatsCache.keys().next().value;
+    if (oldest !== undefined) adminStatsCache.delete(oldest);
+  }
+  adminStatsCache.set(key, { value, expiresAt: Date.now() + ADMIN_CACHE_TTL_MS });
+}
+
 // @desc    Get admin dashboard statistics
 // @route   GET /api/admin/dashboard
 // @access  Private (Admin only)
 router.get('/dashboard', [protect, admin], async (req, res) => {
   try {
-    const stats = {
-      totalUsers: await User.countDocuments(),
-      totalAlumni: await User.countDocuments({ role: 'alumni' }),
-      totalStudents: await User.countDocuments({ role: 'student' }),
-      pendingApprovals: await User.countDocuments({ isApproved: false, role: 'alumni' }),
-      totalJobs: await Job.countDocuments(),
-      activeJobs: await Job.countDocuments({ status: 'active' }),
-      totalEvents: await Event.countDocuments(),
-      upcomingEvents: await Event.countDocuments({ status: 'published', startDate: { $gt: new Date() } }),
-      totalForumPosts: await ForumPost.countDocuments(),
-      totalContests: await Contest.countDocuments(),
-      activeContests: await Contest.countDocuments({ status: 'ongoing' })
-    };
+    const cached = getAdminCached('admin:dashboard', req);
+    if (cached) return res.json(cached);
 
-    // Recent activities
-    const recentUsers = await User.find()
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .select('name email role createdAt isApproved');
+    const nowDate = new Date();
+    const [
+      totalUsers,
+      totalAlumni,
+      totalStudents,
+      pendingApprovals,
+      totalJobs,
+      activeJobs,
+      totalEvents,
+      upcomingEvents,
+      totalForumPosts,
+      totalContests,
+      activeContests,
+      recentUsers,
+      recentJobs,
+      recentEvents
+    ] = await Promise.all([
+      User.countDocuments(),
+      User.countDocuments({ role: 'alumni' }),
+      User.countDocuments({ role: 'student' }),
+      User.countDocuments({ isApproved: false, role: 'alumni' }),
+      Job.countDocuments(),
+      Job.countDocuments({ status: 'active' }),
+      Event.countDocuments(),
+      Event.countDocuments({ status: 'published', startDate: { $gt: nowDate } }),
+      ForumPost.countDocuments(),
+      Contest.countDocuments(),
+      Contest.countDocuments({ status: 'ongoing' }),
+      User.find()
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .select('name email role createdAt isApproved')
+        .lean(),
+      Job.find()
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .select('title company status createdAt')
+        .lean(),
+      Event.find()
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .select('title eventType status startDate')
+        .lean()
+    ]);
 
-    const recentJobs = await Job.find()
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .select('title company status createdAt');
-
-    const recentEvents = await Event.find()
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .select('title eventType status startDate');
-
-    res.json({
-      stats,
+    const payload = {
+      stats: {
+        totalUsers,
+        totalAlumni,
+        totalStudents,
+        pendingApprovals,
+        totalJobs,
+        activeJobs,
+        totalEvents,
+        upcomingEvents,
+        totalForumPosts,
+        totalContests,
+        activeContests
+      },
       recentActivities: {
         users: recentUsers,
         jobs: recentJobs,
         events: recentEvents
       }
-    });
+    };
+
+    setAdminCached('admin:dashboard', payload);
+    res.json(payload);
   } catch (error) {
     console.error('Error fetching admin dashboard:', error);
     res.status(500).json({ message: 'Server error' });
@@ -139,7 +194,7 @@ router.get('/users', [protect, admin], async (req, res) => {
     }
 
     const [users, total] = await Promise.all([
-      usersQuery,
+      usersQuery.lean(),
       User.countDocuments(query)
     ]);
 
@@ -543,6 +598,9 @@ router.put('/moderate/:type/:id', [protect, admin], [
 router.get('/analytics', [protect, admin], async (req, res) => {
   try {
     const { period = '30_days' } = req.query;
+    const cacheKey = `admin:analytics:${period}`;
+    const cached = getAdminCached(cacheKey, req);
+    if (cached) return res.json(cached);
     
     let startDate;
     switch (period) {
@@ -571,10 +629,40 @@ router.get('/analytics', [protect, admin], async (req, res) => {
     const week3Date = new Date(now - 1 * oneWeek);
     const week4Date = new Date(now);
 
-    const week1Users = await User.countDocuments({ createdAt: { $lte: week1Date } });
-    const week2Users = await User.countDocuments({ createdAt: { $lte: week2Date } });
-    const week3Users = await User.countDocuments({ createdAt: { $lte: week3Date } });
-    const week4Users = await User.countDocuments({ createdAt: { $lte: week4Date } });
+    const Mentorship = require('../models/Mentorship');
+    const Message = require('../models/Message');
+
+    const [
+      week1Users,
+      week2Users,
+      week3Users,
+      week4Users,
+      newUsersCount,
+      activeUsersCount,
+      jobsCount,
+      eventsCount,
+      postsCount,
+      contestsCount,
+      connectionsAgg,
+      totalMentorships,
+      totalMessages
+    ] = await Promise.all([
+      User.countDocuments({ createdAt: { $lte: week1Date } }),
+      User.countDocuments({ createdAt: { $lte: week2Date } }),
+      User.countDocuments({ createdAt: { $lte: week3Date } }),
+      User.countDocuments({ createdAt: { $lte: week4Date } }),
+      User.countDocuments({ createdAt: { $gte: startDate } }),
+      User.countDocuments({ lastActive: { $gte: startDate } }),
+      Job.countDocuments({ createdAt: { $gte: startDate } }),
+      Event.countDocuments({ createdAt: { $gte: startDate } }),
+      ForumPost.countDocuments({ createdAt: { $gte: startDate } }),
+      Contest.countDocuments({ createdAt: { $gte: startDate } }),
+      User.aggregate([
+        { $group: { _id: null, total: { $sum: { $cond: [{ $isArray: '$connections' }, { $size: '$connections' }, 0] } } } }
+      ]).then(result => result[0]?.total || 0),
+      Mentorship.countDocuments(),
+      Message.countDocuments()
+    ]);
 
     const userGrowthSeries = [
       { name: 'Week 1', Users: week1Users },
@@ -585,27 +673,27 @@ router.get('/analytics', [protect, admin], async (req, res) => {
 
     const analytics = {
       userGrowth: {
-        total: await User.countDocuments(),
-        new: await User.countDocuments({ createdAt: { $gte: startDate } }),
-        active: await User.countDocuments({ lastActive: { $gte: startDate } })
+        total: week4Users,
+        new: newUsersCount,
+        active: activeUsersCount
       },
       contentGrowth: {
-        jobs: await Job.countDocuments({ createdAt: { $gte: startDate } }),
-        events: await Event.countDocuments({ createdAt: { $gte: startDate } }),
-        posts: await ForumPost.countDocuments({ createdAt: { $gte: startDate } }),
-        contests: await Contest.countDocuments({ createdAt: { $gte: startDate } })
+        jobs: jobsCount,
+        events: eventsCount,
+        posts: postsCount,
+        contests: contestsCount
       },
       engagement: {
-        totalConnections: await User.aggregate([
-          { $group: { _id: null, total: { $sum: { $size: '$connections' } } } }
-        ]).then(result => result[0]?.total || 0),
-        totalMentorships: await require('../models/Mentorship').countDocuments(),
-        totalMessages: await require('../models/Message').countDocuments()
+        totalConnections: connectionsAgg,
+        totalMentorships,
+        totalMessages
       },
       userGrowthSeries
     };
 
-    res.json({ analytics });
+    const payload = { analytics };
+    setAdminCached(cacheKey, payload);
+    res.json(payload);
   } catch (error) {
     console.error('Error fetching analytics:', error);
     res.status(500).json({ message: 'Server error' });

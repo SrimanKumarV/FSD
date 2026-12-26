@@ -59,7 +59,7 @@ function createCoordinationManager(options = {}) {
   const fallbackCache = options.fallbackCache || cache;
   const skipAutoConnect = Boolean(options.skipAutoConnect ?? (process.env.NODE_ENV === 'test' && !options.url));
   const instanceId = String(options.instanceId || process.env.RENDER_INSTANCE_ID || process.env.RENDER_SERVICE_NAME || crypto.randomBytes(6).toString('hex'));
-  const presenceTtlSeconds = Math.max(15, Math.min(3600, Number(options.presenceTtlSeconds) || 120));
+  const presenceTtlSeconds = Math.max(15, Math.min(3600, Number(options.presenceTtlSeconds) || Number(process.env.PRESENCE_TTL_SECONDS) || 180));
 
   const sharedConfigured = Boolean(rawConfiguredUrl);
   const hasLocalRedis = Boolean(process.env.NODE_ENV === 'production' || process.env.REDIS_URL);
@@ -107,6 +107,7 @@ function createCoordinationManager(options = {}) {
   }
 
   let coordClient = null;
+  let ownsCoordClient = false;
   let pubClient = null;
   let subClient = null;
 
@@ -117,16 +118,35 @@ function createCoordinationManager(options = {}) {
       console.warn('[CoordinationRedis] WARNING: SOCKET_REDIS_URL uses a read-only (_ro) credential; pub/sub, presence writes, and distributed locks will fail with NOPERM. Use the standard read-write Upstash/Redis URL.');
     }
     try {
-      coordClient = options.injectedClient || createClient({
-        url: configuredUrl,
-        socket: {
-          reconnectStrategy: (retries) => {
-            state.reconnecting = true;
-            state.reconnectAttempts = retries + 1;
-            return Math.min(5000, Math.max(250, retries * 400));
-          }
-        }
-      });
+      const normalizedLocalCacheUrl = typeof process.env.REDIS_URL === 'string'
+        ? normalizeRedisUrl(process.env.REDIS_URL).url
+        : '';
+      const canReuseCacheClient = Boolean(
+        !options.injectedClient &&
+        !options.url &&
+        normalizedLocalCacheUrl &&
+        configuredUrl === normalizedLocalCacheUrl &&
+        fallbackCache?.client
+      );
+
+      coordClient = options.injectedClient || (canReuseCacheClient
+        ? fallbackCache.client
+        : createClient({
+            url: configuredUrl,
+            socket: {
+              reconnectStrategy: (retries) => {
+                state.reconnecting = true;
+                state.reconnectAttempts = retries + 1;
+                return Math.min(5000, Math.max(250, retries * 400));
+              }
+            }
+          }));
+      ownsCoordClient = !options.injectedClient && !canReuseCacheClient;
+
+      if (isClientReady(coordClient)) {
+        state.connected = true;
+        state.lastConnectedAt = new Date().toISOString();
+      }
 
       coordClient.on?.('connect', () => {
         state.reconnecting = false;
@@ -139,7 +159,7 @@ function createCoordinationManager(options = {}) {
         if (!parsedUrl.readOnlyUser) state.lastError = null;
         console.log('[CoordinationRedis] Shared coordination Redis ready');
         if (typeof flushLocalSessionsToRedis === 'function') {
-          flushLocalSessionsToRedis().catch(() => {});
+          flushLocalSessionsToRedis(true).catch(() => {});
         }
       });
       coordClient.on?.('reconnecting', () => {
@@ -159,7 +179,7 @@ function createCoordinationManager(options = {}) {
         console.warn('[CoordinationRedis] Client error:', state.lastError);
       });
 
-      if (!skipAutoConnect && typeof coordClient.connect === 'function' && !coordClient.isOpen && !coordClient.isReady) {
+      if (!skipAutoConnect && ownsCoordClient && typeof coordClient.connect === 'function' && !coordClient.isOpen && !coordClient.isReady) {
         coordClient.connect().catch((err) => {
           state.connected = false;
           state.lastError = err?.message || 'Initial coordination Redis connect failed';
@@ -168,6 +188,7 @@ function createCoordinationManager(options = {}) {
       }
     } catch (initErr) {
       coordClient = null;
+      ownsCoordClient = false;
       state.connected = false;
       state.lastError = 'Failed to initialize SOCKET_REDIS_URL client safely';
       console.warn('[CoordinationRedis] Client initialization error (safe fallback active):', initErr?.message || initErr);
@@ -390,15 +411,20 @@ function createCoordinationManager(options = {}) {
     return Array.from(byUser.values());
   }
 
-  async function flushLocalSessionsToRedis() {
+  async function flushLocalSessionsToRedis(force = true) {
     if (localSessions.size === 0) return { flushed: 0 };
     const client = getActiveRedisClient();
     if (!isClientReady(client) || typeof client.hSet !== 'function') {
       return { flushed: 0 };
     }
-    const expiresAtMs = Date.now() + presenceTtlSeconds * 1000;
+    const now = Date.now();
+    const expiresAtMs = now + presenceTtlSeconds * 1000;
+    const minRemainingMs = Math.floor((presenceTtlSeconds * 1000) * 0.55);
     let flushed = 0;
     for (const [sessionKey, data] of localSessions.entries()) {
+      if (!force && data.expiresAtMs && (data.expiresAtMs - now) > minRemainingMs) {
+        continue;
+      }
       const refreshed = { ...data, expiresAtMs };
       localSessions.set(sessionKey, refreshed);
       try {
@@ -406,18 +432,6 @@ function createCoordinationManager(options = {}) {
           INSTANCE_PRESENCE_HASH,
           `${data.userId}::${instanceId}::${data.sessionId}`,
           JSON.stringify(refreshed)
-        );
-        await client.hSet(
-          LEGACY_PRESENCE_HASH,
-          data.userId,
-          JSON.stringify({
-            userId: data.userId,
-            userName: data.userName,
-            role: data.role,
-            availability: data.availability || 'online',
-            lastSeen: data.lastSeen,
-            expiresAtMs
-          })
         );
         flushed++;
       } catch (err) {
@@ -433,14 +447,26 @@ function createCoordinationManager(options = {}) {
 
   function ensurePresenceHeartbeat() {
     if (presenceHeartbeatTimer || skipAutoConnect) return;
-    const intervalMs = Math.max(5000, Math.floor((presenceTtlSeconds * 1000) / 3));
+    const intervalMs = Math.max(5000, Math.floor(presenceTtlSeconds * 550));
     presenceHeartbeatTimer = setInterval(async () => {
       if (localSessions.size === 0) return;
-      await flushLocalSessionsToRedis();
+      await flushLocalSessionsToRedis(false);
     }, intervalMs);
     if (typeof presenceHeartbeatTimer.unref === 'function') {
       presenceHeartbeatTimer.unref();
     }
+  }
+
+  function computeLocalUserPresence(uid, extraEntries = []) {
+    const now = Date.now();
+    const entries = [...extraEntries];
+    for (const entry of localSessions.values()) {
+      if (entry.userId === uid && (!entry.expiresAtMs || entry.expiresAtMs > now)) {
+        entries.push(entry);
+      }
+    }
+    const aggregated = aggregatePresenceEntries(entries);
+    return aggregated.find(u => String(u.userId) === uid) || null;
   }
 
   async function setActiveSession(userId, sessionId = 'default', userData = {}) {
@@ -465,30 +491,31 @@ function createCoordinationManager(options = {}) {
 
     const client = getActiveRedisClient();
     let hadRemoteForUser = false;
+    const remoteUserEntries = [];
     if (isClientReady(client) && typeof client.hSet === 'function') {
       try {
-        if (typeof client.hGetAll === 'function') {
+        if (!hadLocalForUser && typeof client.hGetAll === 'function') {
           const all = await client.hGetAll(INSTANCE_PRESENCE_HASH);
           const now = Date.now();
-          hadRemoteForUser = Object.entries(all || {}).some(([k, raw]) => {
-            if (!k.startsWith(`${uid}::`)) return false;
+          for (const [k, raw] of Object.entries(all || {})) {
+            if (!k.startsWith(`${uid}::`)) continue;
             try {
               const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
-              return Boolean(p?.expiresAtMs > now);
-            } catch {
-              return false;
-            }
-          });
+              if (p?.expiresAtMs > now) {
+                hadRemoteForUser = true;
+                remoteUserEntries.push(p);
+              }
+            } catch { /* ignore malformed */ }
+          }
         }
         await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${sid}`, JSON.stringify(payload));
-        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...userData, userId: uid, availability, expiresAtMs }));
         state.writeHealthy = true;
       } catch (err) {
         recordRedisWriteError(err, 'setActiveSession');
       }
     }
 
-    const userPresence = await getUserPresence(uid);
+    const userPresence = computeLocalUserPresence(uid, remoteUserEntries);
     return {
       becameOnline: !hadLocalForUser && !hadRemoteForUser,
       presence: userPresence || {
@@ -508,7 +535,7 @@ function createCoordinationManager(options = {}) {
   async function heartbeatSession(userId, sessionId = null, availabilityHint = null) {
     const uid = String(userId);
     const explicitSid = sessionId && sessionId !== 'default' ? String(sessionId) : null;
-    if (!explicitSid) return getUserPresence(uid);
+    if (!explicitSid) return computeLocalUserPresence(uid);
 
     const sessionKey = `${uid}::${explicitSid}`;
     const existing = localSessions.get(sessionKey);
@@ -539,21 +566,13 @@ function createCoordinationManager(options = {}) {
     if (isClientReady(client) && typeof client.hSet === 'function') {
       try {
         await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${explicitSid}`, JSON.stringify(updated));
-        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({
-          userId: uid,
-          userName: updated.userName,
-          role: updated.role,
-          availability: nextAvailability,
-          lastSeen: nowIso,
-          expiresAtMs
-        }));
         state.writeHealthy = true;
       } catch (err) {
         recordRedisWriteError(err, 'heartbeatSession');
       }
     }
 
-    return getUserPresence(uid);
+    return computeLocalUserPresence(uid);
   }
 
   async function updateSessionAvailability(userId, sessionId = null, availability = 'online') {
@@ -618,12 +637,6 @@ function createCoordinationManager(options = {}) {
           recordRedisWriteError(err, 'updateSessionAvailability');
         }
       }
-      if (updatedAny && isClientReady(client) && typeof client.hSet === 'function') {
-        const sample = localPresenceFallback.get(uid) || { userId: uid, lastSeen: nowIso };
-        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...sample, status: availability, expiresAtMs: nextExpiry })).catch((err) => {
-          recordRedisWriteError(err, 'updateSessionAvailability');
-        });
-      }
       return getUserPresence(uid);
     }
 
@@ -654,7 +667,6 @@ function createCoordinationManager(options = {}) {
     if (isClientReady(client) && typeof client.hSet === 'function') {
       try {
         await client.hSet(INSTANCE_PRESENCE_HASH, `${uid}::${instanceId}::${explicitSid}`, JSON.stringify(updated));
-        await client.hSet(LEGACY_PRESENCE_HASH, uid, JSON.stringify({ ...updated, status: availability, expiresAtMs: nextExpiry }));
         state.writeHealthy = true;
       } catch (err) {
         recordRedisWriteError(err, 'updateSessionAvailability');
@@ -1065,7 +1077,7 @@ function createCoordinationManager(options = {}) {
       presenceHeartbeatTimer = null;
     }
     adapterAttached = false;
-    const clients = [pubClient, subClient, sharedConfigured ? coordClient : null].filter(Boolean);
+    const clients = [pubClient, subClient, (sharedConfigured && ownsCoordClient) ? coordClient : null].filter(Boolean);
     await Promise.all(clients.map(async (c) => {
       try {
         if (typeof c.quit === 'function' && (c.isOpen || c.isReady)) {

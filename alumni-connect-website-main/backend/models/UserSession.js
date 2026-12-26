@@ -10,8 +10,7 @@ const userSessionSchema = new mongoose.Schema({
   sessionId: {
     type: String,
     required: true,
-    unique: true,
-    index: true
+    unique: true
   },
   deviceLabel: {
     type: String,

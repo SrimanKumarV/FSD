@@ -912,6 +912,8 @@ function generateSmartFallbackJSON(messages = [], systemInstruction = '') {
  * Full task-aware multi-provider orchestrator with circuit breakers, bounded exponential backoff,
  * optional short-TTL caching, token budgeting, and structured telemetry.
  */
+const inFlightAIRequests = new Map();
+
 async function callAI(messages, options = {}) {
   const {
     task = 'chat',
@@ -941,66 +943,82 @@ async function callAI(messages, options = {}) {
     if (cached) {
       return { ...cached, cacheHit: true };
     }
+    if (inFlightAIRequests.has(cacheKey)) {
+      const shared = await inFlightAIRequests.get(cacheKey);
+      return { ...shared, cacheHit: true };
+    }
   }
 
-  const attempts = [];
+  const executeCall = async () => {
+    const attempts = [];
 
-  for (const providerName of effOrder) {
-    const cfg = DEFAULT_MODEL_CATALOG[providerName];
-    if (!cfg || !process.env[cfg.envKey]?.trim()) {
-      continue;
-    }
-
-    try {
-      const result = providerName === 'gemini'
-        ? await callGeminiInternal(trimmedMessages, systemInstruction, {
-            temperature: effTemp,
-            maxTokens: effMaxTokens,
-            timeoutMs: effTimeoutMs,
-            jsonMode,
-            task
-          })
-        : await callOpenAICompatibleProvider(providerName, trimmedMessages, {
-            systemInstruction,
-            temperature: effTemp,
-            maxTokens: effMaxTokens,
-            timeoutMs: effTimeoutMs,
-            jsonMode,
-            task
-          });
-
-      if (result?.text) {
-        const finalResult = { ...result, task, attempts, cacheHit: false };
-        if (cacheKey) {
-          setCachedResponse(cacheKey, finalResult, effCacheTtl);
-        }
-        return finalResult;
+    for (const providerName of effOrder) {
+      const cfg = DEFAULT_MODEL_CATALOG[providerName];
+      if (!cfg || !process.env[cfg.envKey]?.trim()) {
+        continue;
       }
-    } catch (err) {
-      attempts.push({
-        provider: providerName,
-        status: err?.response?.status || 'error',
-        message: err?.response?.data?.error?.message || err.message
-      });
+
+      try {
+        const result = providerName === 'gemini'
+          ? await callGeminiInternal(trimmedMessages, systemInstruction, {
+              temperature: effTemp,
+              maxTokens: effMaxTokens,
+              timeoutMs: effTimeoutMs,
+              jsonMode,
+              task
+            })
+          : await callOpenAICompatibleProvider(providerName, trimmedMessages, {
+              systemInstruction,
+              temperature: effTemp,
+              maxTokens: effMaxTokens,
+              timeoutMs: effTimeoutMs,
+              jsonMode,
+              task
+            });
+
+        if (result?.text) {
+          const finalResult = { ...result, task, attempts, cacheHit: false };
+          if (cacheKey) {
+            setCachedResponse(cacheKey, finalResult, effCacheTtl);
+          }
+          return finalResult;
+        }
+      } catch (err) {
+        attempts.push({
+          provider: providerName,
+          status: err?.response?.status || 'error',
+          message: err?.response?.data?.error?.message || err.message
+        });
+      }
     }
+
+    // Honest offline fallback when all providers are unconfigured, circuit-open, or failed
+    const fallbackText = jsonMode
+      ? generateSmartFallbackJSON(trimmedMessages, systemInstruction || '')
+      : generateSmartFallbackReply(trimmedMessages);
+
+    return {
+      text: fallbackText,
+      provider: 'offline-fallback',
+      model: 'local-heuristic',
+      latencyMs: 0,
+      usage: null,
+      task,
+      attempts,
+      isFallback: true,
+      cacheHit: false
+    };
+  };
+
+  if (!cacheKey) {
+    return executeCall();
   }
 
-  // Honest offline fallback when all providers are unconfigured, circuit-open, or failed
-  const fallbackText = jsonMode
-    ? generateSmartFallbackJSON(trimmedMessages, systemInstruction || '')
-    : generateSmartFallbackReply(trimmedMessages);
-
-  return {
-    text: fallbackText,
-    provider: 'offline-fallback',
-    model: 'local-heuristic',
-    latencyMs: 0,
-    usage: null,
-    task,
-    attempts,
-    isFallback: true,
-    cacheHit: false
-  };
+  const promise = executeCall().finally(() => {
+    inFlightAIRequests.delete(cacheKey);
+  });
+  inFlightAIRequests.set(cacheKey, promise);
+  return promise;
 }
 
 /**

@@ -4,8 +4,7 @@ const mfaChallengeSchema = new mongoose.Schema({
   challengeIdHash: {
     type: String,
     required: true,
-    unique: true,
-    index: true
+    unique: true
   },
   userId: {
     type: mongoose.Schema.Types.ObjectId,

@@ -7,7 +7,7 @@ import { format } from 'date-fns';
 export const TodayScheduleWidget = () => {
   const { data: status } = useGoogleCalendarStatus();
   const isConnected = Boolean(status?.connected);
-  const { data: schedule, isLoading } = useGoogleScheduleContext();
+  const { data: schedule, isLoading } = useGoogleScheduleContext({}, { enabled: isConnected });
 
   const events = schedule?.events || [];
   const freeWindows = schedule?.freeWindows || [];

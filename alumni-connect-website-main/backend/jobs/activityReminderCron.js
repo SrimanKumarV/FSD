@@ -27,7 +27,7 @@ const {
 const { notificationDispatcher, NOTIFICATION_TYPES } = require('../services/notificationDispatcher');
 
 // Environment Configuration (Phase 7 & 53)
-const ACTIVITY_BACKGROUND_SYNC_MINUTES = parseInt(process.env.ACTIVITY_BACKGROUND_SYNC_MINUTES, 10) || 30;
+const ACTIVITY_BACKGROUND_SYNC_MINUTES = parseInt(process.env.ACTIVITY_BACKGROUND_SYNC_MINUTES, 10) || 120;
 const ACTIVITY_PRE_DEADLINE_SYNC_MINUTES = parseInt(process.env.ACTIVITY_PRE_DEADLINE_SYNC_MINUTES, 10) || 60;
 const ACTIVITY_FINAL_PROTECTION_SYNC_MINUTES = parseInt(process.env.ACTIVITY_FINAL_PROTECTION_SYNC_MINUTES, 10) || 15;
 const ACTIVITY_SYNC_ENABLED = process.env.ACTIVITY_SYNC_ENABLED !== 'false';
@@ -345,10 +345,14 @@ const runAdaptiveBackgroundSync = async () => {
       trackingMode: { $in: ['automatic', 'hybrid'] }
     });
 
+    const prefsList = usersWithAutoGoals.length > 0
+      ? await ReminderPreference.find({ userId: { $in: usersWithAutoGoals } }).select('userId timezone').lean()
+      : [];
+    const tzMap = new Map(prefsList.map(p => [String(p.userId), p.timezone || 'Asia/Kolkata']));
+
     for (const userId of usersWithAutoGoals) {
       try {
-        const prefs = await ReminderPreference.findOne({ userId }).lean();
-        const tz = prefs?.timezone || 'Asia/Kolkata';
+        const tz = tzMap.get(String(userId)) || 'Asia/Kolkata';
 
         const syncRes = await syncUserActivityIntelligence(userId, {
           timezone: tz,
@@ -387,7 +391,7 @@ const runWeeklySummaries = async () => {
   const results = { sent: 0, skipped: 0, errors: 0 };
 
   try {
-    const prefs = await ReminderPreference.find({ weeklySummary: true });
+    const prefs = await ReminderPreference.find({ weeklySummary: true }).lean();
     const { getWeeklySummary } = require('../services/activityService');
 
     for (const pref of prefs) {
@@ -472,8 +476,10 @@ const initActivityCron = () => {
     await runPreMidnightProtection();
   });
 
-  // 3. Adaptive background sync for automatic/hybrid goals (every 30 minutes)
-  const bgSyncSchedule = `*/${ACTIVITY_BACKGROUND_SYNC_MINUTES} * * * *`;
+  // 3. Adaptive background sync for automatic/hybrid goals (default every 2 hours)
+  const bgSyncSchedule = ACTIVITY_BACKGROUND_SYNC_MINUTES >= 60
+    ? `0 */${Math.max(1, Math.min(23, Math.round(ACTIVITY_BACKGROUND_SYNC_MINUTES / 60)))} * * *`
+    : `*/${Math.max(5, ACTIVITY_BACKGROUND_SYNC_MINUTES)} * * * *`;
   cron.schedule(bgSyncSchedule, async () => {
     await runAdaptiveBackgroundSync();
   });

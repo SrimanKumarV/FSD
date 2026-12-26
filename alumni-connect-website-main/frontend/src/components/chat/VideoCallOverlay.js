@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Phone, Video, PhoneOff, User, Mic, MicOff, VideoOff,
@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { useCall } from '../../contexts/CallContext';
 import api from '../../utils/api';
-import LiveKitGroupCallModal from './LiveKitGroupCallModal';
+const LiveKitGroupCallModal = React.lazy(() => import('./LiveKitGroupCallModal'));
 
 const VideoCallOverlay = () => {
   const {
@@ -163,10 +163,12 @@ const VideoCallOverlay = () => {
 
   if (groupCallSession) {
     return (
-      <LiveKitGroupCallModal
-        session={groupCallSession}
-        onLeave={leaveGroupCall}
-      />
+      <Suspense fallback={null}>
+        <LiveKitGroupCallModal
+          session={groupCallSession}
+          onLeave={leaveGroupCall}
+        />
+      </Suspense>
     );
   }
 

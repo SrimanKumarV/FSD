@@ -15,8 +15,10 @@ export default function MandatoryTasksOverlay({ user }) {
   const navigate = useNavigate();
   const { updateProfile: updateUser } = useProfile();
 
+  const userId = user?._id || user?.id;
+
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     
     let isMounted = true;
     const fetchTasks = async () => {
@@ -35,7 +37,7 @@ export default function MandatoryTasksOverlay({ user }) {
     fetchTasks();
     
     return () => { isMounted = false; };
-  }, [user]);
+  }, [userId]);
 
   const handleAction = async (task) => {
     if (task.actionUrl) {

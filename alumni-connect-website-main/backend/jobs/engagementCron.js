@@ -14,7 +14,7 @@ const coordinationRedis = require('../utils/coordinationRedis');
 /**
  * Build live per-user telemetry for weekly & inactivity digest emails
  */
-async function buildLivePersonalDigest(user, sinceDate, dynamicData) {
+async function buildLivePersonalDigest(user, sinceDate, dynamicData, preloadedTimezone = null) {
   if (!user?._id) {
     return {
       isLiveUser: false,
@@ -30,8 +30,11 @@ async function buildLivePersonalDigest(user, sinceDate, dynamicData) {
     };
   }
 
-  const prefs = await ReminderPreference.findOne({ userId: user._id }).select('timezone').lean();
-  const tz = prefs?.timezone || 'Asia/Kolkata';
+  let tz = preloadedTimezone;
+  if (!tz) {
+    const prefs = await ReminderPreference.findOne({ userId: user._id }).select('timezone').lean();
+    tz = prefs?.timezone || 'Asia/Kolkata';
+  }
 
   const [
     unreadNotifications,
@@ -181,6 +184,12 @@ const runWeeklyEngagementJob = async ({
     results.totalEligible = users.length;
     console.log(`[Weekly Digest] Found ${users.length} eligible recipients.`);
 
+    const userIds = users.map(u => u._id).filter(Boolean);
+    const prefsList = userIds.length > 0
+      ? await ReminderPreference.find({ userId: { $in: userIds } }).select('userId timezone').lean()
+      : [];
+    const timezoneByUser = new Map(prefsList.map(p => [String(p.userId), p.timezone || 'Asia/Kolkata']));
+
     // 3. Process each user with live per-user metrics and safe throttling
     for (let i = 0; i < users.length; i++) {
       const user = users[i];
@@ -204,7 +213,8 @@ const runWeeklyEngagementJob = async ({
       }
 
       const sinceDate = user.lastActive && lastActiveTime > 0 ? new Date(lastActiveTime) : oneWeekAgo;
-      const personalDigest = await buildLivePersonalDigest(user, sinceDate, dynamicData);
+      const userTz = user._id ? (timezoneByUser.get(String(user._id)) || 'Asia/Kolkata') : 'Asia/Kolkata';
+      const personalDigest = await buildLivePersonalDigest(user, sinceDate, dynamicData, userTz);
 
       const dateStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
       const activeDays = personalDigest.weeklySummary?.activeDaysCount ?? 0;

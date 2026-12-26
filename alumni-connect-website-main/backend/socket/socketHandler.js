@@ -101,6 +101,13 @@ async function resolveRecipientAvailability(io, coordRedis, receiverId) {
 
 function isCallRateLimited(userId) {
   const now = Date.now();
+  if (callAttemptLog.size > 500) {
+    for (const [k, timestamps] of callAttemptLog.entries()) {
+      const alive = timestamps.filter(ts => now - ts < CALL_RATE_WINDOW_MS);
+      if (alive.length === 0) callAttemptLog.delete(k);
+      else callAttemptLog.set(k, alive);
+    }
+  }
   const uid = String(userId);
   const recent = (callAttemptLog.get(uid) || []).filter(ts => now - ts < CALL_RATE_WINDOW_MS);
   if (recent.length >= MAX_CALLS_PER_MINUTE) {
@@ -1455,9 +1462,6 @@ module.exports = (io, deps = {}) => {
 
         io.emit('user:offline', { userId, userName, status: 'offline', lastSeen: offlineTs, timestamp: new Date() });
         await broadcastPresenceUpdate(userId, 'offline', offlineTs);
-
-        const onlineUsersList = await coordRedis.getActiveUsers().catch(() => []);
-        io.emit('users:online', onlineUsersList);
       } else {
         await broadcastPresenceUpdate(userId, rem.presence?.status || 'online');
       }

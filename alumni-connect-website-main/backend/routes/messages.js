@@ -760,10 +760,60 @@ router.get('/conversations', protect, async (req, res) => {
   try {
     const [conversationsRaw, prefs] = await Promise.all([
       Message.findRecentConversations(req.user.id),
-      ConversationPreference.find({ user: req.user.id })
+      ConversationPreference.find({ user: req.user.id }).lean()
     ]);
 
     const prefMap = new Map(prefs.map(p => [p.conversationId, p]));
+
+    const otherUserIds = [];
+    const otherIdSet = new Set();
+    const groupIds = [];
+    const groupIdSet = new Set();
+
+    for (const conv of conversationsRaw) {
+      const msg = conv.lastMessage;
+      if (!msg) continue;
+      if (msg.groupId) {
+        const gId = String(msg.groupId);
+        if (!groupIdSet.has(gId)) {
+          groupIdSet.add(gId);
+          groupIds.push(msg.groupId);
+        }
+      } else {
+        const otherId = msg.sender.toString() === req.user.id ? msg.receiver : msg.sender;
+        if (otherId) {
+          const oIdStr = String(otherId);
+          if (!otherIdSet.has(oIdStr)) {
+            otherIdSet.add(oIdStr);
+            otherUserIds.push(otherId);
+          }
+        }
+      }
+    }
+
+    const [otherUsersList, populatedGroupsList] = await Promise.all([
+      otherUserIds.length > 0
+        ? User.find({ _id: { $in: otherUserIds } }).select('name email photo role isOnline status lastSeen blockedUsers').lean()
+        : Promise.resolve([]),
+      groupIds.length > 0
+        ? populateGroup(
+            ChatGroup.find({ _id: { $in: groupIds } }).select('name description avatar members admin admins inviteCode announcementMode pinnedMessages')
+          )
+        : Promise.resolve([])
+    ]);
+
+    const otherUserMap = new Map(otherUsersList.map(u => [String(u._id), u]));
+    const groupMap = new Map(populatedGroupsList.map(g => [String(g._id), g]));
+    const currentUser = req.user;
+    const safeCurrentUser = currentUser ? {
+      _id: currentUser._id,
+      name: currentUser.name,
+      email: currentUser.email,
+      photo: currentUser.photo,
+      role: currentUser.role,
+      isOnline: currentUser.isOnline,
+      status: currentUser.status
+    } : null;
 
     const chats = await Promise.all(conversationsRaw.map(async (conv) => {
       const msg = conv.lastMessage;
@@ -782,9 +832,7 @@ router.get('/conversations', protect, async (req, res) => {
       };
 
       if (msg.groupId) {
-        const group = await populateGroup(
-          ChatGroup.findById(msg.groupId).select('name description avatar members admin admins inviteCode announcementMode pinnedMessages')
-        );
+        const group = groupMap.get(String(msg.groupId));
         if (!group) return null;
         if (!group.isGroupMember(req.user.id)) return null;
 
@@ -801,10 +849,7 @@ router.get('/conversations', protect, async (req, res) => {
 
       const otherId = msg.sender.toString() === req.user.id ? msg.receiver : msg.sender;
       if (!otherId) return null;
-      const [otherUser, currentUser] = await Promise.all([
-        User.findById(otherId).select('name email photo role isOnline status lastSeen blockedUsers'),
-        User.findById(req.user.id).select('name email photo role isOnline status blockedUsers')
-      ]);
+      const otherUser = otherUserMap.get(String(otherId)) || null;
       const { blockedByViewer, blockedByTarget } = await getBlockRelationship(currentUser, otherUser);
 
       const safeOtherUser = otherUser ? {
@@ -816,15 +861,6 @@ router.get('/conversations', protect, async (req, res) => {
         isOnline: otherUser.isOnline,
         status: otherUser.status,
         lastSeen: otherUser.lastSeen
-      } : null;
-      const safeCurrentUser = currentUser ? {
-        _id: currentUser._id,
-        name: currentUser.name,
-        email: currentUser.email,
-        photo: currentUser.photo,
-        role: currentUser.role,
-        isOnline: currentUser.isOnline,
-        status: currentUser.status
       } : null;
 
       return {

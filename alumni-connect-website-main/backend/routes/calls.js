@@ -341,6 +341,7 @@ async function buildEphemeralIceServers(userId) {
         .digest('hex')
         .slice(0, 12);
       const cacheKey = `turn:twilio:nts:${credFingerprint}:${requestedTtl}`;
+      if (activeTwilioCacheKeys.size > 100) activeTwilioCacheKeys.clear();
       activeTwilioCacheKeys.add(cacheKey);
 
       let cachedEntry = await cache.get(cacheKey);

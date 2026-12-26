@@ -314,12 +314,14 @@ async function syncUserPlatformActivities(userId, timezone = 'Asia/Kolkata', ref
 
 // ─── STREAK ENGINE (OVERALL, CATEGORY, GOAL) ────────────────────
 
-async function calculateOverallStreak(userId, timezone = 'Asia/Kolkata') {
+async function calculateOverallStreak(userId, timezone = 'Asia/Kolkata', preloadedRecords = null) {
   const today = getTodayInTimezone(timezone);
   const yesterday = getPreviousDate(today);
 
-  // Query all distinct dates with completed activities
-  const records = await ActivityRecord.find({ userId, completed: true }).select('date').lean();
+  // Query all distinct dates with completed activities (or reuse preloaded records)
+  const records = Array.isArray(preloadedRecords)
+    ? preloadedRecords
+    : await ActivityRecord.find({ userId, completed: true }).select('date').lean();
   const dateSet = new Set(records.map(r => r.date));
 
   const activeToday = dateSet.has(today);
@@ -392,14 +394,16 @@ async function calculateOverallStreak(userId, timezone = 'Asia/Kolkata') {
   };
 }
 
-async function calculateCategoryStreaks(userId, timezone = 'Asia/Kolkata') {
+async function calculateCategoryStreaks(userId, timezone = 'Asia/Kolkata', preloadedRecords = null) {
   const today = getTodayInTimezone(timezone);
   const yesterday = getPreviousDate(today);
 
   const categories = ['coding', 'learning', 'project', 'career'];
   const results = {};
 
-  const records = await ActivityRecord.find({ userId, completed: true }).select('date category platform').lean();
+  const records = Array.isArray(preloadedRecords)
+    ? preloadedRecords
+    : await ActivityRecord.find({ userId, completed: true }).select('date category platform').lean();
 
   for (const cat of categories) {
     const catDates = new Set(
@@ -439,12 +443,20 @@ async function calculateCategoryStreaks(userId, timezone = 'Asia/Kolkata') {
 
 // ─── TODAY'S PLAN & PRIORITY ENGINE ─────────────────────────────
 
-async function getTodaysPlan(userId, timezone = 'Asia/Kolkata') {
+async function getTodaysPlan(userId, timezone = 'Asia/Kolkata', preloaded = null) {
   const today = getTodayInTimezone(timezone);
   const dayOfWeek = getDayOfWeekInTimezone(new Date(), timezone);
 
-  const goals = await ActivityGoal.find({ userId, enabled: true }).lean();
-  const todayRecords = await ActivityRecord.find({ userId, date: today, completed: true }).lean();
+  const [goals, todayRecords] = await Promise.all([
+    Array.isArray(preloaded?.goals)
+      ? Promise.resolve(preloaded.goals)
+      : ActivityGoal.find({ userId, enabled: true }).lean(),
+    Array.isArray(preloaded?.todayRecords)
+      ? Promise.resolve(preloaded.todayRecords)
+      : (Array.isArray(preloaded?.allRecords)
+          ? Promise.resolve(preloaded.allRecords.filter(r => r.date === today))
+          : ActivityRecord.find({ userId, date: today, completed: true }).lean())
+  ]);
 
   const recordMap = new Map();
   for (const r of todayRecords) {
@@ -504,7 +516,7 @@ async function getTodaysPlan(userId, timezone = 'Asia/Kolkata') {
 
 // ─── WEEKLY ANALYTICS & HEATMAP ─────────────────────────────────
 
-async function getWeeklyAnalytics(userId, timezone = 'Asia/Kolkata') {
+async function getWeeklyAnalytics(userId, timezone = 'Asia/Kolkata', preloadedRecords = null) {
   const today = getTodayInTimezone(timezone);
   const now = new Date();
   const dayOfWeek = getDayOfWeekInTimezone(now, timezone); // 0 = Sunday, 1 = Monday, ...
@@ -535,11 +547,14 @@ async function getWeeklyAnalytics(userId, timezone = 'Asia/Kolkata') {
   }
 
   const allQueryDates = [...previousWeekDays, ...currentWeekDays];
-  const records = await ActivityRecord.find({
-    userId,
-    date: { $in: allQueryDates },
-    completed: true
-  }).lean();
+  const dateLookup = new Set(allQueryDates);
+  const records = Array.isArray(preloadedRecords)
+    ? preloadedRecords.filter(r => dateLookup.has(r.date))
+    : await ActivityRecord.find({
+        userId,
+        date: { $in: allQueryDates },
+        completed: true
+      }).lean();
 
   const recordByDate = {};
   for (const r of records) {
@@ -715,11 +730,12 @@ async function getActivityTimeline(userId, options = {}) {
 
 // ─── BEHAVIORAL INSIGHTS & PERSONAL RECORDS ─────────────────────
 
-async function getBehavioralInsights(userId, timezone = 'Asia/Kolkata') {
-  const today = getTodayInTimezone(timezone);
-  const overall = await calculateOverallStreak(userId, timezone);
-  const weekly = await getWeeklyAnalytics(userId, timezone);
-  const categoryStreaks = await calculateCategoryStreaks(userId, timezone);
+async function getBehavioralInsights(userId, timezone = 'Asia/Kolkata', precomputed = null) {
+  const [overall, weekly, categoryStreaks] = await Promise.all([
+    precomputed?.overall ? Promise.resolve(precomputed.overall) : calculateOverallStreak(userId, timezone),
+    precomputed?.weekly ? Promise.resolve(precomputed.weekly) : getWeeklyAnalytics(userId, timezone),
+    precomputed?.categoryStreaks ? Promise.resolve(precomputed.categoryStreaks) : calculateCategoryStreaks(userId, timezone)
+  ]);
 
   const insights = [];
 
@@ -782,9 +798,15 @@ async function getBehavioralInsights(userId, timezone = 'Asia/Kolkata') {
   return insights;
 }
 
-async function getPersonalRecords(userId, timezone = 'Asia/Kolkata') {
-  const records = await ActivityRecord.find({ userId, completed: true }).select('date platform category').lean();
-  const overall = await calculateOverallStreak(userId, timezone);
+async function getPersonalRecords(userId, timezone = 'Asia/Kolkata', precomputed = null) {
+  const [records, overall] = await Promise.all([
+    Array.isArray(precomputed?.records)
+      ? Promise.resolve(precomputed.records)
+      : ActivityRecord.find({ userId, completed: true }).select('date platform category').lean(),
+    precomputed?.overall
+      ? Promise.resolve(precomputed.overall)
+      : calculateOverallStreak(userId, timezone, precomputed?.records || null)
+  ]);
 
   // Most active day of week
   const dayCounts = [0, 0, 0, 0, 0, 0, 0];
@@ -829,10 +851,12 @@ async function getPersonalRecords(userId, timezone = 'Asia/Kolkata') {
 
 // ─── CONSISTENCY SCORE (0–100) ──────────────────────────────────
 
-async function getConsistencyScore(userId, timezone = 'Asia/Kolkata') {
-  const weekly = await getWeeklyAnalytics(userId, timezone);
-  const overall = await calculateOverallStreak(userId, timezone);
-  const plan = await getTodaysPlan(userId, timezone);
+async function getConsistencyScore(userId, timezone = 'Asia/Kolkata', precomputed = null) {
+  const [weekly, overall, plan] = await Promise.all([
+    precomputed?.weekly ? Promise.resolve(precomputed.weekly) : getWeeklyAnalytics(userId, timezone),
+    precomputed?.overall ? Promise.resolve(precomputed.overall) : calculateOverallStreak(userId, timezone),
+    precomputed?.plan ? Promise.resolve(precomputed.plan) : getTodaysPlan(userId, timezone)
+  ]);
 
   // 1. Active days factor (up to 50 pts)
   const activeDaysScore = Math.round((weekly.activeDaysCount / 7) * 50);
@@ -876,34 +900,44 @@ async function getDashboardSummary(userId, timezone = 'Asia/Kolkata') {
     console.error('[Activity] Auto-sync error:', err.message)
   );
 
+  // Single-pass load of completed ActivityRecord & enabled ActivityGoal + parallel secondary lookups
   const [
-    overallStreak,
-    categoryStreaks,
-    todaysPlan,
-    weekly,
+    allCompletedRecords,
+    enabledGoals,
     timeline,
-    insights,
-    consistency,
     integrations,
-    records,
-    scheduleContext
+    scheduleContext,
+    devProfile
   ] = await Promise.all([
-    calculateOverallStreak(userId, timezone),
-    calculateCategoryStreaks(userId, timezone),
-    getTodaysPlan(userId, timezone),
-    getWeeklyAnalytics(userId, timezone),
+    ActivityRecord.find({ userId, completed: true })
+      .select('date category platform goalId completionType createdAt')
+      .lean(),
+    ActivityGoal.find({ userId, enabled: true }).lean(),
     getActivityTimeline(userId, { limit: 6 }),
-    getBehavioralInsights(userId, timezone),
-    getConsistencyScore(userId, timezone),
     getUserIntegrations(userId),
-    getPersonalRecords(userId, timezone),
     calendarSyncService.getScheduleContext(userId, timezone).catch(() => ({
       eventsCount: 0,
       events: [],
       freeWindows: [],
       totalFreeMinutes: 0,
       nextEvent: null
-    }))
+    })),
+    DevProfile.findOne({ user: userId })
+      .select('lastRemoteSyncAt lastSuccessfulRemoteSyncAt lastSyncAttemptAt syncStatus')
+      .lean()
+  ]);
+
+  const [overallStreak, categoryStreaks, todaysPlan, weekly] = await Promise.all([
+    calculateOverallStreak(userId, timezone, allCompletedRecords),
+    calculateCategoryStreaks(userId, timezone, allCompletedRecords),
+    getTodaysPlan(userId, timezone, { goals: enabledGoals, allRecords: allCompletedRecords }),
+    getWeeklyAnalytics(userId, timezone, allCompletedRecords)
+  ]);
+
+  const [insights, consistency, records] = await Promise.all([
+    getBehavioralInsights(userId, timezone, { overall: overallStreak, weekly, categoryStreaks }),
+    getConsistencyScore(userId, timezone, { weekly, overall: overallStreak, plan: todaysPlan }),
+    getPersonalRecords(userId, timezone, { records: allCompletedRecords, overall: overallStreak })
   ]);
 
   // Schedule Intelligence: If user has a free time window today and remaining goals, inject Next Best Action insight
@@ -920,8 +954,6 @@ async function getDashboardSummary(userId, timezone = 'Asia/Kolkata') {
       });
     }
   }
-
-    const devProfile = await DevProfile.findOne({ user: userId }).select('lastRemoteSyncAt lastSuccessfulRemoteSyncAt lastSyncAttemptAt syncStatus').lean();
 
     const summary = {
       today: {

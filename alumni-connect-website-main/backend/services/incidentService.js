@@ -219,7 +219,7 @@ class IncidentService {
    */
   async notifyAdmins(incident) {
     try {
-      const admins = await User.find({ role: 'admin' }).select('_id');
+      const admins = await User.find({ role: 'admin' }).select('_id').lean();
       if (!admins || admins.length === 0) return;
 
       const notifications = admins.map(adm => ({
@@ -245,10 +245,20 @@ class IncidentService {
    * Evaluates: Google Calendar, Firebase FCM, Web Push, Email, Redis, MongoDB, External Activity, AI
    * Status levels: 'healthy' | 'degraded' | 'failing' | 'configuration_error'
    */
-  async getIntegrationHealth() {
+  async getIntegrationHealth({ forceRefresh = false } = {}) {
+    const cacheTtlMs = Math.max(5000, Number(process.env.INTEGRATION_HEALTH_CACHE_MS || 20000));
+    if (
+      !forceRefresh &&
+      process.env.NODE_ENV !== 'test' &&
+      this._integrationHealthCache &&
+      (Date.now() - this._integrationHealthCache.ts) < cacheTtlMs
+    ) {
+      return this._integrationHealthCache.value;
+    }
+
     const activeIncidents = await AdminIncident.find({
       status: { $in: ['open', 'acknowledged', 'investigating'] }
-    }).sort({ severity: -1, lastSeen: -1 });
+    }).sort({ severity: -1, lastSeen: -1 }).lean();
 
     const getProviderStatus = (providerName) => {
       const providerIncidents = activeIncidents.filter(i => i.provider === providerName);
@@ -408,6 +418,9 @@ class IncidentService {
       }
     };
 
+    if (process.env.NODE_ENV !== 'test') {
+      this._integrationHealthCache = { value: health, ts: Date.now() };
+    }
     return health;
   }
 

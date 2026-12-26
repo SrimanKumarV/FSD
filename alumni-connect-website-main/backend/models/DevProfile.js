@@ -109,4 +109,6 @@ const devProfileSchema = new mongoose.Schema({
   timestamps: true
 });
 
+devProfileSchema.index({ alumnexScore: -1 });
+
 module.exports = mongoose.model('DevProfile', devProfileSchema);

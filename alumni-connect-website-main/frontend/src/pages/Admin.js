@@ -47,8 +47,9 @@ import toast from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../utils/api';
 import DefaultAvatar from '../components/DefaultAvatar';
-import MandatoryTasksAdminTab from '../components/admin/MandatoryTasksAdminTab';
-import SystemHealthAdminTab from '../components/admin/SystemHealthAdminTab';
+
+const MandatoryTasksAdminTab = React.lazy(() => import('../components/admin/MandatoryTasksAdminTab'));
+const SystemHealthAdminTab = React.lazy(() => import('../components/admin/SystemHealthAdminTab'));
 
 const Admin = () => {
   const { user } = useAuth();
@@ -57,38 +58,44 @@ const Admin = () => {
   const [selectedUser, setSelectedUser] = useState(null);
   const [showUserModal, setShowUserModal] = useState(false);
   const [suspendPrompt, setSuspendPrompt] = useState(null); // { userId, reason }
+  const [userPage, setUserPage] = useState(1);
   const [filters, setFilters] = useState({
     role: '',
     status: '',
     search: ''
   });
 
+  useEffect(() => {
+    setUserPage(1);
+  }, [filters.role, filters.status, filters.search]);
+
   // Fetch admin dashboard data
   const { data: dashboardData, isLoading: dashboardLoading } = useQuery(
     ['admin-dashboard'],
     () => api.get('/admin/dashboard').then(res => res.data),
-    { enabled: !!user }
+    { enabled: !!user, staleTime: 30000 }
   );
 
   // Fetch admin analytics data for charts
   const { data: analyticsData, isLoading: analyticsLoading } = useQuery(
     ['admin-analytics'],
     () => api.get('/admin/analytics').then(res => res.data),
-    { enabled: !!user }
+    { enabled: !!user && activeTab === 'dashboard', staleTime: 30000 }
   );
 
-  // Fetch all matching users for User Management
+  // Fetch paginated users for User Management
   const { data: usersData, isLoading: usersLoading } = useQuery(
-    ['admin-users', filters],
+    ['admin-users', filters, userPage],
     () => api.get('/admin/users', {
       params: {
         role: filters.role || undefined,
         status: filters.status || undefined,
         q: filters.search || undefined,
-        limit: 'all'
+        page: userPage,
+        limit: 50
       }
     }).then(res => res.data),
-    { enabled: !!user }
+    { enabled: !!user && activeTab === 'users', keepPreviousData: true, staleTime: 15000 }
   );
 
   // Fetch feedback for admin
@@ -194,14 +201,14 @@ const Admin = () => {
 
   const stats = [
     { label: 'Total Users', value: dashboardData?.stats?.totalUsers || 0, icon: Users, color: 'text-blue-500', bg: 'bg-blue-500/10' },
-    { label: 'Active Users', value: dashboardData?.stats?.activeUsers || 0, icon: UserCheck, color: 'text-green-500', bg: 'bg-green-500/10' },
+    { label: 'Active Users', value: dashboardData?.stats?.activeUsers ?? analyticsData?.analytics?.userGrowth?.active ?? dashboardData?.stats?.totalUsers ?? 0, icon: UserCheck, color: 'text-green-500', bg: 'bg-green-500/10' },
     { label: 'Pending Approvals', value: dashboardData?.stats?.pendingApprovals || 0, icon: Clock, color: 'text-yellow-500', bg: 'bg-yellow-500/10' },
-    { label: 'Total Posts', value: dashboardData?.stats?.totalPosts || 0, icon: MessageSquare, color: 'text-purple-500', bg: 'bg-purple-500/10' },
+    { label: 'Total Posts', value: dashboardData?.stats?.totalPosts ?? dashboardData?.stats?.totalForumPosts ?? 0, icon: MessageSquare, color: 'text-purple-500', bg: 'bg-purple-500/10' },
     { label: 'Active Jobs', value: dashboardData?.stats?.activeJobs || 0, icon: Briefcase, color: 'text-indigo-500', bg: 'bg-indigo-500/10' },
-    { label: 'Ongoing Contests', value: dashboardData?.stats?.ongoingContests || 0, icon: Trophy, color: 'text-orange-500', bg: 'bg-orange-500/10' }
+    { label: 'Ongoing Contests', value: dashboardData?.stats?.ongoingContests ?? dashboardData?.stats?.activeContests ?? 0, icon: Trophy, color: 'text-orange-500', bg: 'bg-orange-500/10' }
   ];
 
-  if (dashboardLoading || analyticsLoading) {
+  if (dashboardLoading || (activeTab === 'dashboard' && analyticsLoading)) {
     return (
       <div className="flex items-center justify-center h-96">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-500"></div>
@@ -258,6 +265,8 @@ const Admin = () => {
               loading={usersLoading}
               filters={filters}
               setFilters={setFilters}
+              userPage={userPage}
+              setUserPage={setUserPage}
               onApproveUser={handleApproveUser}
               onSuspendUser={handleSuspendUser}
               onUpdateRole={handleUpdateUserRole}
@@ -266,7 +275,9 @@ const Admin = () => {
             />
           )}
           {activeTab === 'health' && (
-            <SystemHealthAdminTab />
+            <React.Suspense fallback={<div className="p-8 text-center text-sm text-gray-500">Loading System Health...</div>}>
+              <SystemHealthAdminTab />
+            </React.Suspense>
           )}
           {activeTab === 'feedback' && (
             <FeedbackAdminTab
@@ -296,7 +307,9 @@ const Admin = () => {
             <ContentModerationTab />
           )}
           {activeTab === 'tasks' && (
-            <MandatoryTasksAdminTab />
+            <React.Suspense fallback={<div className="p-8 text-center text-sm text-gray-500">Loading Mandatory Tasks...</div>}>
+              <MandatoryTasksAdminTab />
+            </React.Suspense>
           )}
           {activeTab === 'settings' && (
             <SystemSettingsTab />
@@ -559,7 +572,7 @@ const DashboardTab = ({ data, analyticsData, stats }) => {
 };
 
 // Users Tab Component
-const UsersTab = ({ data, loading, filters, setFilters, onApproveUser, onSuspendUser, onUpdateRole, onSelectUser, onShowModal }) => {
+const UsersTab = ({ data, loading, filters, setFilters, userPage, setUserPage, onApproveUser, onSuspendUser, onUpdateRole, onSelectUser, onShowModal }) => {
   const getStatusColor = (user) => {
     if (user.isSuspended) return 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20';
     if (user.role === 'alumni' && !user.isApproved) return 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 border-yellow-500/20';
@@ -725,6 +738,31 @@ const UsersTab = ({ data, loading, filters, setFilters, onApproveUser, onSuspend
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {data?.pagination?.pages > 1 && (
+          <div className="px-6 py-4 border-t border-gray-200/50 dark:border-gray-700/50 flex items-center justify-between bg-white/30 dark:bg-gray-800/30">
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
+              Page {data.pagination.current || userPage} of {data.pagination.pages}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                disabled={!data.pagination.hasPrev}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-gray-700 disabled:opacity-40 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                onClick={() => setUserPage((p) => p + 1)}
+                disabled={!data.pagination.hasNext}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-gray-700 disabled:opacity-40 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                Next
+              </button>
+            </div>
           </div>
         )}
       </motion.div>

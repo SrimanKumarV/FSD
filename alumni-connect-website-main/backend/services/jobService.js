@@ -137,13 +137,15 @@ const getInternalJobs = async (filters) => {
       sortOption = { createdAt: -1 };
   }
 
-  const jobs = await Job.find(query)
-    .populate('postedBy', 'name photo role alumniInfo.position alumniInfo.company alumniInfo.graduationYear')
-    .skip(skip)
-    .limit(limit)
-    .sort(sortOption);
-
-  const total = await Job.countDocuments(query);
+  const [jobs, total] = await Promise.all([
+    Job.find(query)
+      .populate('postedBy', 'name photo role alumniInfo.position alumniInfo.company alumniInfo.graduationYear')
+      .skip(skip)
+      .limit(limit)
+      .sort(sortOption)
+      .lean(),
+    Job.countDocuments(query)
+  ]);
 
   return {
     jobs,

@@ -432,8 +432,29 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
 };
 
 // Update last active timestamp
-userSchema.methods.updateLastActive = function () {
-  this.lastActive = new Date();
+const LAST_ACTIVE_THROTTLE_MS = Math.max(30000, Number(process.env.LAST_ACTIVE_THROTTLE_MS || 3 * 60 * 1000));
+const lastActiveWriteCache = new Map();
+
+userSchema.methods.updateLastActive = function (force = false) {
+  const now = Date.now();
+  const userIdStr = String(this._id || '');
+  const lastDbTs = this.lastActive ? new Date(this.lastActive).getTime() : 0;
+  const cachedTs = userIdStr ? (lastActiveWriteCache.get(userIdStr) || 0) : 0;
+  const latestTs = Math.max(lastDbTs, cachedTs);
+
+  if (!force && latestTs && (now - latestTs) < LAST_ACTIVE_THROTTLE_MS) {
+    return Promise.resolve({ acknowledged: true, skipped: true });
+  }
+
+  if (userIdStr) {
+    if (lastActiveWriteCache.size >= 2000) {
+      const oldestKey = lastActiveWriteCache.keys().next().value;
+      if (oldestKey !== undefined) lastActiveWriteCache.delete(oldestKey);
+    }
+    lastActiveWriteCache.set(userIdStr, now);
+  }
+
+  this.lastActive = new Date(now);
   return this.constructor.updateOne(
     { _id: this._id },
     { $set: { lastActive: this.lastActive } }

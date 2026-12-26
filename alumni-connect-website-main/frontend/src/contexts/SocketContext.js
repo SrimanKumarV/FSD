@@ -352,22 +352,35 @@ export const SocketProvider = ({ children }) => {
     if (socket && user) {
       if (isConnected) socket.emit(document.hidden ? 'user:away' : 'user:back');
 
+      let visibilityTimer = null;
+      let lastHiddenAt = document.hidden ? Date.now() : 0;
+
       const handleVisibilityChange = () => {
         if (!socket.connected) return;
-        socket.emit(document.hidden ? 'user:away' : 'user:back');
-        if (!document.hidden) {
-          socket.emit('get:users:online');
+        const hiddenNow = Boolean(document.hidden);
+        if (hiddenNow) {
+          lastHiddenAt = Date.now();
         }
+        if (visibilityTimer) clearTimeout(visibilityTimer);
+        visibilityTimer = setTimeout(() => {
+          if (!socket.connected) return;
+          const isHidden = Boolean(document.hidden);
+          socket.emit(isHidden ? 'user:away' : 'user:back');
+          if (!isHidden && lastHiddenAt && (Date.now() - lastHiddenAt) > 15000) {
+            socket.emit('get:users:online');
+          }
+        }, 1500);
       };
 
       const heartbeatInterval = setInterval(() => {
         if (socket.connected) {
           socket.emit('user:heartbeat', { away: Boolean(document.hidden) });
         }
-      }, 45000);
+      }, 60000);
 
       document.addEventListener('visibilitychange', handleVisibilityChange);
       return () => {
+        if (visibilityTimer) clearTimeout(visibilityTimer);
         clearInterval(heartbeatInterval);
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       };

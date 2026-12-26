@@ -8,42 +8,44 @@ const { searchLimiter, extractionLimiter } = require('../middleware/rateLimiters
 const { safeFetchHtml } = require('../utils/ssrfValidator');
 const escapeRegex = require('../utils/escapeRegex');
 
-let indianCollegesCache = null;
-let isFetchingColleges = false;
+const cache = require('../utils/cache');
+const aiHelper = require('../utils/aiHelper');
 
-// Pre-fetch the Indian colleges cache on module load if possible
+let indianCollegesCache = null;
+let collegesFetchPromise = null;
+
+// Lazy-load Indian colleges cache only when first requested
 function fetchIndianColleges() {
-    if (indianCollegesCache || isFetchingColleges) return;
-    
-    isFetchingColleges = true;
+    if (indianCollegesCache) return Promise.resolve(indianCollegesCache);
+    if (collegesFetchPromise) return collegesFetchPromise;
+
     console.log('[Institutions API] Fetching Indian colleges list...');
-    
-    fetch('https://raw.githubusercontent.com/VarthanV/Indian-Colleges-List/master/colleges.json')
+    collegesFetchPromise = fetch('https://raw.githubusercontent.com/VarthanV/Indian-Colleges-List/master/colleges.json')
         .then(res => {
             if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
             return res.json();
         })
         .then(data => {
-            // Some data sources have 'college' key, extract them and remove "(Id: ...)" part for clean names
             indianCollegesCache = data
                 .map(item => {
-                    let name = item.college || item.name || '';
-                    // Remove the "(Id: C-39230)" suffix if it exists
+                    const name = item.college || item.name || '';
                     return name.replace(/\s*\(Id:\s*[^)]+\)$/i, '').trim();
                 })
                 .filter(name => name.length > 0);
-                
+
             console.log(`[Institutions API] Successfully cached ${indianCollegesCache.length} Indian colleges.`);
-            isFetchingColleges = false;
+            return indianCollegesCache;
         })
         .catch(err => {
             console.error('[Institutions API] Failed to fetch Indian colleges:', err);
-            isFetchingColleges = false;
+            return null;
+        })
+        .finally(() => {
+            collegesFetchPromise = null;
         });
-}
 
-// Start fetching right away so it's ready when users need it
-fetchIndianColleges();
+    return collegesFetchPromise;
+}
 
 router.get('/search', searchLimiter, async (req, res) => {
     const country = typeof req.query.country === 'string' ? req.query.country.slice(0, 100) : '';
@@ -52,26 +54,34 @@ router.get('/search', searchLimiter, async (req, res) => {
     let results = [];
     
     try {
-        // 1. Fetch from HipoLabs (Worldwide universities)
-        const hipoUrl = name 
-            ? `http://universities.hipolabs.com/search?country=${encodeURIComponent(country)}&name=${encodeURIComponent(name)}`
-            : `http://universities.hipolabs.com/search?country=${encodeURIComponent(country)}`;
-            
-        try {
-            const hipoRes = await fetch(hipoUrl);
-            if (hipoRes.ok) {
-                const hipoData = await hipoRes.json();
-                results = [...results, ...hipoData.map(u => u.name)];
+        // 1. Fetch from HipoLabs (Worldwide universities) with 1-hour cache
+        const hipoCacheKey = `hipolabs:${country.toLowerCase()}:${name.toLowerCase()}`;
+        let hipoNames = await cache.get(hipoCacheKey).catch(() => null);
+
+        if (!Array.isArray(hipoNames)) {
+            const hipoUrl = name 
+                ? `http://universities.hipolabs.com/search?country=${encodeURIComponent(country)}&name=${encodeURIComponent(name)}`
+                : `http://universities.hipolabs.com/search?country=${encodeURIComponent(country)}`;
+                
+            try {
+                const hipoRes = await fetch(hipoUrl);
+                if (hipoRes.ok) {
+                    const hipoData = await hipoRes.json();
+                    hipoNames = hipoData.map(u => u.name);
+                    await cache.set(hipoCacheKey, hipoNames, 3600).catch(() => {});
+                }
+            } catch (fetchErr) {
+                console.error('[Institutions API] HipoLabs fetch failed:', fetchErr);
             }
-        } catch (fetchErr) {
-            console.error('[Institutions API] HipoLabs fetch failed:', fetchErr);
+        }
+        if (Array.isArray(hipoNames)) {
+            results = [...results, ...hipoNames];
         }
         
-        // 2. If country is India, also search the Indian Colleges List
+        // 2. If country is India, lazy-load and search the Indian Colleges List
         if (country.toLowerCase() === 'india') {
-            // Trigger fetch if it hasn't been fetched yet
             if (!indianCollegesCache) {
-                fetchIndianColleges();
+                await fetchIndianColleges();
             }
             
             if (indianCollegesCache) {
@@ -194,23 +204,12 @@ Here is the scraped text:
 ${scrapedText}
 `;
             try {
-                const aiResponse = await axios.post(
-                    'https://api.groq.com/openai/v1/chat/completions',
-                    {
-                        model: 'llama-3.1-8b-instant',
-                        messages: [{ role: 'user', content: prompt }],
-                        temperature: 0.1,
-                        response_format: { type: "json_object" }
-                    },
-                    {
-                        headers: {
-                            'Authorization': `Bearer ${apiKey}`,
-                            'Content-Type': 'application/json'
-                        }
-                    }
-                );
-                
-                const aiResultText = aiResponse.data.choices[0].message.content;
+                const aiRes = await aiHelper.callAI([{ role: 'user', content: prompt }], {
+                    task: 'general',
+                    jsonMode: true,
+                    temperature: 0.1
+                });
+                const aiResultText = aiRes?.text || '{}';
                 const parsedResult = JSON.parse(aiResultText);
                 
                 extractedData = {
@@ -222,13 +221,33 @@ ${scrapedText}
                     address: parsedResult.address || ""
                 };
             } catch (aiErr) {
-                console.error('[Institutions API] Groq AI Error:', aiErr.response ? aiErr.response.data : aiErr.message);
+                console.error('[Institutions API] AI Extraction Error:', aiErr.response ? aiErr.response.data : aiErr.message);
                 // Fallback if AI fails: just use the meta description
                 extractedData.aboutUs = metaDesc || "AI Extraction failed, but here is a raw snippet: " + scrapedText.substring(0, 100) + "...";
             }
         } else {
-            console.log(`[Institutions API] No Groq API Key found. Falling back to basic extraction.`);
-            extractedData.aboutUs = metaDesc || (scrapedText.substring(0, 200) + '...');
+            // Even without GROQ_API_KEY, attempt extraction via other configured AI providers if available
+            if (process.env.GEMINI_API_KEY?.trim() || process.env.CEREBRAS_API_KEY?.trim() || process.env.OPENROUTER_API_KEY?.trim()) {
+                try {
+                    const aiRes = await aiHelper.callAI([{ role: 'user', content: `Extract summary as JSON {"aboutUs","mission","vision","contactEmail","contactPhone","address"} from:\n${scrapedText}` }], {
+                        task: 'general',
+                        jsonMode: true,
+                        temperature: 0.1
+                    });
+                    const parsedResult = JSON.parse(aiRes?.text || '{}');
+                    extractedData.aboutUs = parsedResult.aboutUs || metaDesc || (scrapedText.substring(0, 200) + '...');
+                    extractedData.mission = parsedResult.mission || "";
+                    extractedData.vision = parsedResult.vision || "";
+                    extractedData.contactEmail = parsedResult.contactEmail || "";
+                    extractedData.contactPhone = parsedResult.contactPhone || "";
+                    extractedData.address = parsedResult.address || "";
+                } catch {
+                    extractedData.aboutUs = metaDesc || (scrapedText.substring(0, 200) + '...');
+                }
+            } else {
+                console.log(`[Institutions API] No AI API Key found. Falling back to basic extraction.`);
+                extractedData.aboutUs = metaDesc || (scrapedText.substring(0, 200) + '...');
+            }
         }
         
         extractedData.lastExtractedAt = new Date();

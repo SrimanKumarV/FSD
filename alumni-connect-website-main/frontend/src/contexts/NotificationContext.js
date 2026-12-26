@@ -38,13 +38,15 @@ export const NotificationProvider = ({ children }) => {
     }
   }, [user?._id]);
 
-  // Fetch notifications
+  // Fetch notifications (Socket.IO pushes live updates; polling acts as low-frequency reconciliation)
   const { data: notificationsData, isLoading } = useQuery(
     ['notifications'],
     () => api.get('/notifications?limit=100').then(res => res.data),
     { 
       enabled: !!user,
-      refetchInterval: 30000, // Refetch every 30 seconds
+      refetchInterval: isConnected ? 180000 : 60000,
+      staleTime: 60000,
+      refetchOnWindowFocus: !isConnected,
       onSuccess: (data) => {
         setNotifications(data.notifications || []);
         setUnreadCount(data.notifications?.filter(n => !n.isRead).length || 0);

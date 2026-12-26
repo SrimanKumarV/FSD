@@ -36,6 +36,12 @@ function initCalendarWatchRenewalCron() {
           console.warn(`[CalendarWatchCron] Maintenance sync warning for user ${conn.userId}:`, err.message);
         }
       }
+
+      // Periodically prune expired notifications safely across instances
+      const Notification = require('../models/Notification');
+      if (typeof Notification.deleteExpired === 'function') {
+        await Notification.deleteExpired().catch(() => {});
+      }
     } catch (error) {
       console.error('[CalendarWatchCron] Error in calendar maintenance cron:', error.message);
     } finally {

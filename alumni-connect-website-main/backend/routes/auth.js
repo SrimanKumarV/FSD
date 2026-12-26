@@ -185,9 +185,7 @@ router.post('/login', loginLimiter, [
 
 router.get('/me', protect, async (req, res) => {
   try {
-    // Re-use User from models here for simplicity, or we can move it to user service
-    const User = require('../models/User');
-    const user = await User.findById(req.user._id);
+    const user = req.user;
     if (!user) return res.status(404).json({ message: 'User not found' });
     res.json({ success: true, user: typeof user.getPrivateProfile === 'function' ? user.getPrivateProfile() : user.getPublicProfile() });
   } catch (error) {

@@ -26,9 +26,9 @@ export const useGoogleCalendarStatus = (userId = 'current') => {
     {
       initialData: () => getCachedSnapshotEntry(cacheKey)?.data,
       initialDataUpdatedAt: () => getCachedSnapshotEntry(cacheKey)?.updatedAt,
-      staleTime: 30 * 1000, // Revalidate quickly in background
-      refetchOnMount: 'always',
-      refetchOnWindowFocus: true
+      staleTime: 2 * 60 * 1000,
+      refetchOnMount: true,
+      refetchOnWindowFocus: false
     }
   );
 };
@@ -68,8 +68,8 @@ export const useGoogleCalendarEvents = (filters = {}, userId = 'current') => {
       initialData: () => getCachedSnapshotEntry(cacheKey)?.data,
       initialDataUpdatedAt: () => getCachedSnapshotEntry(cacheKey)?.updatedAt,
       placeholderData: () => getCachedSnapshotEntry(cacheKey)?.data,
-      staleTime: 30 * 1000, // Instant cache read, fast background re-update
-      refetchOnMount: 'always',
+      staleTime: 60 * 1000,
+      refetchOnMount: true,
       keepPreviousData: true
     }
   );
@@ -78,7 +78,8 @@ export const useGoogleCalendarEvents = (filters = {}, userId = 'current') => {
 /**
  * Hook to retrieve today's schedule context and free time windows for Activity Hub & Dashboard
  */
-export const useGoogleScheduleContext = (params = {}) => {
+export const useGoogleScheduleContext = (params = {}, options = {}) => {
+  const enabled = options.enabled !== undefined ? Boolean(options.enabled) : true;
   return useQuery(
     CALENDAR_KEYS.scheduleContext(params),
     async () => {
@@ -86,8 +87,10 @@ export const useGoogleScheduleContext = (params = {}) => {
       return response.data || response;
     },
     {
-      staleTime: 60 * 1000,
-      refetchInterval: 5 * 60 * 1000 // periodic background refresh
+      enabled,
+      staleTime: 2 * 60 * 1000,
+      refetchInterval: enabled ? 5 * 60 * 1000 : false,
+      refetchOnWindowFocus: false
     }
   );
 };

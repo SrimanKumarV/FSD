@@ -10,7 +10,7 @@ const { protect, admin } = require('../middleware/auth');
 // @access  Private
 router.get('/my-tasks', protect, async (req, res) => {
   try {
-    const user = await User.findById(req.user.id);
+    const user = req.user || await User.findById(req.user.id).select('role completedTasks').lean();
     if (!user) return res.status(404).json({ message: 'User not found' });
     
     // Find tasks that match the user's role or 'all'
@@ -19,7 +19,7 @@ router.get('/my-tasks', protect, async (req, res) => {
       isActive: true,
       targetAudience: { $in: targetAudiences },
       _id: { $nin: user.completedTasks || [] }
-    }).sort({ createdAt: -1 }).limit(100);
+    }).sort({ createdAt: -1 }).limit(100).lean();
 
     res.json(tasks);
   } catch (error) {

@@ -2,6 +2,9 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const UserSession = require('../models/UserSession');
 
+const SESSION_TOUCH_THROTTLE_MS = Math.max(30000, Number(process.env.SESSION_TOUCH_THROTTLE_MS || 3 * 60 * 1000));
+const sessionTouchCache = new Map();
+
 // Helper: reject any restricted/challenge/OAuth temp token from being used as a session token
 const isRestrictedToken = (decoded) => Boolean(!decoded || !decoded.id || decoded.type || decoded.provider);
 
@@ -53,7 +56,17 @@ const protect = async (req, res, next) => {
             return res.status(401).json({ message: 'This session has been signed out. Please sign in again.', code: 'SESSION_REVOKED' });
           }
           if (session) {
-            UserSession.updateOne({ _id: session._id }, { $set: { lastActiveAt: new Date() } }).catch(() => {});
+            const sessionKey = String(session._id);
+            const nowMs = Date.now();
+            const lastTouch = sessionTouchCache.get(sessionKey) || (session.lastActiveAt ? new Date(session.lastActiveAt).getTime() : 0);
+            if (!lastTouch || (nowMs - lastTouch) >= SESSION_TOUCH_THROTTLE_MS) {
+              if (sessionTouchCache.size >= 2000) {
+                const oldestKey = sessionTouchCache.keys().next().value;
+                if (oldestKey !== undefined) sessionTouchCache.delete(oldestKey);
+              }
+              sessionTouchCache.set(sessionKey, nowMs);
+              UserSession.updateOne({ _id: session._id }, { $set: { lastActiveAt: new Date(nowMs) } }).catch(() => {});
+            }
           }
         } catch {
           // Graceful fallback in isolated unit tests without UserSession collection mocked

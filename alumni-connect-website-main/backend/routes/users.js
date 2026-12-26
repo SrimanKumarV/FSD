@@ -28,13 +28,22 @@ router.get('/dashboard', protect, async (req, res) => {
     const userId = req.user.id;
     const role = req.user.role;
 
-    // 1. Fetch Stats
+    // 1. Fetch Stats + Recent Notifications in parallel
     let stats = [];
+    const notificationsPromise = Notification.find({ recipient: userId })
+      .sort({ createdAt: -1 })
+      .limit(4)
+      .select('type title content createdAt isRead')
+      .lean();
+
     if (role === 'student') {
-      const mentorshipCount = await Mentorship.countDocuments({ student: userId });
-      const jobsAppliedCount = await Job.countDocuments({ 'applications.applicant': userId });
-      const eventsCount = await Event.countDocuments({ attendees: userId });
-      const forumPostsCount = await ForumPost.countDocuments({ author: userId });
+      const [mentorshipCount, jobsAppliedCount, eventsCount, forumPostsCount, notifications] = await Promise.all([
+        Mentorship.countDocuments({ student: userId }),
+        Job.countDocuments({ 'applications.applicant': userId }),
+        Event.countDocuments({ attendees: userId }),
+        ForumPost.countDocuments({ author: userId }),
+        notificationsPromise
+      ]);
 
       stats = [
         { name: 'Mentorship Requests', value: mentorshipCount, change: '+1', changeType: 'increase', iconName: 'Users', color: 'alumni' },
@@ -42,12 +51,16 @@ router.get('/dashboard', protect, async (req, res) => {
         { name: 'Events Registered', value: eventsCount, change: '+1', changeType: 'increase', iconName: 'Calendar', color: 'primary' },
         { name: 'Forum Posts', value: forumPostsCount, change: '+3', changeType: 'increase', iconName: 'MessageSquare', color: 'success' }
       ];
+      var recentNotifications = notifications;
     } else {
       // Alumni stats
-      const mentorshipsCount = await Mentorship.countDocuments({ mentor: userId });
-      const jobsPostedCount = await Job.countDocuments({ postedBy: userId });
-      const eventsCount = await Event.countDocuments({ attendees: userId });
-      const forumPostsCount = await ForumPost.countDocuments({ author: userId });
+      const [mentorshipsCount, jobsPostedCount, eventsCount, forumPostsCount, notifications] = await Promise.all([
+        Mentorship.countDocuments({ mentor: userId }),
+        Job.countDocuments({ postedBy: userId }),
+        Event.countDocuments({ attendees: userId }),
+        ForumPost.countDocuments({ author: userId }),
+        notificationsPromise
+      ]);
 
       stats = [
         { name: 'Mentorship Requests', value: mentorshipsCount, change: '+2', changeType: 'increase', iconName: 'Users', color: 'alumni' },
@@ -55,12 +68,11 @@ router.get('/dashboard', protect, async (req, res) => {
         { name: 'Events Registered', value: eventsCount, change: '+1', changeType: 'increase', iconName: 'Calendar', color: 'primary' },
         { name: 'Forum Posts', value: forumPostsCount, change: '+2', changeType: 'increase', iconName: 'MessageSquare', color: 'success' }
       ];
+      var recentNotifications = notifications;
     }
 
-    // 2. Fetch Recent Activities (Notifications)
-    const notifications = await Notification.find({ recipient: userId })
-      .sort({ createdAt: -1 })
-      .limit(4);
+    // 2. Format Recent Activities
+    const notifications = recentNotifications;
 
     const recentActivities = notifications.map(notif => {
       let iconName = 'Info';

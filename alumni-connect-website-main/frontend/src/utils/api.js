@@ -151,7 +151,9 @@ export const triggerFailover = (failedUrl) => {
 };
 
 // ─── Startup Background Health Probe ──────────────────────────────────────────
-// Quickly tests candidates in the background and promotes the fastest live backend.
+// Manual/opt-in helper; NOT run automatically on page load so sleeping free-tier
+// replicas are not woken up on every visitor session. Reactive failover in the
+// response interceptor switches backends automatically if the primary fails.
 export const probeAndSelectFastestBackend = async () => {
   if (typeof window === 'undefined' || activeBackendUrls.length <= 1) return;
 
@@ -160,7 +162,7 @@ export const probeAndSelectFastestBackend = async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
     try {
-      const res = await fetch(`${root}/api/health`, {
+      const res = await fetch(`${root}/api/health?mode=live`, {
         method: 'GET',
         signal: controller.signal,
         cache: 'no-store'
@@ -207,13 +209,6 @@ export const probeAndSelectFastestBackend = async () => {
   }
 };
 
-// Initiate non-blocking probe on load
-if (typeof window !== 'undefined') {
-  setTimeout(() => {
-    probeAndSelectFastestBackend();
-  }, 100);
-}
-
 // ─── Axios Instance ───────────────────────────────────────────────────────────
 const api = axios.create({
   baseURL: activeBackendUrls[0],
@@ -247,46 +242,48 @@ export const setCsrfToken = (token) => {
   }
 };
 
-let isInitializingCsrf = false;
-export const initCsrfToken = async () => {
-  if (typeof window === 'undefined' || isInitializingCsrf) return;
-  isInitializingCsrf = true;
-  try {
-    const backendUrl = getActiveBackendUrl();
-    let token = null;
+let inFlightCsrfPromise = null;
+export const initCsrfToken = async (force = false) => {
+  if (typeof window === 'undefined') return;
+  const hasCookie = typeof document !== 'undefined' && document.cookie.includes('XSRF-TOKEN=');
+  if (!force && (csrfTokenMemory || hasCookie || mobileTokenStore.get())) {
+    return;
+  }
+  if (inFlightCsrfPromise) return inFlightCsrfPromise;
 
+  inFlightCsrfPromise = (async () => {
     try {
-      const res = await axios.get(`${backendUrl}/csrf-token`, {
-        withCredentials: true,
-        headers: { 'ngrok-skip-browser-warning': 'true' }
-      });
-      token = res.data?.csrfToken || res.headers?.['x-csrf-token'] || res.headers?.['X-CSRF-Token'];
-    } catch (e1) {
+      const backendUrl = getActiveBackendUrl();
+      let token = null;
+
       try {
-        const res = await axios.get(`${backendUrl}/auth/csrf-token`, {
+        const res = await axios.get(`${backendUrl}/csrf-token`, {
           withCredentials: true,
           headers: { 'ngrok-skip-browser-warning': 'true' }
         });
         token = res.data?.csrfToken || res.headers?.['x-csrf-token'] || res.headers?.['X-CSRF-Token'];
-      } catch (e2) { }
-    }
+      } catch (e1) {
+        try {
+          const res = await axios.get(`${backendUrl}/auth/csrf-token`, {
+            withCredentials: true,
+            headers: { 'ngrok-skip-browser-warning': 'true' }
+          });
+          token = res.data?.csrfToken || res.headers?.['x-csrf-token'] || res.headers?.['X-CSRF-Token'];
+        } catch (e2) { }
+      }
 
-    if (token) {
-      setCsrfToken(token);
+      if (token) {
+        setCsrfToken(token);
+      }
+    } catch (e) {
+      // Non-fatal background bootstrap
+    } finally {
+      inFlightCsrfPromise = null;
     }
-  } catch (e) {
-    // Non-fatal background bootstrap
-  } finally {
-    isInitializingCsrf = false;
-  }
+  })();
+
+  return inFlightCsrfPromise;
 };
-
-// Proactively bootstrap CSRF token in browser environment
-if (typeof window !== 'undefined') {
-  setTimeout(() => {
-    initCsrfToken().catch(() => {});
-  }, 100);
-}
 
 // ─── Server Unavailability Detector ───────────────────────────────────────────
 // Detects when a backend instance is suspended, down, timed out, or returning gateway errors

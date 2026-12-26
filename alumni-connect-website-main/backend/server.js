@@ -168,6 +168,11 @@ app.use(hpp());
 if (process.env.NODE_ENV !== 'test') {
   mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/alumnex-connect', {
     family: 4, // Force IPv4
+    maxPoolSize: Math.max(5, Number(process.env.MONGO_MAX_POOL_SIZE || 10)),
+    minPoolSize: 1,
+    serverSelectionTimeoutMS: 5000,
+    socketTimeoutMS: 20000,
+    maxIdleTimeMS: 60000
   })
     .then(async () => {
       console.log('Connected to MongoDB');
@@ -252,27 +257,84 @@ app.get('/', (req, res) => {
   res.send('Alumni Portal Server is up and running!');
 });
 
+// Lightweight short-lived cache for /api/health dependency probes (prevents Redis ping storms)
+const HEALTH_DIAG_CACHE_MS = 15000;
+let cachedHealthDeps = null;
+let cachedHealthDepsAt = 0;
+let inFlightHealthDeps = null;
+
+async function getHealthDependencies(fresh = false) {
+  const now = Date.now();
+  const useCache = process.env.NODE_ENV !== 'test' && !fresh;
+  if (useCache && cachedHealthDeps && now - cachedHealthDepsAt < HEALTH_DIAG_CACHE_MS) {
+    return cachedHealthDeps;
+  }
+  if (useCache && inFlightHealthDeps) {
+    return inFlightHealthDeps;
+  }
+
+  const run = (async () => {
+    let redisStats = null;
+    let coordStats = null;
+    try {
+      [redisStats, coordStats] = await Promise.all([
+        typeof cache.getDiagnostics === 'function'
+          ? cache.getDiagnostics().catch(err => ({ mode: 'unknown', connected: false, status: 'failing', error: err.message }))
+          : null,
+        typeof coordinationRedis.getDiagnostics === 'function'
+          ? coordinationRedis.getDiagnostics().catch(err => ({ mode: 'unknown', sharedConfigured: Boolean(process.env.SOCKET_REDIS_URL), crossInstanceCoordinated: false, connected: false, status: 'failing', error: err.message }))
+          : null
+      ]);
+    } catch (err) {
+      redisStats = { mode: 'unknown', connected: false, status: 'failing', error: err.message };
+    }
+    const result = { redisStats, coordStats };
+    if (process.env.NODE_ENV !== 'test') {
+      cachedHealthDeps = result;
+      cachedHealthDepsAt = Date.now();
+    }
+    return result;
+  })();
+
+  if (useCache) {
+    inFlightHealthDeps = run.finally(() => { inFlightHealthDeps = null; });
+    return inFlightHealthDeps;
+  }
+  return run;
+}
+
 app.get('/api/health', async (req, res) => {
   const mongoState = mongoose.connection.readyState;
   const mongoHealthy = mongoState === 1;
-  let redisStats = null;
-  let coordStats = null;
-  try {
-    [redisStats, coordStats] = await Promise.all([
-      typeof cache.getDiagnostics === 'function'
-        ? cache.getDiagnostics().catch(err => ({ mode: 'unknown', connected: false, status: 'failing', error: err.message }))
-        : null,
-      typeof coordinationRedis.getDiagnostics === 'function'
-        ? coordinationRedis.getDiagnostics().catch(err => ({ mode: 'unknown', sharedConfigured: Boolean(process.env.SOCKET_REDIS_URL), crossInstanceCoordinated: false, connected: false, status: 'failing', error: err.message }))
-        : null
-    ]);
-  } catch (err) {
-    redisStats = { mode: 'unknown', connected: false, status: 'failing', error: err.message };
+  const mem = process.memoryUsage();
+  const os = require('os');
+  const isLivenessOnly = req.query.mode === 'live' || req.query.mode === 'liveness';
+
+  if (isLivenessOnly) {
+    return res.status(mongoHealthy ? 200 : 503).json({
+      status: mongoHealthy ? 'ok' : 'degraded',
+      mode: 'liveness',
+      service: 'alumnex-backend',
+      instance: process.env.RENDER_SERVICE_NAME || process.env.RENDER_EXTERNAL_URL || os.hostname(),
+      uptimeSeconds: Math.round(process.uptime()),
+      memory: {
+        rssMb: Math.round(mem.rss / (1024 * 1024)),
+        heapUsedMb: Math.round(mem.heapUsed / (1024 * 1024)),
+        heapTotalMb: Math.round(mem.heapTotal / (1024 * 1024))
+      },
+      dependencies: {
+        mongodb: { status: mongoHealthy ? 'healthy' : 'failing', readyState: mongoState }
+      },
+      timestamp: new Date().toISOString()
+    });
   }
+
+  const { redisStats, coordStats } = await getHealthDependencies(req.query.fresh === 'true');
 
   const callsModule = require('./routes/calls');
   const webrtc = typeof callsModule.getWebRtcReadiness === 'function' ? callsModule.getWebRtcReadiness() : null;
 
+  const singleInstanceMode = process.env.SINGLE_INSTANCE_MODE === 'true';
   const multiInstanceCoordinated = Boolean(
     coordStats?.sharedConfigured &&
     coordStats?.crossInstanceCoordinated &&
@@ -282,15 +344,13 @@ app.get('/api/health', async (req, res) => {
   const coordinationDegraded = !mongoHealthy
     || redisStats?.status === 'failing'
     || (coordStats?.sharedConfigured && (coordStats?.status === 'failing' || coordStats?.status === 'degraded' || coordStats?.permissionDenied || coordStats?.writable === false))
-    || (process.env.NODE_ENV === 'production' && !multiInstanceCoordinated);
+    || (process.env.NODE_ENV === 'production' && !singleInstanceMode && !multiInstanceCoordinated);
 
-  const mem = process.memoryUsage();
-  const os = require('os');
   const overallStatus = coordinationDegraded ? 'degraded' : 'ok';
 
   res.status(200).json({
     status: overallStatus,
-    coordinationStatus: multiInstanceCoordinated ? 'healthy' : 'degraded',
+    coordinationStatus: singleInstanceMode ? 'single-instance' : (multiInstanceCoordinated ? 'healthy' : 'degraded'),
     service: 'alumnex-backend',
     instance: process.env.RENDER_SERVICE_NAME || process.env.RENDER_EXTERNAL_URL || os.hostname(),
     externalUrl: process.env.RENDER_EXTERNAL_URL || null,
@@ -343,19 +403,20 @@ app.use('*', (req, res) => {
 
 const PORT = process.env.PORT || 5000;
 
-// Keep Render free tier awake by pinging itself every 14 minutes
-if (process.env.RENDER_EXTERNAL_URL) {
+// Respect Render free-tier idle-sleep by default. Only opt in when ENABLE_SELF_PING=true.
+if (process.env.RENDER_EXTERNAL_URL && process.env.ENABLE_SELF_PING === 'true') {
   const https = require('https');
   const PING_INTERVAL = 14 * 60 * 1000; // 14 minutes
-  
-  setInterval(() => {
-    https.get(`${process.env.RENDER_EXTERNAL_URL}/`, (resp) => {
-      console.log(`[Self-Ping] Keep-awake ping sent to ${process.env.RENDER_EXTERNAL_URL} - Status: ${resp.statusCode}`);
+
+  const selfPingTimer = setInterval(() => {
+    https.get(`${process.env.RENDER_EXTERNAL_URL}/api/health?mode=live`, (resp) => {
+      resp.resume();
     }).on("error", (err) => {
       console.error("[Self-Ping] Keep-awake ping failed: " + err.message);
     });
   }, PING_INTERVAL);
-  console.log(`[Self-Ping] Mechanism enabled for ${process.env.RENDER_EXTERNAL_URL}`);
+  if (typeof selfPingTimer.unref === 'function') selfPingTimer.unref();
+  console.log(`[Self-Ping] Mechanism explicitly enabled for ${process.env.RENDER_EXTERNAL_URL}`);
 }
 
 if (process.env.NODE_ENV !== 'test') {

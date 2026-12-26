@@ -11,8 +11,8 @@ import { NotificationProvider } from './contexts/NotificationContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { ConfirmProvider } from './contexts/ConfirmContext';
 import { CallProvider } from './contexts/CallContext';
-import GlobalCallOverlay from './components/chat/VideoCallOverlay';
-import FloatingAIAssistant from './components/chat/FloatingAIAssistant';
+const GlobalCallOverlay = lazy(() => import('./components/chat/VideoCallOverlay'));
+const FloatingAIAssistant = lazy(() => import('./components/chat/FloatingAIAssistant'));
 import AppUpdateManager from './components/update/AppUpdateManager';
 import MobileAppInstallBanner from './components/update/MobileAppInstallBanner';
 import { WifiOff } from 'lucide-react';
@@ -196,9 +196,11 @@ const AppStartupHandler = () => {
   const { isAuthenticated, isLoading } = useAuth();
 
   useEffect(() => {
-    // Proactively initialize CSRF token on startup
+    // Proactively initialize CSRF token once on cold startup (skipped if cookie/token exists)
     initCsrfToken().catch(() => {});
+  }, []);
 
+  useEffect(() => {
     const isColdStartup = !sessionStorage.getItem('alumnex_session_active');
     if (isColdStartup) {
       sessionStorage.setItem('alumnex_session_active', 'true');
@@ -313,8 +315,10 @@ function App() {
                     <AppearanceSyncCoordinator />
                     <IntroSplashCoordinator />
                     <OfflineBanner />
-                    <GlobalCallOverlay />
-                    <FloatingAIAssistant />
+                    <Suspense fallback={null}>
+                      <GlobalCallOverlay />
+                      <FloatingAIAssistant />
+                    </Suspense>
                     <AppUpdateManager />
                     <MobileAppInstallBanner />
                     <div className="animated-bg"></div>

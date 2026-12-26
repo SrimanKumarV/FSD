@@ -1,5 +1,26 @@
 const nodemailer = require('nodemailer');
 
+const transporterPoolCache = new Map();
+
+function getPooledTransporter(host, port, secure, user, pass) {
+  const key = `${host}:${port}:${user}:${pass ? pass.slice(0, 8) : ''}`;
+  if (!transporterPoolCache.has(key)) {
+    transporterPoolCache.set(key, nodemailer.createTransport({
+      pool: true,
+      maxConnections: 3,
+      maxMessages: 100,
+      host,
+      port,
+      secure,
+      auth: { user, pass },
+      tls: {
+        rejectUnauthorized: process.env.SMTP_INSECURE_TLS === 'true' ? false : true
+      }
+    }));
+  }
+  return transporterPoolCache.get(key);
+}
+
 /**
  * Send an email using Brevo (SMTP Relay or HTTPS API) or Nodemailer fallback
  * @param {Object} options - Email options
@@ -14,39 +35,32 @@ const sendEmail = async (options) => {
   const senderEmail = process.env.EMAIL_USER || 'alumnexconnect@gmail.com';
   const senderName = process.env.FROM_NAME || 'Alumnex Connect';
 
-  // SMS Forwarding logic (safe check - only run if mongoose is connected)
-  try {
-    const mongoose = require('mongoose');
-    if (mongoose.connection && mongoose.connection.readyState === 1) {
-      const User = require('../models/User');
-      const user = await User.findOne({ email: options.email });
-      if (user && user.phoneVerified && user.smsNotifications && user.phoneNumber) {
-        const cleanText = options.message.replace(/<[^>]*>?/gm, ' ').replace(/\s+/g, ' ').trim();
-        const shortMsg = `Alumnex: ${options.subject} - ${cleanText.substring(0, 140)}`;
-        console.log(`[SMS NOTIFICATION FORWARDING] To: ${user.phoneNumber} | Subj: ${options.subject}`);
-        const sendSMS = require('./sendSMS');
-        await sendSMS(user.phoneNumber, shortMsg).catch(err => console.error('SMS send error:', err));
+  // SMS Forwarding logic (only query MongoDB when Fast2SMS is configured)
+  if (process.env.FAST2SMS_API_KEY) {
+    try {
+      const mongoose = require('mongoose');
+      if (mongoose.connection && mongoose.connection.readyState === 1) {
+        const User = require('../models/User');
+        const user = await User.findOne({ email: options.email })
+          .select('phoneVerified smsNotifications phoneNumber')
+          .lean();
+        if (user && user.phoneVerified && user.smsNotifications && user.phoneNumber) {
+          const cleanText = options.message.replace(/<[^>]*>?/gm, ' ').replace(/\s+/g, ' ').trim();
+          const shortMsg = `Alumnex: ${options.subject} - ${cleanText.substring(0, 140)}`;
+          console.log(`[SMS NOTIFICATION FORWARDING] To: ${user.phoneNumber} | Subj: ${options.subject}`);
+          const sendSMS = require('./sendSMS');
+          await sendSMS(user.phoneNumber, shortMsg).catch(err => console.error('SMS send error:', err));
+        }
       }
+    } catch (e) {
+      console.error('Failed to forward SMS notification:', e.message);
     }
-  } catch (e) {
-    console.error('Failed to forward SMS notification:', e.message);
   }
 
   // 1. Try Brevo SMTP Relay (keeps Brevo SMTP key active directly on port 587)
   if (smtpKey) {
     try {
-      const transporter = nodemailer.createTransport({
-        host: 'smtp-relay.brevo.com',
-        port: 587,
-        secure: false, // TLS
-        auth: {
-          user: senderEmail,
-          pass: smtpKey
-        },
-        tls: {
-          rejectUnauthorized: process.env.SMTP_INSECURE_TLS === 'true' ? false : true
-        }
-      });
+      const transporter = getPooledTransporter('smtp-relay.brevo.com', 587, false, senderEmail, smtpKey);
 
       const info = await transporter.sendMail({
         from: `"${senderName}" <${senderEmail}>`,

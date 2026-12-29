@@ -11,7 +11,8 @@ import {
   History,
   X,
   Unlink,
-  RotateCcw
+  RotateCcw,
+  Pencil
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../../../contexts/ConfirmContext';
@@ -30,6 +31,9 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
 
   const [startTarget, setStartTarget] = useState(null);
   const [startDates, setStartDates] = useState({ startDate: '', endDate: '' });
+
+  const [editTarget, setEditTarget] = useState(null);
+  const [editForm, setEditForm] = useState({ name: '', goal: '', startDate: '', endDate: '' });
 
   const [completeTarget, setCompleteTarget] = useState(null);
   const [moveDestination, setMoveDestination] = useState('backlog');
@@ -100,6 +104,34 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
       refresh();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Unable to start sprint.');
+    }
+  };
+
+  const openEditSprint = (sp) => {
+    setEditTarget(sp);
+    setEditForm({
+      name: sp.name || '',
+      goal: sp.goal || '',
+      startDate: sp.startDate ? new Date(sp.startDate).toISOString().slice(0, 10) : '',
+      endDate: sp.endDate ? new Date(sp.endDate).toISOString().slice(0, 10) : ''
+    });
+  };
+
+  const handleUpdateSprint = async (e) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    try {
+      await workspaceApi.updateSprint(editTarget._id, {
+        name: editForm.name,
+        goal: editForm.goal,
+        startDate: editForm.startDate || null,
+        endDate: editForm.endDate || null
+      });
+      toast.success(`Updated sprint "${editForm.name}".`);
+      setEditTarget(null);
+      refresh();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Unable to update sprint.');
     }
   };
 
@@ -247,13 +279,23 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
                   </div>
                 </div>
                 {canManageSprint && (
-                  <button
-                    type="button"
-                    onClick={() => { setCompleteTarget(activeSprint); setMoveDestination(plannedSprints[0]?._id || 'backlog'); }}
-                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
-                  >
-                    <CheckCircle2 className="w-4 h-4" /> Complete Sprint
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditSprint(activeSprint)}
+                      aria-label={`Edit ${activeSprint.name}`}
+                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold"
+                    >
+                      <Pencil className="w-3.5 h-3.5" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setCompleteTarget(activeSprint); setMoveDestination(plannedSprints[0]?._id || 'backlog'); }}
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
+                    >
+                      <CheckCircle2 className="w-4 h-4" /> Complete Sprint
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -317,6 +359,14 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
                         className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold"
                       >
                         <Play className="w-3.5 h-3.5" /> Start Sprint
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditSprint(sp)}
+                        aria-label={`Edit ${sp.name}`}
+                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold"
+                      >
+                        <Pencil className="w-3.5 h-3.5" /> Edit
                       </button>
                       <button type="button" onClick={() => handleDeleteSprint(sp)} aria-label={`Delete ${sp.name}`} className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20">
                         <Trash2 className="w-4 h-4" />
@@ -457,6 +507,40 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setCreateSprintOpen(false)} className="px-3 py-2 rounded-lg border text-xs">Cancel</button>
               <button type="submit" className="px-4 py-2 rounded-lg bg-primary-600 text-white text-xs font-semibold">Create</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Sprint Modal */}
+      {editTarget && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <form onSubmit={handleUpdateSprint} role="dialog" aria-modal="true" className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Edit Sprint</h3>
+              <button type="button" onClick={() => setEditTarget(null)} aria-label="Close"><X className="w-4 h-4" /></button>
+            </div>
+            <div>
+              <label htmlFor="ed-name" className="block text-xs font-semibold mb-1">Sprint Name *</label>
+              <input id="ed-name" required value={editForm.name} onChange={(e) => setEditForm(f => ({ ...f, name: e.target.value }))} className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm" />
+            </div>
+            <div>
+              <label htmlFor="ed-goal" className="block text-xs font-semibold mb-1">Sprint Goal</label>
+              <textarea id="ed-goal" rows={2} value={editForm.goal} onChange={(e) => setEditForm(f => ({ ...f, goal: e.target.value }))} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="ed-start" className="block text-xs font-semibold mb-1.5">Start Date</label>
+                <CompactDateField id="ed-start" value={editForm.startDate} onChange={(val) => setEditForm(f => ({ ...f, startDate: val }))} placeholder="Pick start" ariaLabel="Edit sprint start date" />
+              </div>
+              <div>
+                <label htmlFor="ed-end" className="block text-xs font-semibold mb-1.5">End Date</label>
+                <CompactDateField id="ed-end" value={editForm.endDate} onChange={(val) => setEditForm(f => ({ ...f, endDate: val }))} placeholder="Pick end" ariaLabel="Edit sprint end date" />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditTarget(null)} className="px-3 py-2 rounded-lg border text-xs">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-primary-600 text-white text-xs font-semibold">Save Changes</button>
             </div>
           </form>
         </div>

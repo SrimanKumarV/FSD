@@ -235,6 +235,9 @@ const Layout = ({ children }) => {
     if (href === '/events') {
       return location.pathname === '/events' || location.pathname === '/calendar';
     }
+    if (href === '/project-collaboration') {
+      return location.pathname === '/project-collaboration' || location.pathname.startsWith('/project-collaboration/');
+    }
     return location.pathname === href;
   };
 

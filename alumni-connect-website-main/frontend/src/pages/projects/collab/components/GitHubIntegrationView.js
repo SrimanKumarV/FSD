@@ -179,7 +179,7 @@ const GitHubIntegrationView = ({ projectKey }) => {
             GitHub Integration
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Authorize GitHub, connect selected repositories, and synchronize commits, issues, pull requests, releases, and Actions.
+            Connect your GitHub account, choose repositories, and view live commits, issues, pull requests, releases, and build activity.
           </p>
         </div>
         {status.connected && (
@@ -213,7 +213,7 @@ const GitHubIntegrationView = ({ projectKey }) => {
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Scopes: {(status.connection?.scopes || []).join(', ') || 'read:user'} · Connected {fmtTime(status.connection?.connectedAt)}
+                  Account active · Connected {fmtTime(status.connection?.connectedAt)}
                 </div>
               </div>
             </div>
@@ -232,12 +232,12 @@ const GitHubIntegrationView = ({ projectKey }) => {
             <div className="space-y-1">
               <div className="text-sm font-bold text-slate-900 dark:text-slate-100">Connect your GitHub account</div>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
-                Uses official GitHub OAuth with CSRF state &amp; PKCE. Requested permissions: <strong>read:user</strong>, <strong>repo</strong> (selected repositories only — never auto-imported), and <strong>read:org</strong>. Tokens are encrypted server-side with AES-256-GCM.
+                Sign in with your GitHub account and choose which repositories to link with this project. Private repositories are never imported unless you select them, and your connection is stored securely.
               </p>
               {!status.oauthConfigured && (
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-2.5 py-1 rounded-lg mt-1">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  Server requires <code className="font-mono">GITHUB_CLIENT_ID</code> and <code className="font-mono">GITHUB_CLIENT_SECRET</code> to authorize.
+                  GitHub sign-in has not been enabled by your site administrator yet.
                 </div>
               )}
             </div>

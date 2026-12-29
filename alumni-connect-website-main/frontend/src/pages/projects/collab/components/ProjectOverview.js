@@ -291,7 +291,7 @@ const ProjectOverview = ({ projectKey, onToggleStar, onProjectLoaded }) => {
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               Workload Distribution
             </h2>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">Live MongoDB aggregation</span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">Live team workload</span>
           </div>
 
           {workload.length === 0 ? (

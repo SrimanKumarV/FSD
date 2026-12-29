@@ -262,7 +262,7 @@ const IssueCreateModal = ({
 
           <div>
             <label htmlFor="ci-desc" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-              Description (Markdown supported)
+              Description (rich formatting supported)
             </label>
             <textarea
               id="ci-desc"

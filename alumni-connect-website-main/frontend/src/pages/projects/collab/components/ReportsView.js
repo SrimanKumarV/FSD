@@ -267,7 +267,7 @@ const ReportsView = ({ projectKey }) => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Reports & Analytics</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Live MongoDB aggregation reports with short-lived caching (60s TTL).
+            Live project progress reports built directly from your tasks, sprints, and releases.
           </p>
         </div>
         <button

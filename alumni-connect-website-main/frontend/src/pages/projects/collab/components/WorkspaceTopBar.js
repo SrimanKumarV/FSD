@@ -322,12 +322,12 @@ const WorkspaceTopBar = ({
                 Project Collaboration Guide
               </div>
               <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                Full Jira-style workspace: Scrum &amp; Kanban boards, Backlog bulk actions, Sprint lifecycle (Edit, Start, Complete &amp; Mark as Incomplete with full issue/story-point rollback), Epics, Timeline, Releases, Components, Project Pages, JQL Filters, Custom Workflows, 11 Reports, Dashboards, Calendar, Automation &amp; RBAC.
+                Plan and track your team&apos;s work in one place: Task Boards, Backlog, Sprints, Epics, Timeline, Releases, Components, Project Notes, GitHub Repositories, Saved Filters, Reports, Dashboards, Calendar, Automation &amp; Team Roles.
               </p>
               <ul className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400 list-disc pl-4">
-                <li>Use <strong>Edit</strong> on active/planned sprints to update name, goal, or dates.</li>
-                <li>Reopen a completed sprint from <strong>Sprint History</strong> to roll back all assigned issues and story points.</li>
-                <li>Protect your account with <strong>TOTP 2FA</strong> under Settings &rarr; Security.</li>
+                <li>Click <strong>Edit</strong> on active or planned sprints to update the name, goal, or dates.</li>
+                <li>Need to undo a completed sprint? Open <strong>Sprint History</strong> and click <strong>Mark as Incomplete</strong> to restore all tasks and story points.</li>
+                <li>Use <strong>GitHub</strong> in the sidebar to connect repositories and view commits, issues, pull requests, and releases.</li>
               </ul>
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
                 <Link
@@ -337,7 +337,7 @@ const WorkspaceTopBar = ({
                 >
                   Open Help Centre
                 </Link>
-                <span className="text-emerald-600 dark:text-emerald-400 font-medium">All Modules Live</span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-medium">Help &amp; Guides</span>
               </div>
             </div>
           )}

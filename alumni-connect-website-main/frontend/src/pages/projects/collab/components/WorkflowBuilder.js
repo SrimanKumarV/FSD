@@ -260,7 +260,7 @@ const WorkflowBuilder = ({ projectKey, issueTypes = [] }) => {
               aria-label="New status slug"
               value={newStatus.id}
               onChange={(e) => setNewStatus(s => ({ ...s, id: e.target.value }))}
-              placeholder="slug (optional)"
+              placeholder="short code (optional)"
               className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono w-32"
             />
             <select

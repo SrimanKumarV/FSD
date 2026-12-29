@@ -339,7 +339,7 @@ const FiltersView = ({ projects = [] }) => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Filters & Issue Search</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Search across accessible projects using structured filters or validated JQL-style queries.
+            Search across your projects using quick dropdown filters or custom search queries.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -479,7 +479,7 @@ const FiltersView = ({ projects = [] }) => {
                     mode === 'jql' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-500'
                   }`}
                 >
-                  <Code2 className="w-3.5 h-3.5" /> Advanced JQL
+                  <Code2 className="w-3.5 h-3.5" /> Advanced Search
                 </button>
               </div>
 
@@ -567,7 +567,7 @@ const FiltersView = ({ projects = [] }) => {
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    aria-label="JQL query"
+                    aria-label="Search query"
                     value={jqlInput}
                     onChange={(e) => setJqlInput(e.target.value)}
                     placeholder='project = ALUM AND status = "In Progress" AND assignee = currentUser() ORDER BY priority DESC'

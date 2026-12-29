@@ -117,7 +117,7 @@ const ProjectPagesView = ({ projectKey }) => {
                 rows={12}
                 value={draft.content}
                 onChange={(e) => setDraft(d => ({ ...d, content: e.target.value }))}
-                placeholder="Write documentation in Markdown..."
+                placeholder="Write your project notes, plans, or meeting summary..."
                 aria-label="Page content"
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono"
               />

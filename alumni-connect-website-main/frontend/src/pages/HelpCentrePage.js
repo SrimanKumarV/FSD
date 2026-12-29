@@ -10,10 +10,10 @@ import {
 
 // ── Data ──────────────────────────────────────────────────────────────────────
 const GUIDES = [
-  { icon: KeyRound,     color: '#10b981', label: 'TOTP Two-Factor (2FA)', desc: 'Enable RFC 6238 authenticator apps, save backup recovery codes, and manage trusted devices.' },
-  { icon: KanbanSquare, color: '#3b82f6', label: 'Project Collaboration', desc: 'Jira-style Scrum & Kanban boards, Backlog, Sprints, Epics, Timeline, Releases, Workflows & 11 Reports.' },
-  { icon: Video,        color: '#8b5cf6', label: 'Voice, Video & Group Calls', desc: '1:1 WebRTC calling with TURN relay and LiveKit SFU group calls with real-time presence.' },
-  { icon: Sparkles,     color: '#ec4899', label: 'AI Resume Analyzer', desc: '18-point resume evaluation powered by Groq primary inference with Google Gemini failover.' },
+  { icon: KeyRound,     color: '#10b981', label: 'Two-Factor Sign-In (2FA)', desc: 'Use an authenticator app for extra account protection, save backup codes, and manage trusted devices.' },
+  { icon: KanbanSquare, color: '#3b82f6', label: 'Project Collaboration', desc: 'Organize team work with task boards, sprints, timelines, releases, saved filters, GitHub links & reports.' },
+  { icon: Video,        color: '#8b5cf6', label: 'Voice, Video & Group Calls', desc: 'Clear 1-on-1 voice/video calls and multi-person group calls with automatic reconnect support.' },
+  { icon: Sparkles,     color: '#ec4899', label: 'AI Resume Review', desc: 'Get an 18-point resume review with personalized suggestions to strengthen your applications.' },
   { icon: Users,        color: '#6366f1', label: 'Network & Follow',   desc: 'How to follow alumni, accept requests, and build your network.' },
   { icon: Activity,     color: '#06b6d4', label: 'DevPulse Setup',     desc: 'Link GitHub, LeetCode, HackerRank and GFG to track your score.' },
   { icon: Briefcase,    color: '#f59e0b', label: 'Applying to Jobs',   desc: 'Browse job listings and send applications to alumni postings.' },
@@ -27,27 +27,27 @@ const GUIDES = [
 
 const FAQ_ITEMS = [
   {
-    category: 'Security & 2FA (TOTP)',
+    category: 'Security & Two-Factor (2FA)',
     items: [
       {
-        q: 'How do I enable Two-Factor Authentication (TOTP 2FA)?',
-        a: 'Go to Settings → Security → Two-Factor Authentication and scan the QR code with any RFC 6238 authenticator app (Google Authenticator, Microsoft Authenticator, Authy, or 1Password). Enter the 6-digit code to verify and activate 2FA.'
+        q: 'How do I turn on Two-Factor Authentication (2FA)?',
+        a: 'Go to Settings → Security → Two-Factor Authentication and scan the QR code with any authenticator app (such as Google Authenticator, Microsoft Authenticator, Authy, or 1Password). Enter the 6-digit code shown in your app to turn on 2FA.'
       },
       {
         q: 'What are backup recovery codes and where should I store them?',
-        a: 'When you enable TOTP 2FA, Alumnex generates one-time backup recovery codes. Store them in a password manager or offline safe place—each code can be used once if you lose access to your authenticator app.'
+        a: 'When you turn on 2FA, Alumnex gives you one-time backup recovery codes. Save them in a safe place or password manager—each code lets you sign in once if you lose access to your phone or authenticator app.'
       },
       {
         q: 'How do Trusted Devices work with 2FA?',
-        a: 'During 2FA verification you can choose to trust your current device so you are not prompted for a TOTP code on every login. You can view and revoke any trusted device anytime under Settings → Security.'
+        a: 'During sign-in you can mark your current browser or device as trusted so you are not asked for a 6-digit code every time. You can view and remove any trusted device anytime under Settings → Security.'
       },
       {
-        q: 'What if I lose my authenticator app and backup codes?',
-        a: 'Use the MFA Recovery option on the verification screen to submit an email-verified recovery request. For your protection, recovery tokens expire automatically and all suspicious events are recorded in your security log.'
+        q: 'What if I lose both my authenticator app and my backup codes?',
+        a: 'Click the recovery link on the 2FA verification screen to request email-verified account recovery. For your protection, recovery links expire automatically.'
       },
       {
         q: 'Can I sign out of other active sessions or devices?',
-        a: 'Yes. Go to Settings → Security → Active Sessions to inspect signed-in browsers/devices and revoke any session immediately.'
+        a: 'Yes. Go to Settings → Security → Active Sessions to review signed-in devices and sign out of any session immediately.'
       }
     ]
   },
@@ -55,24 +55,28 @@ const FAQ_ITEMS = [
     category: 'Project Collaboration',
     items: [
       {
-        q: 'What templates and views are included in Project Collaboration?',
-        a: 'Projects support Scrum, Kanban, Bug Tracking, Software Development, and General Management templates. Every project includes Overview, Board, Backlog, Timeline/Roadmap, Issues, Active Sprints & History, Releases, Reports (11 charts), Calendar, Components, Project Pages (Markdown), Filters, Dashboards, and Project Settings (RBAC, Custom Workflows, Automation & Audit Log).'
+        q: 'What project tools and views are included in Project Collaboration?',
+        a: 'You can start with Scrum, Kanban, Bug Tracking, Software, or General Project templates. Every project includes Overview, Task Board, Backlog, Timeline, Issues, Active Sprints & History, Releases, Reports, Calendar, Components, Project Notes, GitHub Repositories, Saved Filters, Dashboards, and Project Settings (Team Roles, Custom Workflows & Automation).'
       },
       {
-        q: 'How do I edit an active or planned sprint?',
-        a: 'Open Active Sprints in your project and click Edit on any active or planned sprint to update its name, sprint goal, start date, or end date. Completed sprints are read-only archived history (standard Jira behavior) unless reopened.'
+        q: 'How do I edit an active or upcoming sprint?',
+        a: 'Open Active Sprints in your project and click Edit on any active or planned sprint to update its name, goal, start date, or end date. Completed sprints are kept as read-only history unless reopened.'
       },
       {
-        q: 'What happens if I mark a completed sprint as incomplete (Reopen)?',
-        a: 'From Sprint History, Project Administrators and Managers can click Mark as Incomplete and choose Planned or Active. When rollback is enabled (on by default), both completed and unfinished issues moved to the backlog or another planned sprint are rolled back into the sprint and story points are recomputed automatically.'
+        q: 'What happens if I mark a completed sprint as incomplete?',
+        a: 'From Sprint History, Project Administrators and Managers can click Mark as Incomplete and choose Planned or Active. Keeping the restore option checked moves both completed and unfinished tasks back into the sprint and updates story points automatically.'
       },
       {
-        q: 'How do I search and filter issues with JQL-style queries?',
-        a: 'Open Filters in your project sidebar to use basic filters or structured queries (for example: status = "in_progress" AND assignee = currentUser() ORDER BY priority DESC). You can save, favorite, and share filters across your team.'
+        q: 'How do I search and save custom task filters?',
+        a: 'Open Filters in your project sidebar to filter by project, status, priority, task type, or assignee, or switch to advanced search for custom conditions. You can save, star, and share filters with your team.'
+      },
+      {
+        q: 'How do I connect a GitHub repository to my project?',
+        a: 'Open GitHub in your project sidebar, click Connect GitHub to sign in securely, and choose the repositories you want to link. Private repositories are never imported unless you explicitly pick them. Once connected, commits, issues, pull requests, and releases stay updated automatically.'
       },
       {
         q: 'Who can manage sprints, workflows, releases, and automation rules?',
-        a: 'Project Collaboration enforces backend role-based access control (Administrator, Manager, Developer, Contributor, Viewer). Only Administrators and Managers can manage sprints, workflows, members, releases, and automation rules.'
+        a: 'Each project member has a role (Administrator, Manager, Developer, Contributor, or Viewer). Only Project Administrators and Managers can change team roles, sprints, workflows, releases, and automation rules.'
       }
     ]
   },
@@ -160,8 +164,8 @@ const FAQ_ITEMS = [
         a: 'You can start a chat with any verified user. Go to Chat → New Conversation and search by name or email.'
       },
       {
-        q: 'How do 1:1 and group video calls work?',
-        a: '1:1 calls use native WebRTC with TURN relay support for reliable NAT traversal. Group calls use LiveKit SFU so multiple participants can join smoothly with automatic reconnect handling.'
+        q: 'How do 1-on-1 and group video calls work?',
+        a: 'Alumnex supports both 1-on-1 voice/video calls and multi-person group calls directly inside Chat. If your network briefly drops, calls attempt to reconnect automatically.'
       },
     ]
   },
@@ -169,12 +173,12 @@ const FAQ_ITEMS = [
     category: 'AI & Mobile App',
     items: [
       {
-        q: 'How does the AI Resume Analyzer work?',
-        a: 'Upload your resume to get an 18-point evaluation with actionable feedback. Inference uses Groq as the primary provider with automatic Google Gemini failover and offline heuristic fallback if providers are temporarily unavailable.'
+        q: 'How does the AI Resume Review work?',
+        a: 'Upload your resume in Resume Analyzer to receive an 18-point quality check with personalized tips and section-by-section improvement suggestions.'
       },
       {
         q: 'Is there an Android app with push notifications?',
-        a: 'Yes. The Alumnex Connect Android wrapper (Capacitor 8.7) supports Firebase Cloud Messaging (FCM) push notifications and deep-link OAuth sign-in.'
+        a: 'Yes. The Alumnex Connect Android app supports instant push notifications for messages, calls, and reminders, plus seamless sign-in.'
       },
     ]
   },

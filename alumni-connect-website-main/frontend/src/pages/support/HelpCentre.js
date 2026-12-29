@@ -18,80 +18,80 @@ import {
   Video
 } from 'lucide-react';
 
+const FEATURED_TOPICS = [
+  {
+    title: 'Two-Factor Sign-In (2FA)',
+    desc: 'Protect your account with an authenticator app, one-time backup codes, trusted devices, and active session management.',
+    category: 'Security & 2FA',
+    icon: KeyRound,
+    color: 'text-emerald-500 bg-emerald-500/10',
+    link: '/settings'
+  },
+  {
+    title: 'Project Collaboration Workspace',
+    desc: 'Organize team tasks with Boards, Backlog, Sprints (including Edit & Reopen rollback), Epics, Timeline, Releases, GitHub Repositories & Reports.',
+    category: 'Collaboration',
+    icon: KanbanSquare,
+    color: 'text-blue-500 bg-blue-500/10',
+    link: '/project-collaboration'
+  },
+  {
+    title: 'Automated Platform Tracking',
+    desc: 'Connect GitHub, LeetCode, and Codeforces to verify daily coding habits without manual check-ins.',
+    category: 'Activity Hub',
+    icon: Zap,
+    color: 'text-amber-500 bg-amber-500/10',
+    link: '/activity?tab=platforms'
+  },
+  {
+    title: 'Voice, Video & Group Calls',
+    desc: 'Start 1-on-1 voice/video calls or multi-person group calls directly in Chat with automatic reconnect support.',
+    category: 'Chat & Calls',
+    icon: Video,
+    color: 'text-violet-500 bg-violet-500/10',
+    link: '/chat'
+  },
+  {
+    title: 'Streak Intelligence & Protection',
+    desc: 'Understand how daily streak boundaries calculate and how streak-at-risk alerts protect your progress.',
+    category: 'Streaks',
+    icon: Flame,
+    color: 'text-rose-500 bg-rose-500/10',
+    link: '/activity?tab=streaks'
+  },
+  {
+    title: 'Consistency Index Breakdown',
+    desc: 'Learn how your 0–100 score is computed using active days (50%), goal execution (30%), and streak continuity (20%).',
+    category: 'Analytics',
+    icon: TrendingUp,
+    color: 'text-indigo-500 bg-indigo-500/10',
+    link: '/activity?tab=analytics'
+  },
+  {
+    title: 'Quiet Hours & Timezone Setup',
+    desc: 'Ensure your day resets match your local device time and pause notifications during sleep hours.',
+    category: 'Settings',
+    icon: Clock,
+    color: 'text-emerald-500 bg-emerald-500/10',
+    link: '/activity?tab=settings'
+  }
+];
+
 const HelpCentre = () => {
   const [searchQuery, setSearchQuery] = useState('');
-
-  const featuredTopics = [
-    {
-      title: 'Two-Factor Authentication (TOTP 2FA)',
-      desc: 'Secure your account with RFC 6238 authenticator apps, backup recovery codes, trusted devices, and active session revocation.',
-      category: 'Security & 2FA',
-      icon: KeyRound,
-      color: 'text-emerald-500 bg-emerald-500/10',
-      link: '/settings'
-    },
-    {
-      title: 'Project Collaboration Workspace',
-      desc: 'Manage Scrum & Kanban boards, Backlog bulk actions, Edit/Reopen Sprints with full issue rollback, Epics, Timeline, Releases, Workflows & 11 Reports.',
-      category: 'Collaboration',
-      icon: KanbanSquare,
-      color: 'text-blue-500 bg-blue-500/10',
-      link: '/project-collaboration'
-    },
-    {
-      title: 'Automated Platform Tracking',
-      desc: 'Connect GitHub, LeetCode, and Codeforces to verify daily coding habits without manual check-ins.',
-      category: 'Activity Hub',
-      icon: Zap,
-      color: 'text-amber-500 bg-amber-500/10',
-      link: '/activity?tab=platforms'
-    },
-    {
-      title: 'Voice, Video & LiveKit Group Calls',
-      desc: 'Start reliable 1:1 WebRTC calls with TURN relay or join LiveKit SFU group calls with real-time presence.',
-      category: 'Chat & Calls',
-      icon: Video,
-      color: 'text-violet-500 bg-violet-500/10',
-      link: '/chat'
-    },
-    {
-      title: 'Streak Intelligence & Protection',
-      desc: 'Understand how daily streak boundaries calculate and how streak-at-risk alerts protect your progress.',
-      category: 'Streaks',
-      icon: Flame,
-      color: 'text-rose-500 bg-rose-500/10',
-      link: '/activity?tab=streaks'
-    },
-    {
-      title: 'Consistency Index Breakdown',
-      desc: 'Learn how your 0–100 score is computed using active days (50%), goal execution (30%), and streak continuity (20%).',
-      category: 'Analytics',
-      icon: TrendingUp,
-      color: 'text-indigo-500 bg-indigo-500/10',
-      link: '/activity?tab=analytics'
-    },
-    {
-      title: 'Quiet Hours & Timezone Setup',
-      desc: 'Ensure your day resets match your local device time and pause notifications during sleep hours.',
-      category: 'Settings',
-      icon: Clock,
-      color: 'text-emerald-500 bg-emerald-500/10',
-      link: '/activity?tab=settings'
-    }
-  ];
 
   const mainCards = [
     {
       title: 'Project Collaboration',
-      desc: 'Jira-style Scrum & Kanban boards, sprints with edit & rollback, epics, timelines, workflows, and reports.',
+      desc: 'Task boards, sprints with edit & undo, epics, timelines, GitHub links, team roles, and progress reports.',
       icon: KanbanSquare,
       color: 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400',
       link: '/project-collaboration',
       badge: 'New'
     },
     {
-      title: 'Security & TOTP 2FA',
-      desc: 'Set up authenticator app MFA, save backup codes, trust devices, and manage active sessions.',
+      title: 'Security & Two-Factor (2FA)',
+      desc: 'Set up an authenticator app, save backup recovery codes, trust devices, and manage signed-in sessions.',
       icon: KeyRound,
       color: 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400',
       link: '/settings',
@@ -106,7 +106,7 @@ const HelpCentre = () => {
     },
     {
       title: 'Full Help Centre & FAQs',
-      desc: 'Search detailed guides and FAQs for 2FA, Project Collaboration, calling, AI Resume Analyzer, and more.',
+      desc: 'Search detailed guides and answers for 2FA, Project Collaboration, calling, AI Resume Review, and more.',
       icon: BookOpen,
       color: 'bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400',
       link: '/help-centre'
@@ -121,14 +121,14 @@ const HelpCentre = () => {
   ];
 
   const filteredTopics = useMemo(() => {
-    if (!searchQuery.trim()) return featuredTopics;
+    if (!searchQuery.trim()) return FEATURED_TOPICS;
     const q = searchQuery.toLowerCase();
-    return featuredTopics.filter(t => 
+    return FEATURED_TOPICS.filter(t => 
       t.title.toLowerCase().includes(q) || 
       t.desc.toLowerCase().includes(q) ||
       t.category.toLowerCase().includes(q)
     );
-  }, [searchQuery, featuredTopics]);
+  }, [searchQuery]);
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 transition-colors duration-300 py-10 px-4 sm:px-6 lg:px-8">

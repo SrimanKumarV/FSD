@@ -568,8 +568,8 @@ describe('ProjectCollaborationWorkspace — Phases 1 & 2', () => {
     expect(await screen.findByText('Critical search hit')).toBeInTheDocument();
     expect(screen.getByText('My Criticals')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Advanced JQL/i }));
-    fireEvent.change(screen.getByLabelText(/JQL query/i), { target: { value: 'priority = highest ORDER BY priority DESC' } });
+    fireEvent.click(screen.getByRole('button', { name: /Advanced Search/i }));
+    fireEvent.change(screen.getByLabelText(/Search query/i), { target: { value: 'priority = highest ORDER BY priority DESC' } });
     fireEvent.click(screen.getByRole('button', { name: /Run Query/i }));
 
     await waitFor(() => {

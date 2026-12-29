@@ -142,8 +142,8 @@ export const PHASE_METADATA = {
   },
   reports: {
     title: 'Reports & Analytics',
-    phase: 'Phase 7',
-    summary: '11 real MongoDB aggregation reports: burndown, burnup, velocity, cumulative flow, control chart, created vs. resolved, workload, and more.'
+    phase: 'Reports',
+    summary: '11 live project reports: burndown, burnup, velocity, cumulative flow, control chart, created vs. resolved, workload, and more.'
   },
   calendar: {
     title: 'Project Calendar',
@@ -157,8 +157,8 @@ export const PHASE_METADATA = {
   },
   filters: {
     title: 'Advanced Search & Filters',
-    phase: 'Phase 6',
-    summary: 'Validated Jira-style query language, saved/starred/shared filters, sorting, column customization, and pagination.'
+    phase: 'Filters',
+    summary: 'Structured search queries, saved/starred/shared filters, sorting, column customization, and pagination.'
   }
 };
 

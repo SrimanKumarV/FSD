@@ -10,6 +10,7 @@
     "send:weekly-digest": "node scripts/sendWeeklyDigest.js"
   },
   "dependencies": {
+    "@sentry/node": "^11.30.0",
     "@socket.io/redis-adapter": "^8.3.0",
     "axios": "^1.22.0",
     "bcryptjs": "^2.4.3",

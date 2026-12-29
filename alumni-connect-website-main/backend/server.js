@@ -20,6 +20,9 @@ dotenv.config();
 const validateEnv = require('./config/validateEnv');
 validateEnv();
 
+const { initBackendSentry } = require('./utils/sentry');
+initBackendSentry();
+
 const app = express();
 app.set('trust proxy', 1);
 const server = http.createServer(app);
@@ -98,6 +101,8 @@ app.use(helmet({
         "https://identitytoolkit.googleapis.com",
         "https://*.livekit.cloud",
         "wss://*.livekit.cloud",
+        "https://*.ingest.sentry.io",
+        "https://*.sentry.io",
         "wss:",
         "ws:"
       ],

@@ -182,7 +182,7 @@ notificationSchema.index({ 'relatedData.eventId': 1 });
 notificationSchema.index({ 'relatedData.forumPostId': 1 });
 notificationSchema.index({ 'relatedData.contestId': 1 });
 notificationSchema.index({ 'relatedData.messageId': 1 });
-notificationSchema.index({ expiresAt: 1 });
+notificationSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 notificationSchema.index({ groupId: 1 });
 
 // Virtual for isExpiredStatus

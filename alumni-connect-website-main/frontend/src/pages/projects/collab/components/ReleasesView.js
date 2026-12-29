@@ -4,6 +4,7 @@ import { Tag, Plus, Trash2, CheckCircle2, Archive, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../../../contexts/ConfirmContext';
 import { workspaceApi } from '../services/workspaceApi';
+import CompactDateField from './CompactDateField';
 
 const STATUS_BADGE = {
   UNRELEASED: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
@@ -152,12 +153,12 @@ const ReleasesView = ({ projectKey }) => {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="rel-start" className="block text-xs font-semibold mb-1">Start Date</label>
-                <input id="rel-start" type="date" value={form.startDate} onChange={(e) => setForm(f => ({ ...f, startDate: e.target.value }))} className="w-full h-9 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
+                <label htmlFor="rel-start" className="block text-xs font-semibold mb-1.5">Start Date</label>
+                <CompactDateField id="rel-start" value={form.startDate} onChange={(val) => setForm(f => ({ ...f, startDate: val }))} placeholder="Pick start" ariaLabel="Release start date" />
               </div>
               <div>
-                <label htmlFor="rel-date" className="block text-xs font-semibold mb-1">Release Date</label>
-                <input id="rel-date" type="date" value={form.releaseDate} onChange={(e) => setForm(f => ({ ...f, releaseDate: e.target.value }))} className="w-full h-9 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
+                <label htmlFor="rel-date" className="block text-xs font-semibold mb-1.5">Release Date</label>
+                <CompactDateField id="rel-date" value={form.releaseDate} onChange={(val) => setForm(f => ({ ...f, releaseDate: val }))} placeholder="Pick target" ariaLabel="Release target date" />
               </div>
             </div>
             <div className="flex justify-end gap-2">

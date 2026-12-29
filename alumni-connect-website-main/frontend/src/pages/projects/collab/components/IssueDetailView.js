@@ -506,7 +506,7 @@ const IssueDetailView = ({ projectKey, issueKey, currentUser, allProjects = [], 
                   type="text"
                   value={linkTargetKey}
                   onChange={(e) => setLinkTargetKey(e.target.value)}
-                  placeholder="Target issue key (e.g. ALUM-2)"
+                  placeholder={`Target issue key (e.g. ${project?.key || 'PROJ'}-2)`}
                   aria-label="Target issue key"
                   className="flex-1 min-w-[160px] h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono uppercase"
                 />

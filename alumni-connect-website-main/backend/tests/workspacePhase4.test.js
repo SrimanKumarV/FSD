@@ -106,6 +106,25 @@ describe('Project Collaboration Workspace — Phase 4 Sprints & Epics', () => {
     const delCompleted = await request(app).delete(`/api/sprints/${s1._id}`).set('Authorization', `Bearer ${ownerTok}`).set('x-mobile-app', 'capacitor');
     expect(delCompleted.status).toBe(400);
 
+    // Developer cannot reopen completed sprint
+    const devReopen = await request(app)
+      .post(`/api/sprints/${s1._id}/reopen`)
+      .set('Authorization', `Bearer ${devTok}`)
+      .set('x-mobile-app', 'capacitor')
+      .send({ targetStatus: 'planned' });
+    expect(devReopen.status).toBe(403);
+
+    // Admin CAN mark completed sprint as incomplete (reopen as active)
+    const reopened = await request(app)
+      .post(`/api/sprints/${s1._id}/reopen`)
+      .set('Authorization', `Bearer ${ownerTok}`)
+      .set('x-mobile-app', 'capacitor')
+      .send({ targetStatus: 'active', restoreIssues: true });
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.sprint.status).toBe('active');
+    expect(reopened.body.sprint.completedAt).toBeNull();
+    expect(reopened.body.sprint.completedSummary).toBeNull();
+
     // Empty planned sprint CAN be deleted
     const s3 = (await request(app).post('/api/sprints').set('Authorization', `Bearer ${ownerTok}`).set('x-mobile-app', 'capacitor').send({ projectId: 'SCRM', name: 'Empty Sprint' })).body.sprint;
     const delEmpty = await request(app).delete(`/api/sprints/${s3._id}`).set('Authorization', `Bearer ${ownerTok}`).set('x-mobile-app', 'capacitor');

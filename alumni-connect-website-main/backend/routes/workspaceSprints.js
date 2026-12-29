@@ -64,6 +64,15 @@ router.post('/:sprintId/complete', protect, requireDatabaseReady, async (req, re
   }
 });
 
+router.post('/:sprintId/reopen', protect, requireDatabaseReady, async (req, res) => {
+  try {
+    const data = await sprintService.reopenSprint(req.params.sprintId, req.body || {}, req.user);
+    res.json({ success: true, ...data });
+  } catch (err) {
+    return sendError(res, err, 'Unable to reopen sprint.');
+  }
+});
+
 router.delete('/:sprintId', protect, requireDatabaseReady, async (req, res) => {
   try {
     const data = await sprintService.deleteSprint(req.params.sprintId, req.user);

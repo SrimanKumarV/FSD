@@ -265,7 +265,7 @@ const ProjectOverview = ({ projectKey, onToggleStar, onProjectLoaded }) => {
             <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
               <p>No active sprint right now.</p>
               <p className="text-[11px] opacity-80">
-                Real sprint planning & execution unlock in Phase 4.
+                Start a sprint from Active Sprints to track progress and velocity.
               </p>
             </div>
           )}
@@ -298,7 +298,7 @@ const ProjectOverview = ({ projectKey, onToggleStar, onProjectLoaded }) => {
             <div className="h-56 flex flex-col items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg px-4">
               <ListTodo className="w-8 h-8 text-slate-300 dark:text-slate-600 mb-2" />
               <p className="font-medium text-slate-700 dark:text-slate-300">No issues recorded yet</p>
-              <p className="mt-1">Real assignee workload bars appear automatically once issues are created in Phase 2.</p>
+              <p className="mt-1">Assignee workload bars appear automatically once issues are assigned.</p>
             </div>
           ) : (
             <div className="h-56 w-full">

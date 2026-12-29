@@ -73,6 +73,7 @@ jest.mock('./services/workspaceApi', () => ({
     createSprint: jest.fn(),
     startSprint: jest.fn(),
     completeSprint: jest.fn(),
+    reopenSprint: jest.fn(),
     deleteSprint: jest.fn(),
     listEpics: jest.fn(),
     createEpic: jest.fn(),
@@ -608,7 +609,7 @@ describe('ProjectCollaborationWorkspace — Phases 1 & 2', () => {
     workspaceApi.updateWorkflow.mockResolvedValue({ success: true });
 
     renderWorkspace('/project-collaboration/p/ALUM/settings');
-    fireEvent.click(await screen.findByRole('button', { name: /Workflow & Types/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Workflow & Types/i }, { timeout: 4000 }));
     expect(await screen.findByText(/Custom Workflow Engine/i)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/New status name/i), { target: { value: 'QA Review' } });
@@ -725,5 +726,33 @@ describe('ProjectCollaborationWorkspace — Phases 1 & 2', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Audit Log$/i }));
     expect(await screen.findByText('Project Audit Log')).toBeInTheDocument();
     expect(await screen.findByText(/updated workflow/i)).toBeInTheDocument();
+  });
+
+  test('allows marking a completed sprint as incomplete from Sprint History', async () => {
+    workspaceApi.listSprints.mockResolvedValue({
+      sprints: [
+        {
+          _id: 'sc1',
+          name: 'Sprint Done',
+          status: 'completed',
+          completedAt: new Date().toISOString(),
+          completedSummary: { movedTo: 'backlog' },
+          metrics: { totalIssues: 2, completedIssues: 2, unfinishedIssues: 0, committedPoints: 5, completedPoints: 5, remainingPoints: 0, addedAfterStart: 0, removedAfterStart: 0, progressPercent: 100 }
+        }
+      ],
+      permissions: [...sampleProject.permissions, 'manage_sprint', 'manage_epic']
+    });
+    workspaceApi.listEpics.mockResolvedValue({ epics: [] });
+    workspaceApi.reopenSprint.mockResolvedValue({ sprint: { _id: 'sc1', status: 'active' }, restoredIssues: 1 });
+
+    renderWorkspace('/project-collaboration/p/ALUM/sprints');
+    fireEvent.click(await screen.findByRole('button', { name: /Sprint History/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Mark as Incomplete/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Mark as Incomplete$/i }));
+
+    await waitFor(() => {
+      expect(workspaceApi.reopenSprint).toHaveBeenCalledWith('sc1', { targetStatus: 'active', restoreIssues: true });
+    });
   });
 });

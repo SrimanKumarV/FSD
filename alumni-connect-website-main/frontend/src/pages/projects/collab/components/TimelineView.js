@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Flag, AlertTriangle, CalendarRange } from 'l
 import toast from 'react-hot-toast';
 import { workspaceApi } from '../services/workspaceApi';
 import { ISSUE_TYPE_META } from '../constants/workspaceConstants';
+import CompactDateField from './CompactDateField';
 
 const DAY_MS = 86400000;
 const ZOOM_DAYS = { week: 14, month: 42, quarter: 90 };
@@ -149,22 +150,20 @@ const TimelineView = ({ projectKey }) => {
                         {isOverdue && <AlertTriangle className="w-3.5 h-3.5 text-red-500 shrink-0" title="Overdue" />}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                        <input
-                          type="date"
+                        <CompactDateField
                           disabled={!canEdit}
-                          aria-label={`${item.key} start date`}
+                          placeholder="Set start"
+                          ariaLabel={`${item.key} start date`}
                           value={item.startDate ? new Date(item.startDate).toISOString().slice(0, 10) : ''}
-                          onChange={(e) => handleDateChange(item.key, 'startDate', e.target.value)}
-                          className="h-6 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 disabled:opacity-60"
+                          onChange={(val) => handleDateChange(item.key, 'startDate', val)}
                         />
                         <span className="text-slate-400">→</span>
-                        <input
-                          type="date"
+                        <CompactDateField
                           disabled={!canEdit}
-                          aria-label={`${item.key} due date`}
+                          placeholder="Set due"
+                          ariaLabel={`${item.key} due date`}
                           value={item.dueDate ? new Date(item.dueDate).toISOString().slice(0, 10) : ''}
-                          onChange={(e) => handleDateChange(item.key, 'dueDate', e.target.value)}
-                          className="h-6 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 disabled:opacity-60"
+                          onChange={(val) => handleDateChange(item.key, 'dueDate', val)}
                         />
                         {blockers.length > 0 && (
                           <span className="px-1.5 py-0.5 rounded bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-300">

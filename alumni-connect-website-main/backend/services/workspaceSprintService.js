@@ -340,6 +340,67 @@ async function completeSprint(sprintId, payload, user) {
   return { sprint: await computeSprintView(sprint) };
 }
 
+async function reopenSprint(sprintId, payload, user) {
+  if (!mongoose.Types.ObjectId.isValid(String(sprintId))) throw makeHttpError(400, 'Invalid sprint ID.');
+  const sprint = await WorkspaceSprint.findById(sprintId);
+  if (!sprint) throw makeHttpError(404, 'Sprint not found.');
+  const access = await getProjectAccess(String(sprint.project), user);
+  if (!access.allowed) throw makeHttpError(access.status, access.message);
+  if (!hasPermission(access, 'manage_sprint')) {
+    throw makeHttpError(403, 'Only Project Administrators or Managers can reopen completed sprints.');
+  }
+  if (sprint.status !== 'completed') {
+    throw makeHttpError(400, `Only a completed sprint can be marked as incomplete (current status: ${sprint.status}).`);
+  }
+
+  const targetStatus = payload?.targetStatus === 'active' ? 'active' : 'planned';
+  if (targetStatus === 'active') {
+    const existingActive = await WorkspaceSprint.findOne({ project: sprint.project, status: 'active' }).select('name').lean();
+    if (existingActive) {
+      throw makeHttpError(409, `Another sprint ("${existingActive.name}") is already active. Reopen as Planned instead or complete the active sprint first.`);
+    }
+    if (!sprint.startDate || !sprint.endDate) {
+      throw makeHttpError(400, 'Sprint needs valid start and end dates to reopen as Active. Reopen as Planned to set dates first.');
+    }
+  }
+
+  const restoreIssues = payload?.restoreIssues !== false;
+  const restoredKeys = sprint.completedSummary?.completedIssueKeys || [];
+  let restoredCount = 0;
+  if (restoreIssues && restoredKeys.length > 0) {
+    const res = await WorkspaceIssue.updateMany(
+      { project: sprint.project, key: { $in: restoredKeys }, sprint: null },
+      { $set: { sprint: sprint._id }, $inc: { version: 1 } }
+    );
+    restoredCount = res.modifiedCount || 0;
+  }
+
+  sprint.status = targetStatus;
+  sprint.completedAt = null;
+  sprint.completedSummary = null;
+  if (targetStatus === 'planned') {
+    sprint.startedAt = null;
+  }
+  await sprint.save();
+
+  await recordActivity({
+    projectId: sprint.project,
+    actorId: user._id || user.id,
+    action: 'sprint.reopened',
+    entityType: 'sprint',
+    entityId: sprint._id,
+    summary: `marked sprint "${sprint.name}" as incomplete (reopened as ${targetStatus}${restoredCount > 0 ? `, restored ${restoredCount} issue(s)` : ''})`
+  });
+
+  emitWorkspaceEvent(
+    sprint.project,
+    targetStatus === 'active' ? 'sprint:started' : 'sprint:created',
+    { sprintId: String(sprint._id), name: sprint.name, reopened: true }
+  );
+
+  return { sprint: await computeSprintView(sprint), restoredIssues: restoredCount };
+}
+
 async function deleteSprint(sprintId, user) {
   if (!mongoose.Types.ObjectId.isValid(String(sprintId))) throw makeHttpError(400, 'Invalid sprint ID.');
   const sprint = await WorkspaceSprint.findById(sprintId);
@@ -490,6 +551,7 @@ module.exports = {
   updateSprint,
   startSprint,
   completeSprint,
+  reopenSprint,
   deleteSprint,
   listEpics,
   createEpic,

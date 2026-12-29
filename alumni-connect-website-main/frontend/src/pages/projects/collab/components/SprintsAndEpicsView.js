@@ -10,11 +10,13 @@ import {
   Calendar,
   History,
   X,
-  Unlink
+  Unlink,
+  RotateCcw
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useConfirm } from '../../../../contexts/ConfirmContext';
 import { workspaceApi } from '../services/workspaceApi';
+import CompactDateField from './CompactDateField';
 
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
 
@@ -31,6 +33,10 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
 
   const [completeTarget, setCompleteTarget] = useState(null);
   const [moveDestination, setMoveDestination] = useState('backlog');
+
+  const [reopenTarget, setReopenTarget] = useState(null);
+  const [reopenStatus, setReopenStatus] = useState('planned');
+  const [restoreIssues, setRestoreIssues] = useState(true);
 
   const [epicForm, setEpicForm] = useState({ summary: '', description: '', startDate: '', dueDate: '' });
   const [createEpicOpen, setCreateEpicOpen] = useState(false);
@@ -107,6 +113,23 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
       refresh();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Unable to complete sprint.');
+    }
+  };
+
+  const handleReopenSprint = async (e) => {
+    e.preventDefault();
+    if (!reopenTarget) return;
+    try {
+      const res = await workspaceApi.reopenSprint(reopenTarget._id, {
+        targetStatus: reopenStatus,
+        restoreIssues
+      });
+      toast.success(`Marked "${reopenTarget.name}" as incomplete (${reopenStatus})${res.restoredIssues ? ` · restored ${res.restoredIssues} issue(s)` : ''}.`);
+      setReopenTarget(null);
+      setTab('sprints');
+      refresh();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Unable to reopen sprint.');
     }
   };
 
@@ -277,7 +300,7 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
                     <div className="font-semibold text-sm text-slate-900 dark:text-slate-100">{sp.name}</div>
                     {sp.goal && <p className="text-xs text-slate-500">{sp.goal}</p>}
                     <div className="text-[11px] text-slate-400 mt-0.5">
-                      {sp.metrics.totalIssues} issues · {sp.metrics.committedPoints} pts · {fmtDate(sp.startDate)} → {fmtDate(sp.endDate)}
+                      {sp.metrics.totalIssues} issue{sp.metrics.totalIssues === 1 ? '' : 's'} · {sp.metrics.committedPoints} pts · {fmtDate(sp.startDate)} → {fmtDate(sp.endDate)}
                     </div>
                   </div>
                   {canManageSprint && (
@@ -322,9 +345,25 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
                     <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">{sp.name}</h3>
                     <div className="text-[11px] text-slate-500">Completed {fmtDate(sp.completedAt)}</div>
                   </div>
-                  <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                    {sp.metrics.completedPoints} / {sp.metrics.committedPoints} pts
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                      {sp.metrics.completedPoints} / {sp.metrics.committedPoints} pts
+                    </span>
+                    {canManageSprint && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReopenTarget(sp);
+                          setReopenStatus(activeSprint ? 'planned' : 'active');
+                          setRestoreIssues(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/20 text-xs font-semibold transition-colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Mark as Incomplete
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-400">
                   {sp.metrics.completedIssues} completed · {sp.metrics.unfinishedIssues} unfinished (moved to <strong>{sp.completedSummary?.movedTo || 'backlog'}</strong>) · +{sp.metrics.addedAfterStart} added after start
@@ -407,12 +446,12 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="sp-start" className="block text-xs font-semibold mb-1">Start Date</label>
-                <input id="sp-start" type="date" value={sprintForm.startDate} onChange={(e) => setSprintForm(f => ({ ...f, startDate: e.target.value }))} className="w-full h-9 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
+                <label htmlFor="sp-start" className="block text-xs font-semibold mb-1.5">Start Date</label>
+                <CompactDateField id="sp-start" value={sprintForm.startDate} onChange={(val) => setSprintForm(f => ({ ...f, startDate: val }))} placeholder="Pick start" ariaLabel="Sprint start date" />
               </div>
               <div>
-                <label htmlFor="sp-end" className="block text-xs font-semibold mb-1">End Date</label>
-                <input id="sp-end" type="date" value={sprintForm.endDate} onChange={(e) => setSprintForm(f => ({ ...f, endDate: e.target.value }))} className="w-full h-9 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
+                <label htmlFor="sp-end" className="block text-xs font-semibold mb-1.5">End Date</label>
+                <CompactDateField id="sp-end" value={sprintForm.endDate} onChange={(val) => setSprintForm(f => ({ ...f, endDate: val }))} placeholder="Pick end" ariaLabel="Sprint end date" />
               </div>
             </div>
             <div className="flex justify-end gap-2">
@@ -431,12 +470,12 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
             <p className="text-xs text-slate-500">Confirm sprint dates. Current issue points ({startTarget.metrics.committedPoints} pts) will be snapshotted as your commitment.</p>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="st-start" className="block text-xs font-semibold mb-1">Start Date *</label>
-                <input id="st-start" required type="date" value={startDates.startDate} onChange={(e) => setStartDates(d => ({ ...d, startDate: e.target.value }))} className="w-full h-9 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
+                <label htmlFor="st-start" className="block text-xs font-semibold mb-1.5">Start Date *</label>
+                <CompactDateField id="st-start" required allowClear={false} value={startDates.startDate} onChange={(val) => setStartDates(d => ({ ...d, startDate: val }))} placeholder="Pick start" ariaLabel="Sprint start date" />
               </div>
               <div>
-                <label htmlFor="st-end" className="block text-xs font-semibold mb-1">End Date *</label>
-                <input id="st-end" required type="date" value={startDates.endDate} onChange={(e) => setStartDates(d => ({ ...d, endDate: e.target.value }))} className="w-full h-9 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
+                <label htmlFor="st-end" className="block text-xs font-semibold mb-1.5">End Date *</label>
+                <CompactDateField id="st-end" required allowClear={false} value={startDates.endDate} onChange={(val) => setStartDates(d => ({ ...d, endDate: val }))} placeholder="Pick end" ariaLabel="Sprint end date" />
               </div>
             </div>
             <div className="flex justify-end gap-2">
@@ -470,6 +509,35 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
         </div>
       )}
 
+      {/* Mark Completed Sprint as Incomplete Modal */}
+      {reopenTarget && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <form onSubmit={handleReopenSprint} role="dialog" aria-modal="true" className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-5 space-y-4">
+            <h3 className="text-base font-bold">Mark "{reopenTarget.name}" as Incomplete</h3>
+            <p className="text-xs text-slate-500">
+              Reopen this sprint and clear its completion snapshot. Choose whether to move it back to <strong>Planned</strong> or <strong>Active</strong>.
+            </p>
+            <div>
+              <label htmlFor="reopen-status" className="block text-xs font-semibold mb-1">Reopen status</label>
+              <select id="reopen-status" value={reopenStatus} onChange={(e) => setReopenStatus(e.target.value)} className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm">
+                <option value="planned">Planned (safe if another sprint is active)</option>
+                <option value="active" disabled={Boolean(activeSprint)}>
+                  Active{activeSprint ? ` (unavailable — "${activeSprint.name}" is active)` : ''}
+                </option>
+              </select>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input type="checkbox" checked={restoreIssues} onChange={(e) => setRestoreIssues(e.target.checked)} />
+              <span>Pull completed issues back into this sprint if currently unscheduled</span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setReopenTarget(null)} className="px-3 py-2 rounded-lg border text-xs">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">Mark as Incomplete</button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Create Epic Modal */}
       {createEpicOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
@@ -488,12 +556,12 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="ep-start" className="block text-xs font-semibold mb-1">Start Date</label>
-                <input id="ep-start" type="date" value={epicForm.startDate} onChange={(e) => setEpicForm(f => ({ ...f, startDate: e.target.value }))} className="w-full h-9 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
+                <label htmlFor="ep-start" className="block text-xs font-semibold mb-1.5">Start Date</label>
+                <CompactDateField id="ep-start" value={epicForm.startDate} onChange={(val) => setEpicForm(f => ({ ...f, startDate: val }))} placeholder="Pick start" ariaLabel="Epic start date" />
               </div>
               <div>
-                <label htmlFor="ep-due" className="block text-xs font-semibold mb-1">Target Date</label>
-                <input id="ep-due" type="date" value={epicForm.dueDate} onChange={(e) => setEpicForm(f => ({ ...f, dueDate: e.target.value }))} className="w-full h-9 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs" />
+                <label htmlFor="ep-due" className="block text-xs font-semibold mb-1.5">Target Date</label>
+                <CompactDateField id="ep-due" value={epicForm.dueDate} onChange={(val) => setEpicForm(f => ({ ...f, dueDate: val }))} placeholder="Pick target" ariaLabel="Epic target date" />
               </div>
             </div>
             <div className="flex justify-end gap-2">

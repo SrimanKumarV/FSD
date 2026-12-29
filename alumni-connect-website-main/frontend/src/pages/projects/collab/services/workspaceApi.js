@@ -185,6 +185,9 @@ export const workspaceApi = {
   completeSprint: (sprintId, moveUnfinishedTo) =>
     api.post(`/sprints/${encodeURIComponent(sprintId)}/complete`, { moveUnfinishedTo }).then(res => res.data),
 
+  reopenSprint: (sprintId, payload = { targetStatus: 'planned', restoreIssues: true }) =>
+    api.post(`/sprints/${encodeURIComponent(sprintId)}/reopen`, payload).then(res => res.data),
+
   deleteSprint: (sprintId) =>
     api.delete(`/sprints/${encodeURIComponent(sprintId)}`).then(res => res.data),
 

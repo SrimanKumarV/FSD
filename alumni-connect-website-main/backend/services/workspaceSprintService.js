@@ -315,6 +315,8 @@ async function completeSprint(sprintId, payload, user) {
     committedPoints,
     completedPoints,
     movedTo: destinationSprint ? destinationSprint.name : 'backlog',
+    movedToSprintId: destinationSprint ? destinationSprint._id : null,
+    allIssueIds: issues.map(i => i._id),
     completedIssueKeys: completed.map(i => i.key),
     unfinishedIssueKeys: unfinished.map(i => i.key)
   };
@@ -365,19 +367,83 @@ async function reopenSprint(sprintId, payload, user) {
   }
 
   const restoreIssues = payload?.restoreIssues !== false;
-  const restoredKeys = sprint.completedSummary?.completedIssueKeys || [];
+  const summary = sprint.completedSummary || null;
+  const allKeys = [
+    ...new Set([
+      ...(summary?.completedIssueKeys || []),
+      ...(summary?.unfinishedIssueKeys || [])
+    ])
+  ];
+  const allIds = [
+    ...new Set([
+      ...(summary?.allIssueIds || []).map(String),
+      ...(sprint.initialIssueIds || []).map(String)
+    ])
+  ].filter(id => mongoose.Types.ObjectId.isValid(id));
+
+  let destinationSprintId = summary?.movedToSprintId || null;
+  // Backward-compatibility for sprints completed before movedToSprintId was stored
+  if (!destinationSprintId && summary?.movedTo && summary.movedTo !== 'backlog') {
+    const legacyDest = await WorkspaceSprint.findOne({
+      project: sprint.project,
+      name: summary.movedTo,
+      status: 'planned',
+      _id: { $ne: sprint._id }
+    }).select('_id').lean();
+    if (legacyDest) destinationSprintId = legacyDest._id;
+  }
+
   let restoredCount = 0;
-  if (restoreIssues && restoredKeys.length > 0) {
+  if (restoreIssues && (allKeys.length > 0 || allIds.length > 0)) {
+    const allowedSources = [null];
+    if (destinationSprintId) {
+      allowedSources.push(destinationSprintId);
+    }
+
+    const matchClauses = [];
+    if (allKeys.length > 0) matchClauses.push({ key: { $in: allKeys } });
+    if (allIds.length > 0) matchClauses.push({ _id: { $in: allIds } });
+
     const res = await WorkspaceIssue.updateMany(
-      { project: sprint.project, key: { $in: restoredKeys }, sprint: null },
+      {
+        project: sprint.project,
+        sprint: { $in: allowedSources },
+        $or: matchClauses
+      },
       { $set: { sprint: sprint._id }, $inc: { version: 1 } }
     );
     restoredCount = res.modifiedCount || 0;
+
+    // Keep destination planned sprint metrics accurate after rolling back unfinished work
+    if (destinationSprintId && restoredCount > 0) {
+      const destIssues = await WorkspaceIssue.find({ project: sprint.project, sprint: destinationSprintId })
+        .select('storyPoints')
+        .lean();
+      const destPoints = destIssues.reduce((acc, i) => acc + (Number(i.storyPoints) || 0), 0);
+      await WorkspaceSprint.updateOne(
+        { _id: destinationSprintId },
+        { $set: { committedPoints: destPoints } }
+      );
+    }
   }
+
+  // Recompute sprint totals & story points from actual issues now attached to this sprint
+  const currentIssues = await WorkspaceIssue.find({ project: sprint.project, sprint: sprint._id })
+    .select('_id statusCategory storyPoints')
+    .lean();
+  const recomputedCommittedPoints = currentIssues.reduce((acc, i) => acc + (Number(i.storyPoints) || 0), 0);
+  const recomputedCompletedPoints = currentIssues
+    .filter(i => i.statusCategory === 'done')
+    .reduce((acc, i) => acc + (Number(i.storyPoints) || 0), 0);
 
   sprint.status = targetStatus;
   sprint.completedAt = null;
   sprint.completedSummary = null;
+  sprint.committedPoints = recomputedCommittedPoints;
+  sprint.completedPoints = recomputedCompletedPoints;
+  if ((!sprint.initialIssueIds || sprint.initialIssueIds.length === 0) && currentIssues.length > 0) {
+    sprint.initialIssueIds = currentIssues.map(i => i._id);
+  }
   if (targetStatus === 'planned') {
     sprint.startedAt = null;
   }

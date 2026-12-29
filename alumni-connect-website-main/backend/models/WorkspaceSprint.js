@@ -9,6 +9,8 @@ const completedSummarySchema = new mongoose.Schema({
   committedPoints: { type: Number, default: 0 },
   completedPoints: { type: Number, default: 0 },
   movedTo: { type: String, default: 'backlog' },
+  movedToSprintId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkspaceSprint', default: null },
+  allIssueIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'WorkspaceIssue' }],
   completedIssueKeys: [{ type: String }],
   unfinishedIssueKeys: [{ type: String }]
 }, { _id: false });

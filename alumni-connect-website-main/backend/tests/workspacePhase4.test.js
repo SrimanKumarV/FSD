@@ -114,7 +114,7 @@ describe('Project Collaboration Workspace — Phase 4 Sprints & Epics', () => {
       .send({ targetStatus: 'planned' });
     expect(devReopen.status).toBe(403);
 
-    // Admin CAN mark completed sprint as incomplete (reopen as active)
+    // Admin CAN mark completed sprint as incomplete (reopen as active) and roll back ALL work + story points together
     const reopened = await request(app)
       .post(`/api/sprints/${s1._id}/reopen`)
       .set('Authorization', `Bearer ${ownerTok}`)
@@ -124,6 +124,34 @@ describe('Project Collaboration Workspace — Phase 4 Sprints & Epics', () => {
     expect(reopened.body.sprint.status).toBe('active');
     expect(reopened.body.sprint.completedAt).toBeNull();
     expect(reopened.body.sprint.completedSummary).toBeNull();
+    expect(reopened.body.restoredIssues).toBe(2);
+    expect(reopened.body.sprint.metrics.totalIssues).toBe(3);
+    expect(reopened.body.sprint.metrics.committedPoints).toBe(10);
+    expect(reopened.body.sprint.metrics.completedPoints).toBe(5);
+
+    const s2AfterRollback = await request(app).get(`/api/sprints/${s2._id}`).set('Authorization', `Bearer ${ownerTok}`);
+    expect(s2AfterRollback.body.sprint.metrics.totalIssues).toBe(0);
+    expect(s2AfterRollback.body.sprint.metrics.committedPoints).toBe(0);
+
+    // Complete again moving unfinished to BACKLOG, then reopen and verify full rollback from backlog too
+    const compBacklog = await request(app)
+      .post(`/api/sprints/${s1._id}/complete`)
+      .set('Authorization', `Bearer ${ownerTok}`)
+      .set('x-mobile-app', 'capacitor')
+      .send({ moveUnfinishedTo: 'backlog' });
+    expect(compBacklog.status).toBe(200);
+    expect(compBacklog.body.sprint.completedSummary.unfinishedIssues).toBe(2);
+
+    const reopenedFromBacklog = await request(app)
+      .post(`/api/sprints/${s1._id}/reopen`)
+      .set('Authorization', `Bearer ${ownerTok}`)
+      .set('x-mobile-app', 'capacitor')
+      .send({ targetStatus: 'active', restoreIssues: true });
+    expect(reopenedFromBacklog.status).toBe(200);
+    expect(reopenedFromBacklog.body.restoredIssues).toBe(2);
+    expect(reopenedFromBacklog.body.sprint.metrics.totalIssues).toBe(3);
+    expect(reopenedFromBacklog.body.sprint.metrics.committedPoints).toBe(10);
+    expect(reopenedFromBacklog.body.sprint.metrics.completedPoints).toBe(5);
 
     // Empty planned sprint CAN be deleted
     const s3 = (await request(app).post('/api/sprints').set('Authorization', `Bearer ${ownerTok}`).set('x-mobile-app', 'capacitor').send({ projectId: 'SCRM', name: 'Empty Sprint' })).body.sprint;

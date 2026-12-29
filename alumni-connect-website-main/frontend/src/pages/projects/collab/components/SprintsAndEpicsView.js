@@ -528,7 +528,7 @@ const SprintsAndEpicsView = ({ projectKey, onOpenCreateIssue }) => {
             </div>
             <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
               <input type="checkbox" checked={restoreIssues} onChange={(e) => setRestoreIssues(e.target.checked)} />
-              <span>Pull completed issues back into this sprint if currently unscheduled</span>
+              <span>Roll back all assigned work (completed and unfinished issues with their story points) into this sprint</span>
             </label>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setReopenTarget(null)} className="px-3 py-2 rounded-lg border text-xs">Cancel</button>

@@ -28,7 +28,8 @@ import {
   FolderKanban,
   PieChart,
   Filter,
-  Users
+  Users,
+  GitBranch
 } from 'lucide-react';
 
 export const PROJECT_ICON_MAP = {
@@ -94,6 +95,7 @@ export const PROJECT_NAV_ITEMS = [
   { id: 'calendar', label: 'Calendar', segment: 'calendar', icon: Calendar },
   { id: 'components', label: 'Components', segment: 'components', icon: Boxes },
   { id: 'pages', label: 'Project Pages', segment: 'pages', icon: FileText },
+  { id: 'github', label: 'GitHub', segment: 'github', icon: GitBranch },
   { id: 'settings', label: 'Project Settings', segment: 'settings', icon: Settings }
 ];
 

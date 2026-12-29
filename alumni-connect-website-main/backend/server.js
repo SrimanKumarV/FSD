@@ -155,7 +155,14 @@ const authLimiter = rateLimit({
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({
+  limit: '10mb',
+  verify: (req, _res, buf) => {
+    if (req.originalUrl && req.originalUrl.startsWith('/api/github/webhook')) {
+      req.rawBody = buf;
+    }
+  }
+}));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
 app.use(require('./middleware/csrf'));
@@ -254,6 +261,7 @@ app.use('/api/tech-hub', require('./routes/tech-hub'));
 app.use('/api/business', require('./routes/business'));
 app.use('/api/activity', require('./routes/activity'));
 app.use('/api/google-calendar', require('./routes/googleCalendar'));
+app.use('/api/github', require('./routes/githubIntegration'));
 
 // Socket.IO connection handling
 require('./socket/socketHandler')(io);

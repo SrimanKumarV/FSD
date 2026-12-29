@@ -27,6 +27,7 @@ const FiltersView = lazy(() => import('./components/FiltersView'));
 const ReportsView = lazy(() => import('./components/ReportsView'));
 const DashboardsView = lazy(() => import('./components/DashboardsView'));
 const ProjectCalendarView = lazy(() => import('./components/ProjectCalendarView'));
+const GitHubIntegrationView = lazy(() => import('./components/GitHubIntegrationView'));
 
 const WorkspaceRouteFallback = () => (
   <div className="space-y-4" role="status" aria-label="Loading workspace view">
@@ -126,6 +127,7 @@ const ProjectScopedView = ({
   if (section === 'pages') return <ProjectPagesView projectKey={projectKey} />;
   if (section === 'reports') return <ReportsView projectKey={projectKey} />;
   if (section === 'calendar') return <ProjectCalendarView projectKey={projectKey} />;
+  if (section === 'github') return <GitHubIntegrationView projectKey={projectKey} />;
 
   if (section === 'issues') {
     if (projectQuery.isLoading) {

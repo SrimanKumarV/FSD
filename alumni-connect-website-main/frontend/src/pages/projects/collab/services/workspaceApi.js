@@ -204,6 +204,37 @@ export const workspaceApi = {
     api.delete(`/epics/${encodeURIComponent(epicId)}/issues/${encodeURIComponent(issueId)}`).then(res => res.data),
 
   // ── Phase 5: Timeline, Releases, Components & Project Pages ────────────────
+  // ── GitHub Integration ──────────────────────────────────────────────────────
+  getGitHubStatus: () =>
+    api.get('/github/status').then(res => res.data),
+  startGitHubOAuth: (projectKey = '') =>
+    api.get(`/github/oauth/start${projectKey ? `?projectKey=${encodeURIComponent(projectKey)}` : ''}`).then(res => res.data),
+  disconnectGitHub: () =>
+    api.post('/github/disconnect').then(res => res.data),
+  listGitHubRepos: ({ search = '', owner = '', visibility = 'all', page = 1 } = {}) => {
+    const q = new URLSearchParams({ visibility, page: String(page) });
+    if (search) q.set('search', search);
+    if (owner) q.set('owner', owner);
+    return api.get(`/github/repos?${q.toString()}`).then(res => res.data);
+  },
+  listProjectGitHubRepos: (projectIdOrKey) =>
+    api.get(`/github/projects/${encodeURIComponent(projectIdOrKey)}/repos`).then(res => res.data),
+  connectProjectGitHubRepo: (projectIdOrKey, repo) =>
+    api.post(`/github/projects/${encodeURIComponent(projectIdOrKey)}/repos`, repo).then(res => res.data),
+  disconnectProjectGitHubRepo: (projectIdOrKey, repoId) =>
+    api.delete(`/github/projects/${encodeURIComponent(projectIdOrKey)}/repos/${encodeURIComponent(repoId)}`).then(res => res.data),
+  syncProjectGitHubRepo: (projectIdOrKey, repoId) =>
+    api.post(`/github/projects/${encodeURIComponent(projectIdOrKey)}/repos/${encodeURIComponent(repoId)}/sync`).then(res => res.data),
+  getProjectGitHubActivity: (projectIdOrKey, { objectType = '', repoId = '', search = '', limit = 50 } = {}) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (objectType) q.set('objectType', objectType);
+    if (repoId) q.set('repoId', repoId);
+    if (search) q.set('search', search);
+    return api.get(`/github/projects/${encodeURIComponent(projectIdOrKey)}/activity?${q.toString()}`).then(res => res.data);
+  },
+  linkIssueToGitHub: (projectIdOrKey, issueId, repoId) =>
+    api.post(`/github/projects/${encodeURIComponent(projectIdOrKey)}/issues/${encodeURIComponent(issueId)}/link`, { repoId }).then(res => res.data),
+
   getTimeline: (projectIdOrKey) =>
     api.get(`/projects/${encodeURIComponent(projectIdOrKey)}/timeline`).then(res => res.data),
 

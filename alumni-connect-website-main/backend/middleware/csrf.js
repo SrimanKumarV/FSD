@@ -80,6 +80,8 @@ const csrfProtection = (req, res, next) => {
     '/csrf-token',
     '/api/google-calendar/webhook',
     '/google-calendar/webhook',
+    '/api/github/webhook',
+    '/github/webhook',
     '/api/notifications/devices/unregister',
     '/notifications/devices/unregister'
   ];

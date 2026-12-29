@@ -502,7 +502,7 @@ function App() {
                     </ProtectedRoute>
                   } />
 
-                  <Route path="/project-collaboration" element={
+                  <Route path="/project-collaboration/*" element={
                     <ProtectedRoute>
                       <Layout>
                         <ProjectCollaboration />

@@ -14,6 +14,8 @@ const { notificationDispatcher } = require('../services/notificationDispatcher')
 const cache = require('../utils/cache');
 const defaultCoordinationRedis = require('../utils/coordinationRedis');
 const { recordSetupTime } = require('../routes/calls');
+const { setWorkspaceIo, projectRoomName } = require('../utils/workspaceRealtime');
+const { getProjectAccess } = require('../services/workspacePermissionService');
 
 const CALL_RATE_WINDOW_MS = 60 * 1000;
 const MAX_CALLS_PER_MINUTE = 15;
@@ -155,6 +157,7 @@ async function findAuthorizedCallSession(callId, userA, userB) {
 // Socket.IO handler (supports optional dependency injection for multi-instance coordination tests)
 module.exports = (io, deps = {}) => {
   const coordRedis = deps.coordinationRedis || defaultCoordinationRedis;
+  setWorkspaceIo(io);
   const instanceLabel = getInstanceLabel(coordRedis);
   const ringTimeoutMs = Math.max(
     100,
@@ -1407,6 +1410,33 @@ module.exports = (io, deps = {}) => {
       } catch (err) {
         console.error('group:call:decline error:', err);
       }
+    });
+
+    // ── Project Collaboration Workspace Rooms (RBAC-authorized) ─────────────
+    socket.on('workspace:joinProject', async (data, ack) => {
+      try {
+        const projectId = data?.projectId ? String(data.projectId).trim() : '';
+        if (!projectId) {
+          if (typeof ack === 'function') ack({ ok: false, message: 'projectId is required' });
+          return;
+        }
+        const access = await getProjectAccess(projectId, socket.user);
+        if (!access.allowed) {
+          if (typeof ack === 'function') ack({ ok: false, message: access.message || 'Access denied' });
+          return;
+        }
+        const room = projectRoomName(access.project._id);
+        await socket.join(room);
+        if (typeof ack === 'function') ack({ ok: true, room, projectId: String(access.project._id), key: access.project.key });
+      } catch (err) {
+        if (typeof ack === 'function') ack({ ok: false, message: 'Unable to join project room' });
+      }
+    });
+
+    socket.on('workspace:leaveProject', (data) => {
+      const projectId = data?.projectId ? String(data.projectId).trim() : '';
+      if (!projectId) return;
+      socket.leave(projectRoomName(projectId));
     });
 
     // Handle disconnect (per-session atomic removal; never fails on fetchSockets timeouts)

@@ -21,7 +21,7 @@
     "buffer": "^6.0.3",
     "clsx": "^1.2.1",
     "d3-scale": "^4.0.2",
-    "date-fns": "^2.30.0",
+    "date-fns": "^4.4.0",
     "events": "^3.3.0",
     "framer-motion": "^10.12.16",
     "livekit-client": "^2.26.3",

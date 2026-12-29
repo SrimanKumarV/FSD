@@ -317,13 +317,18 @@ const WorkspaceTopBar = ({
             <HelpCircle className="w-4 h-4" />
           </button>
           {helpOpen && (
-            <div className="absolute right-0 mt-1.5 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-4 z-50 text-xs space-y-2.5">
+            <div className="absolute right-0 mt-1.5 w-80 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-4 z-50 text-xs space-y-2.5">
               <div className="font-semibold text-sm text-slate-900 dark:text-white">
                 Project Collaboration Guide
               </div>
               <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                Phase 1 is live: create template-driven projects, configure team RBAC roles, star favorites, track real overview metrics, and inspect activity logs.
+                Full Jira-style workspace: Scrum &amp; Kanban boards, Backlog bulk actions, Sprint lifecycle (Edit, Start, Complete &amp; Mark as Incomplete with full issue/story-point rollback), Epics, Timeline, Releases, Components, Project Pages, JQL Filters, Custom Workflows, 11 Reports, Dashboards, Calendar, Automation &amp; RBAC.
               </p>
+              <ul className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400 list-disc pl-4">
+                <li>Use <strong>Edit</strong> on active/planned sprints to update name, goal, or dates.</li>
+                <li>Reopen a completed sprint from <strong>Sprint History</strong> to roll back all assigned issues and story points.</li>
+                <li>Protect your account with <strong>TOTP 2FA</strong> under Settings &rarr; Security.</li>
+              </ul>
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
                 <Link
                   to="/help-centre"
@@ -332,7 +337,7 @@ const WorkspaceTopBar = ({
                 >
                   Open Help Centre
                 </Link>
-                <span className="text-slate-400">Phase 1 / 10</span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-medium">All Modules Live</span>
               </div>
             </div>
           )}

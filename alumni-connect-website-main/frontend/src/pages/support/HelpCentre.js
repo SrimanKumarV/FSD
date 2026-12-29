@@ -12,7 +12,10 @@ import {
   Clock, 
   ArrowRight,
   TrendingUp,
-  Sparkles
+  Sparkles,
+  KeyRound,
+  KanbanSquare,
+  Video
 } from 'lucide-react';
 
 const HelpCentre = () => {
@@ -20,12 +23,36 @@ const HelpCentre = () => {
 
   const featuredTopics = [
     {
+      title: 'Two-Factor Authentication (TOTP 2FA)',
+      desc: 'Secure your account with RFC 6238 authenticator apps, backup recovery codes, trusted devices, and active session revocation.',
+      category: 'Security & 2FA',
+      icon: KeyRound,
+      color: 'text-emerald-500 bg-emerald-500/10',
+      link: '/settings'
+    },
+    {
+      title: 'Project Collaboration Workspace',
+      desc: 'Manage Scrum & Kanban boards, Backlog bulk actions, Edit/Reopen Sprints with full issue rollback, Epics, Timeline, Releases, Workflows & 11 Reports.',
+      category: 'Collaboration',
+      icon: KanbanSquare,
+      color: 'text-blue-500 bg-blue-500/10',
+      link: '/project-collaboration'
+    },
+    {
       title: 'Automated Platform Tracking',
       desc: 'Connect GitHub, LeetCode, and Codeforces to verify daily coding habits without manual check-ins.',
       category: 'Activity Hub',
       icon: Zap,
       color: 'text-amber-500 bg-amber-500/10',
       link: '/activity?tab=platforms'
+    },
+    {
+      title: 'Voice, Video & LiveKit Group Calls',
+      desc: 'Start reliable 1:1 WebRTC calls with TURN relay or join LiveKit SFU group calls with real-time presence.',
+      category: 'Chat & Calls',
+      icon: Video,
+      color: 'text-violet-500 bg-violet-500/10',
+      link: '/chat'
     },
     {
       title: 'Streak Intelligence & Protection',
@@ -55,19 +82,34 @@ const HelpCentre = () => {
 
   const mainCards = [
     {
+      title: 'Project Collaboration',
+      desc: 'Jira-style Scrum & Kanban boards, sprints with edit & rollback, epics, timelines, workflows, and reports.',
+      icon: KanbanSquare,
+      color: 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400',
+      link: '/project-collaboration',
+      badge: 'New'
+    },
+    {
+      title: 'Security & TOTP 2FA',
+      desc: 'Set up authenticator app MFA, save backup codes, trust devices, and manage active sessions.',
+      icon: KeyRound,
+      color: 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400',
+      link: '/settings',
+      badge: '2FA'
+    },
+    {
       title: '⚡ Activity Hub & Streaks',
       desc: 'Build consistent learning habits, automate developer tracking, and review daily progress.',
       icon: Zap,
       color: 'bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400',
-      link: '/activity',
-      badge: 'New Feature'
+      link: '/activity'
     },
     {
-      title: 'Frequently Asked Questions',
-      desc: 'Find quick, comprehensive answers about using Alumnex Connect, mentorship, jobs, and streaks.',
+      title: 'Full Help Centre & FAQs',
+      desc: 'Search detailed guides and FAQs for 2FA, Project Collaboration, calling, AI Resume Analyzer, and more.',
       icon: BookOpen,
-      color: 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400',
-      link: '/faq'
+      color: 'bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400',
+      link: '/help-centre'
     },
     {
       title: 'Contact Support',

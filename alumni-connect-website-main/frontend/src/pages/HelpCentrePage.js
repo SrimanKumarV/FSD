@@ -4,23 +4,78 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   LifeBuoy, Search, ChevronDown, ChevronUp,
   BookOpen, Users, Briefcase, Calendar, MessageSquare,
-  Code, Activity, Trophy, Shield, Zap, Mail, ExternalLink
+  Code, Activity, Shield, Zap, Mail, ExternalLink,
+  KanbanSquare, KeyRound, Video, Sparkles
 } from 'lucide-react';
 
 // ── Data ──────────────────────────────────────────────────────────────────────
 const GUIDES = [
-  { icon: Users,       color: '#6366f1', label: 'Network & Follow',   desc: 'How to follow alumni, accept requests, and build your network.' },
-  { icon: Activity,    color: '#06b6d4', label: 'DevPulse Setup',     desc: 'Link GitHub, LeetCode, HackerRank and GFG to track your score.' },
-  { icon: Briefcase,   color: '#f59e0b', label: 'Applying to Jobs',   desc: 'Browse job listings and send applications to alumni postings.' },
-  { icon: Users,       color: '#8b5cf6', label: 'Mentorship',         desc: 'Request a mentor, accept sessions, and track your progress.' },
-  { icon: Calendar,    color: '#10b981', label: 'Events',             desc: 'Register for events, get reminders, and explore archives.' },
-  { icon: MessageSquare,color:'#ec4899', label: 'Forum & Posts',      desc: 'Create posts, reply to threads, and earn reputation.' },
-  { icon: Code,        color: '#f97316', label: 'Contests',           desc: 'Join contests, submit entries, and view leaderboards.' },
-  { icon: Zap,         color: '#f59e0b', label: 'Activity Hub & Streaks', desc: 'Daily habit goals, automated platform verification, streak protection & consistency analytics.' },
-  { icon: Shield,      color: '#64748b', label: 'Privacy & Safety',   desc: 'Control your profile visibility and report concerns.' },
+  { icon: KeyRound,     color: '#10b981', label: 'TOTP Two-Factor (2FA)', desc: 'Enable RFC 6238 authenticator apps, save backup recovery codes, and manage trusted devices.' },
+  { icon: KanbanSquare, color: '#3b82f6', label: 'Project Collaboration', desc: 'Jira-style Scrum & Kanban boards, Backlog, Sprints, Epics, Timeline, Releases, Workflows & 11 Reports.' },
+  { icon: Video,        color: '#8b5cf6', label: 'Voice, Video & Group Calls', desc: '1:1 WebRTC calling with TURN relay and LiveKit SFU group calls with real-time presence.' },
+  { icon: Sparkles,     color: '#ec4899', label: 'AI Resume Analyzer', desc: '18-point resume evaluation powered by Groq primary inference with Google Gemini failover.' },
+  { icon: Users,        color: '#6366f1', label: 'Network & Follow',   desc: 'How to follow alumni, accept requests, and build your network.' },
+  { icon: Activity,     color: '#06b6d4', label: 'DevPulse Setup',     desc: 'Link GitHub, LeetCode, HackerRank and GFG to track your score.' },
+  { icon: Briefcase,    color: '#f59e0b', label: 'Applying to Jobs',   desc: 'Browse job listings and send applications to alumni postings.' },
+  { icon: Users,        color: '#8b5cf6', label: 'Mentorship',         desc: 'Request a mentor, accept sessions, and track your progress.' },
+  { icon: Calendar,     color: '#10b981', label: 'Events',             desc: 'Register for events, get reminders, and explore archives.' },
+  { icon: MessageSquare,color: '#ec4899', label: 'Forum & Posts',      desc: 'Create posts, reply to threads, and earn reputation.' },
+  { icon: Code,         color: '#f97316', label: 'Contests',           desc: 'Join contests, submit entries, and view leaderboards.' },
+  { icon: Zap,          color: '#f59e0b', label: 'Activity Hub & Streaks', desc: 'Daily habit goals, automated platform verification, streak protection & consistency analytics.' },
+  { icon: Shield,       color: '#64748b', label: 'Privacy & Safety',   desc: 'Control your profile visibility, active sessions, and report concerns.' },
 ];
 
 const FAQ_ITEMS = [
+  {
+    category: 'Security & 2FA (TOTP)',
+    items: [
+      {
+        q: 'How do I enable Two-Factor Authentication (TOTP 2FA)?',
+        a: 'Go to Settings → Security → Two-Factor Authentication and scan the QR code with any RFC 6238 authenticator app (Google Authenticator, Microsoft Authenticator, Authy, or 1Password). Enter the 6-digit code to verify and activate 2FA.'
+      },
+      {
+        q: 'What are backup recovery codes and where should I store them?',
+        a: 'When you enable TOTP 2FA, Alumnex generates one-time backup recovery codes. Store them in a password manager or offline safe place—each code can be used once if you lose access to your authenticator app.'
+      },
+      {
+        q: 'How do Trusted Devices work with 2FA?',
+        a: 'During 2FA verification you can choose to trust your current device so you are not prompted for a TOTP code on every login. You can view and revoke any trusted device anytime under Settings → Security.'
+      },
+      {
+        q: 'What if I lose my authenticator app and backup codes?',
+        a: 'Use the MFA Recovery option on the verification screen to submit an email-verified recovery request. For your protection, recovery tokens expire automatically and all suspicious events are recorded in your security log.'
+      },
+      {
+        q: 'Can I sign out of other active sessions or devices?',
+        a: 'Yes. Go to Settings → Security → Active Sessions to inspect signed-in browsers/devices and revoke any session immediately.'
+      }
+    ]
+  },
+  {
+    category: 'Project Collaboration',
+    items: [
+      {
+        q: 'What templates and views are included in Project Collaboration?',
+        a: 'Projects support Scrum, Kanban, Bug Tracking, Software Development, and General Management templates. Every project includes Overview, Board, Backlog, Timeline/Roadmap, Issues, Active Sprints & History, Releases, Reports (11 charts), Calendar, Components, Project Pages (Markdown), Filters, Dashboards, and Project Settings (RBAC, Custom Workflows, Automation & Audit Log).'
+      },
+      {
+        q: 'How do I edit an active or planned sprint?',
+        a: 'Open Active Sprints in your project and click Edit on any active or planned sprint to update its name, sprint goal, start date, or end date. Completed sprints are read-only archived history (standard Jira behavior) unless reopened.'
+      },
+      {
+        q: 'What happens if I mark a completed sprint as incomplete (Reopen)?',
+        a: 'From Sprint History, Project Administrators and Managers can click Mark as Incomplete and choose Planned or Active. When rollback is enabled (on by default), both completed and unfinished issues moved to the backlog or another planned sprint are rolled back into the sprint and story points are recomputed automatically.'
+      },
+      {
+        q: 'How do I search and filter issues with JQL-style queries?',
+        a: 'Open Filters in your project sidebar to use basic filters or structured queries (for example: status = "in_progress" AND assignee = currentUser() ORDER BY priority DESC). You can save, favorite, and share filters across your team.'
+      },
+      {
+        q: 'Who can manage sprints, workflows, releases, and automation rules?',
+        a: 'Project Collaboration enforces backend role-based access control (Administrator, Manager, Developer, Contributor, Viewer). Only Administrators and Managers can manage sprints, workflows, members, releases, and automation rules.'
+      }
+    ]
+  },
   {
     category: 'Activity Hub',
     items: [
@@ -103,6 +158,23 @@ const FAQ_ITEMS = [
       {
         q: 'Who can I message?',
         a: 'You can start a chat with any verified user. Go to Chat → New Conversation and search by name or email.'
+      },
+      {
+        q: 'How do 1:1 and group video calls work?',
+        a: '1:1 calls use native WebRTC with TURN relay support for reliable NAT traversal. Group calls use LiveKit SFU so multiple participants can join smoothly with automatic reconnect handling.'
+      },
+    ]
+  },
+  {
+    category: 'AI & Mobile App',
+    items: [
+      {
+        q: 'How does the AI Resume Analyzer work?',
+        a: 'Upload your resume to get an 18-point evaluation with actionable feedback. Inference uses Groq as the primary provider with automatic Google Gemini failover and offline heuristic fallback if providers are temporarily unavailable.'
+      },
+      {
+        q: 'Is there an Android app with push notifications?',
+        a: 'Yes. The Alumnex Connect Android wrapper (Capacitor 8.7) supports Firebase Cloud Messaging (FCM) push notifications and deep-link OAuth sign-in.'
       },
     ]
   },

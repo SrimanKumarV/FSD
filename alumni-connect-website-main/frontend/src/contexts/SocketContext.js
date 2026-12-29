@@ -124,7 +124,6 @@ export const SocketProvider = ({ children }) => {
       backendUrl: currentSocketUrl,
     }));
 
-    let secondarySyncTimer = null;
     let failoverTimer = null;
     let consecutiveConnectErrors = 0;
 
@@ -165,13 +164,6 @@ export const SocketProvider = ({ children }) => {
         reconnectAttempts: 0,
       }));
       requestOnlineUsers();
-      // Issue a secondary presence sync slightly after connection so async Redis/session setup completes cleanly
-      if (secondarySyncTimer) clearTimeout(secondarySyncTimer);
-      secondarySyncTimer = setTimeout(() => {
-        if (socketRef.current === newSocket && newSocket.connected) {
-          requestOnlineUsers();
-        }
-      }, 400);
     });
 
     newSocket.on('disconnect', (reason) => {
@@ -326,7 +318,6 @@ export const SocketProvider = ({ children }) => {
     setSocket(newSocket);
 
     return () => {
-      if (secondarySyncTimer) clearTimeout(secondarySyncTimer);
       if (failoverTimer) clearTimeout(failoverTimer);
       newSocket.io?.off?.('reconnect_attempt', handleReconnectAttempt);
       newSocket.io?.off?.('reconnect_failed', handleReconnectFailed);

@@ -33,7 +33,7 @@ router.get('/oauth/start', protect, requireDatabaseReady, async (req, res) => {
   }
 });
 
-// Official GitHub OAuth callback
+// Official GitHub OAuth callback (used if GITHUB_OAUTH_CALLBACK_URL explicitly points at backend)
 router.get('/oauth/callback', requireDatabaseReady, async (req, res) => {
   try {
     const redirectUrl = await gh.handleOAuthCallback({
@@ -46,6 +46,22 @@ router.get('/oauth/callback', requireDatabaseReady, async (req, res) => {
   } catch (err) {
     const fallback = `${gh.getOAuthConfig().frontendUrl}/project-collaboration?github=error&reason=callback_exception`;
     return res.redirect(fallback);
+  }
+});
+
+// Shared frontend callback completion (reuses existing GitHub Login OAuth App callback at /login)
+router.post('/oauth/complete', protect, requireDatabaseReady, async (req, res) => {
+  try {
+    const data = await gh.completeOAuthFromClient({
+      userId: req.user._id || req.user.id,
+      code: req.body?.code,
+      state: req.body?.state,
+      error: req.body?.error,
+      errorDescription: req.body?.errorDescription || req.body?.error_description
+    });
+    return res.json({ success: true, ...data });
+  } catch (err) {
+    return sendError(res, err, 'Unable to complete GitHub authorization.');
   }
 });
 

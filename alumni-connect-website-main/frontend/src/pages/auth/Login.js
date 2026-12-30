@@ -156,6 +156,32 @@ const Login = () => {
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
     const code = urlParams.get('code');
+    const oauthState = urlParams.get('state') || '';
+    const oauthError = urlParams.get('error');
+    const oauthErrorDesc = urlParams.get('error_description');
+
+    if (oauthState.startsWith('collab_') && !hasProcessedCode.current) {
+      hasProcessedCode.current = true;
+      setIsLoading(true);
+      api.post('/github/oauth/complete', {
+        code,
+        state: oauthState,
+        error: oauthError,
+        errorDescription: oauthErrorDesc
+      })
+        .then((res) => {
+          navigate(res.data?.redirectPath || '/project-collaboration?github=connected', { replace: true });
+        })
+        .catch((err) => {
+          const reason = encodeURIComponent(err.response?.data?.code || err.response?.data?.message || 'oauth_failed');
+          navigate(`/project-collaboration?github=error&reason=${reason}`, { replace: true });
+        })
+        .finally(() => {
+          setIsLoading(false);
+        });
+      return;
+    }
+
     if (code && !hasProcessedCode.current) {
       hasProcessedCode.current = true;
       handleGithubCallback(code);
@@ -283,12 +309,14 @@ const Login = () => {
   // Get the intended destination from location state or default to dashboard
   const from = location.state?.from?.pathname || '/dashboard';
 
-  // If already authenticated, redirect to destination immediately
+  // If already authenticated, redirect to destination immediately (unless finishing Project Collaboration GitHub OAuth)
   useEffect(() => {
-    if (!authLoading && isAuthenticated) {
+    const params = new URLSearchParams(location.search || '');
+    const isCollabGithubReturn = (params.get('state') || '').startsWith('collab_');
+    if (!authLoading && isAuthenticated && !isCollabGithubReturn) {
       navigate(from, { replace: true });
     }
-  }, [isAuthenticated, authLoading, navigate, from]);
+  }, [isAuthenticated, authLoading, navigate, from, location.search]);
 
   const {
     register,

@@ -198,4 +198,87 @@ describe('GitHub Integration & Webhook Engine', () => {
     expect(updatedIssue.status).toBe('done');
     expect(updatedIssue.statusCategory).toBe('done');
   });
+
+  test('reuses existing /login OAuth callback, enforces collab_ state, and rejects invalid or cross-user state', async () => {
+    const prevId = process.env.GITHUB_CLIENT_ID;
+    const prevSecret = process.env.GITHUB_CLIENT_SECRET;
+    const prevCallback = process.env.GITHUB_OAUTH_CALLBACK_URL;
+    const prevFrontend = process.env.FRONTEND_URL;
+    const origFetch = global.fetch;
+
+    process.env.GITHUB_CLIENT_ID = 'shared-login-client-id';
+    process.env.GITHUB_CLIENT_SECRET = 'shared-login-client-secret';
+    process.env.FRONTEND_URL = 'https://alumnex-connect.onrender.com';
+    delete process.env.GITHUB_OAUTH_CALLBACK_URL;
+
+    try {
+      // 1. Start URL reuses /login callback, minimal scopes, and collab_ state prefix
+      const startRes = await request(app)
+        .get('/api/github/oauth/start?projectKey=GHSY')
+        .set('Authorization', `Bearer ${ownerTok}`);
+      expect(startRes.status).toBe(200);
+      const authUrl = new URL(startRes.body.authorizationUrl);
+      expect(authUrl.searchParams.get('redirect_uri')).toBe('https://alumnex-connect.onrender.com/login');
+      expect(authUrl.searchParams.get('scope')).toBe('read:user user:email repo');
+      const state = authUrl.searchParams.get('state');
+      expect(state.startsWith('collab_')).toBe(true);
+
+      // 2. Non-collab state is rejected (400)
+      const badStateRes = await request(app)
+        .post('/api/github/oauth/complete')
+        .set('Authorization', `Bearer ${ownerTok}`)
+        .set('x-mobile-app', 'capacitor')
+        .send({ code: 'abc123', state: 'plain-login-state' });
+      expect(badStateRes.status).toBe(400);
+      expect(badStateRes.body.code).toBe('INVALID_OAUTH_STATE');
+
+      // 3. Different user attempting to complete owner's state is rejected (403)
+      const crossUserRes = await request(app)
+        .post('/api/github/oauth/complete')
+        .set('Authorization', `Bearer ${outsiderTok}`)
+        .set('x-mobile-app', 'capacitor')
+        .send({ code: 'abc123', state });
+      expect(crossUserRes.status).toBe(403);
+      expect(crossUserRes.body.code).toBe('GITHUB_OAUTH_STATE_USER_MISMATCH');
+
+      // 4. Fresh state completes successfully for the matching signed-in user
+      const startRes2 = await request(app)
+        .get('/api/github/oauth/start?projectKey=GHSY')
+        .set('Authorization', `Bearer ${ownerTok}`);
+      const state2 = new URL(startRes2.body.authorizationUrl).searchParams.get('state');
+
+      global.fetch = jest.fn(async (url) => {
+        if (String(url).includes('/login/oauth/access_token')) {
+          return {
+            ok: true,
+            json: async () => ({ access_token: 'gho_test_collab_token', token_type: 'bearer', scope: 'read:user,user:email,repo' })
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          text: async () => JSON.stringify({ id: 55501, login: 'octo-student', name: 'Octo Student', avatar_url: 'https://avatars.example/u', html_url: 'https://github.com/octo-student' })
+        };
+      });
+
+      const okRes = await request(app)
+        .post('/api/github/oauth/complete')
+        .set('Authorization', `Bearer ${ownerTok}`)
+        .set('x-mobile-app', 'capacitor')
+        .send({ code: 'valid-code', state: state2 });
+
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.connected).toBe(true);
+      expect(okRes.body.connection.githubLogin).toBe('octo-student');
+      expect(okRes.body.redirectPath).toBe('/project-collaboration/p/GHSY/github?github=connected');
+      expect(JSON.stringify(okRes.body)).not.toContain('gho_test_collab_token');
+    } finally {
+      global.fetch = origFetch;
+      if (prevId !== undefined) process.env.GITHUB_CLIENT_ID = prevId; else delete process.env.GITHUB_CLIENT_ID;
+      if (prevSecret !== undefined) process.env.GITHUB_CLIENT_SECRET = prevSecret; else delete process.env.GITHUB_CLIENT_SECRET;
+      if (prevCallback !== undefined) process.env.GITHUB_OAUTH_CALLBACK_URL = prevCallback; else delete process.env.GITHUB_OAUTH_CALLBACK_URL;
+      if (prevFrontend !== undefined) process.env.FRONTEND_URL = prevFrontend; else delete process.env.FRONTEND_URL;
+    }
+  });
 });

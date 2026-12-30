@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useReducer, useEffect } from 'react';
-import api, { mobileTokenStore } from '../utils/api';
+import api, { mobileTokenStore, isSessionRevocationError } from '../utils/api';
 import { useAuthUtils } from '../hooks/useAuthUtils';
 import { useAuthActions, AUTH_ACTIONS } from '../hooks/useAuthActions';
 
@@ -100,12 +100,12 @@ export const AuthProvider = ({ children }) => {
       } catch (error) {
         if (error.name === 'CanceledError' || error.name === 'AbortError') return;
 
-        // If 401 or 403 reached here, api.js already attempted silent refresh and failed
-        if (error.response && (error.response.status === 401 || error.response.status === 403)) {
+        // Only clear local session on 401 or explicit revocation 403 codes
+        if (isSessionRevocationError(error)) {
           dispatch({ type: AUTH_ACTIONS.LOGOUT });
         } else {
-          // Cold-start, network drop, timeout: keep cached user session alive!
-          console.warn('[AuthContext] Backend check encountered network error, keeping cached session:', error.message);
+          // Cold-start, network drop, timeout, 503, or transient/proxy 403: keep cached user session alive!
+          console.warn('[AuthContext] Backend check encountered non-revocation error, keeping cached session:', error.message);
           dispatch({ type: AUTH_ACTIONS.SET_LOADING, payload: false });
         }
       }

@@ -14,6 +14,29 @@ export const isCapacitor = typeof window !== 'undefined' && Boolean(
 const TOKEN_KEY = 'alumnex_auth_token';
 const HEALTHY_BACKEND_KEY = 'alumnex_last_healthy_backend';
 
+const SESSION_REVOCATION_CODES = new Set([
+  'SESSION_REVOKED',
+  'ACCOUNT_DEACTIVATED',
+  'ACCOUNT_SUSPENDED',
+  'USER_NOT_FOUND',
+  'ADMIN_MFA_REQUIRED',
+  'INVALID_TOKEN',
+  'INVALID_TOKEN_TYPE',
+  'TOKEN_EXPIRED',
+  'NO_TOKEN',
+  'REFRESH_FAILED',
+]);
+
+export const isSessionRevocationError = (error) => {
+  const status = error?.response?.status;
+  if (status === 401) return true;
+  if (status === 403) {
+    const code = String(error?.response?.data?.code || '').toUpperCase();
+    return SESSION_REVOCATION_CODES.has(code);
+  }
+  return false;
+};
+
 export const mobileTokenStore = {
   get: () => {
     try {
@@ -139,7 +162,10 @@ export const triggerFailover = (failedUrl) => {
       api.defaults.baseURL = nextUrl;
     }
     if (typeof window !== 'undefined') {
-      localStorage.setItem(HEALTHY_BACKEND_KEY, nextUrl);
+      const cached = localStorage.getItem(HEALTHY_BACKEND_KEY);
+      if (cached && normalizeUrl(cached) === currentUrl) {
+        localStorage.removeItem(HEALTHY_BACKEND_KEY);
+      }
     }
   } catch (e) { }
 
@@ -516,14 +542,14 @@ api.interceptors.response.use(
         isRefreshing = false;
         onRefreshFailed();
 
-        const isAuthError = refreshError.response && (refreshError.response.status === 401 || refreshError.response.status === 403);
-
-        if (isAuthError) {
+        if (isSessionRevocationError(refreshError)) {
           mobileTokenStore.clear();
           try {
             localStorage.removeItem('alumnex_auth_user');
           } catch (e) {}
           window.dispatchEvent(new Event('auth:logout'));
+        } else if (refreshError.response?.status === 403) {
+          console.warn('Transient or non-revocation 403 during token refresh; keeping session intact:', refreshError.response?.data?.code || refreshError.message);
         } else {
           console.warn('Network error during token refresh:', refreshError.message);
           error._userNotified = true;

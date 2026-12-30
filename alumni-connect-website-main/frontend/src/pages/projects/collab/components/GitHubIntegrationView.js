@@ -234,6 +234,22 @@ const GitHubIntegrationView = ({ projectKey }) => {
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
         {statusQuery.isLoading ? (
           <div className="h-14 rounded-lg bg-slate-100 dark:bg-slate-800 animate-pulse" />
+        ) : statusQuery.isError && !statusQuery.data ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                {statusQuery.error?.response?.data?.message || 'Unable to check GitHub connection status right now. Please try again.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => statusQuery.refetch()}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Retry
+            </button>
+          </div>
         ) : status.connected ? (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
@@ -271,7 +287,7 @@ const GitHubIntegrationView = ({ projectKey }) => {
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
                 Sign in with your GitHub account and choose which repositories to link with this project. Private repositories are never imported unless you select them, and your connection is stored securely.
               </p>
-              {!status.oauthConfigured && (
+              {statusQuery.isSuccess && status.oauthConfigured === false && (
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-2.5 py-1 rounded-lg mt-1">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                   GitHub sign-in has not been enabled by your site administrator yet.
@@ -281,7 +297,7 @@ const GitHubIntegrationView = ({ projectKey }) => {
             <button
               type="button"
               onClick={handleConnectGitHub}
-              disabled={!status.oauthConfigured}
+              disabled={statusQuery.isSuccess && status.oauthConfigured === false}
               className="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold shrink-0"
             >
               <GitBranch className="w-4 h-4" /> Connect GitHub

@@ -213,7 +213,9 @@ const AppStartupHandler = () => {
       })();
 
       if (!isLoading) {
-        if (isAuthenticated && (location.pathname === '/login' || location.pathname === '/register' || location.pathname === '/')) {
+        const params = new URLSearchParams(location.search || '');
+        const isCollabGithubReturn = location.pathname === '/login' && (params.get('state') || '').startsWith('collab_');
+        if (isAuthenticated && !isCollabGithubReturn && (location.pathname === '/login' || location.pathname === '/register' || location.pathname === '/')) {
           navigate('/dashboard', { replace: true });
         } else if (!isAuthenticated && hasVisited && location.pathname === '/register') {
           // If app was reopened and user is not logged in, take them to sign in page instead of signup

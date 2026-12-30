@@ -16,7 +16,8 @@ const { emitWorkspaceEvent } = require('../utils/workspaceRealtime');
 const GITHUB_API_BASE = 'https://api.github.com';
 const OAUTH_STATE_TTL_SECONDS = 600; // 10 minutes
 const SYNC_LOCK_TTL_SECONDS = 90;
-const REQUESTED_SCOPES = ['read:user', 'repo', 'read:org'];
+const REQUESTED_SCOPES = ['read:user', 'user:email', 'repo'];
+const COLLAB_STATE_PREFIX = 'collab_';
 
 function makeHttpError(statusCode, message, code = null) {
   const err = new Error(message);
@@ -29,11 +30,14 @@ function getOAuthConfig() {
   const clientId = String(process.env.GITHUB_CLIENT_ID || '').trim();
   const clientSecret = String(process.env.GITHUB_CLIENT_SECRET || '').trim();
   const webhookSecret = String(process.env.GITHUB_WEBHOOK_SECRET || '').trim();
+  const frontendUrl = String(process.env.FRONTEND_URL || 'http://localhost:3000').split(',')[0].trim().replace(/\/+$/, '');
+  // Reuse the existing GitHub Login OAuth App callback (${FRONTEND_URL}/login) by default
+  // so Project Collaboration connects without needing a second GitHub OAuth App.
+  // Backend callback (/api/github/oauth/callback) remains supported if explicitly configured.
   const callbackUrl = String(
     process.env.GITHUB_OAUTH_CALLBACK_URL ||
-    `${String(process.env.BACKEND_PUBLIC_URL || 'http://localhost:5000').replace(/\/+$/, '')}/api/github/oauth/callback`
+    `${frontendUrl}/login`
   ).trim();
-  const frontendUrl = String(process.env.FRONTEND_URL || 'http://localhost:3000').split(',')[0].trim().replace(/\/+$/, '');
 
   return {
     configured: Boolean(clientId && clientSecret),
@@ -159,7 +163,7 @@ async function buildOAuthStartUrl(userId, returnProjectKey = '') {
     );
   }
 
-  const state = generateOpaqueToken(24);
+  const state = `${COLLAB_STATE_PREFIX}${generateOpaqueToken(24)}`;
   const codeVerifier = generateOpaqueToken(32);
   const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
 
@@ -168,6 +172,7 @@ async function buildOAuthStartUrl(userId, returnProjectKey = '') {
     : '';
 
   await cache.set(`gh:oauth:state:${sha256Hex(state)}`, {
+    mode: 'project_collab',
     userId: String(userId),
     codeVerifier,
     returnProjectKey: safeProjectKey,
@@ -189,9 +194,109 @@ async function buildOAuthStartUrl(userId, returnProjectKey = '') {
   };
 }
 
+async function exchangeAndSaveOAuthConnection({ userId, code, codeVerifier, cfg }) {
+  const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      code: String(code),
+      redirect_uri: cfg.callbackUrl,
+      code_verifier: codeVerifier
+    })
+  });
+  const tokenData = await tokenRes.json();
+  if (!tokenRes.ok || !tokenData?.access_token) {
+    throw makeHttpError(400, tokenData?.error_description || tokenData?.error || 'GitHub token exchange failed.', tokenData?.error || 'token_exchange_failed');
+  }
+
+  const { data: ghUser } = await githubFetch('/user', { accessToken: tokenData.access_token });
+  if (!ghUser?.id || !ghUser?.login) {
+    throw makeHttpError(502, 'Unable to load GitHub profile.', 'profile_fetch_failed');
+  }
+
+  const encryptedAccessToken = encrypt(String(tokenData.access_token));
+  const scopes = typeof tokenData.scope === 'string'
+    ? tokenData.scope.split(/[,\s]+/).map(s => s.trim()).filter(Boolean)
+    : cfg.scopes;
+
+  return GitHubConnection.findOneAndUpdate(
+    { user: userId },
+    {
+      $set: {
+        githubUserId: String(ghUser.id),
+        githubLogin: String(ghUser.login),
+        displayName: String(ghUser.name || ghUser.login),
+        avatarUrl: String(ghUser.avatar_url || ''),
+        profileUrl: String(ghUser.html_url || ''),
+        encryptedAccessToken,
+        tokenType: String(tokenData.token_type || 'bearer'),
+        scopes,
+        status: 'connected',
+        lastError: null,
+        connectedAt: new Date(),
+        lastVerifiedAt: new Date(),
+        disconnectedAt: null
+      }
+    },
+    { upsert: true, returnDocument: 'after' }
+  );
+}
+
 /**
- * Handles official GitHub OAuth callback, validates CSRF state, exchanges code using PKCE,
- * encrypts token with AES-256-GCM, and saves GitHubConnection.
+ * Completes Project Collaboration GitHub OAuth from the shared frontend callback (/login?code=...&state=collab_...).
+ * Enforces CSRF state validity, PKCE verifier, and strict logged-in user match.
+ */
+async function completeOAuthFromClient({ userId, code, state, error, errorDescription }) {
+  const cfg = getOAuthConfig();
+  if (error) {
+    throw makeHttpError(400, String(errorDescription || error || 'access_denied').slice(0, 120), 'GITHUB_OAUTH_DENIED');
+  }
+  if (!code || !state || !String(state).startsWith(COLLAB_STATE_PREFIX)) {
+    throw makeHttpError(400, 'Missing or invalid GitHub authorization state.', 'INVALID_OAUTH_STATE');
+  }
+  if (!cfg.configured) {
+    throw makeHttpError(503, 'GitHub OAuth is not configured on this server.', 'GITHUB_OAUTH_NOT_CONFIGURED');
+  }
+
+  const stateKey = `gh:oauth:state:${sha256Hex(String(state))}`;
+  const stored = await cache.get(stateKey);
+  await cache.del(stateKey);
+
+  if (!stored || !stored.userId || !stored.codeVerifier) {
+    throw makeHttpError(400, 'GitHub authorization state is invalid or expired. Please try again.', 'INVALID_OAUTH_STATE');
+  }
+  if (stored.mode && stored.mode !== 'project_collab') {
+    throw makeHttpError(400, 'OAuth state mode mismatch.', 'INVALID_OAUTH_STATE');
+  }
+  if (String(stored.userId) !== String(userId)) {
+    throw makeHttpError(403, 'GitHub authorization state does not match the signed-in account.', 'GITHUB_OAUTH_STATE_USER_MISMATCH');
+  }
+
+  const conn = await exchangeAndSaveOAuthConnection({
+    userId: stored.userId,
+    code,
+    codeVerifier: stored.codeVerifier,
+    cfg
+  });
+
+  const redirectPath = stored.returnProjectKey
+    ? `/project-collaboration/p/${stored.returnProjectKey}/github?github=connected`
+    : '/project-collaboration?github=connected';
+
+  return {
+    connected: true,
+    connection: sanitizeConnection(conn),
+    redirectPath
+  };
+}
+
+/**
+ * Handles direct backend GitHub OAuth callback (/api/github/oauth/callback) when explicitly configured.
  */
 async function handleOAuthCallback({ code, state, error, errorDescription }) {
   const cfg = getOAuthConfig();
@@ -208,7 +313,7 @@ async function handleOAuthCallback({ code, state, error, errorDescription }) {
     return `${baseReturn}?github=error&reason=oauth_not_configured`;
   }
 
-  const stateKey = `gh:oauth:state:${sha256Hex(state)}`;
+  const stateKey = `gh:oauth:state:${sha256Hex(String(state))}`;
   const stored = await cache.get(stateKey);
   await cache.del(stateKey);
 
@@ -221,56 +326,12 @@ async function handleOAuthCallback({ code, state, error, errorDescription }) {
     : baseReturn;
 
   try {
-    const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        client_id: cfg.clientId,
-        client_secret: cfg.clientSecret,
-        code: String(code),
-        redirect_uri: cfg.callbackUrl,
-        code_verifier: stored.codeVerifier
-      })
+    await exchangeAndSaveOAuthConnection({
+      userId: stored.userId,
+      code,
+      codeVerifier: stored.codeVerifier,
+      cfg
     });
-    const tokenData = await tokenRes.json();
-    if (!tokenRes.ok || !tokenData?.access_token) {
-      return `${targetPath}?github=error&reason=${encodeURIComponent(tokenData?.error || 'token_exchange_failed')}`;
-    }
-
-    const { data: ghUser } = await githubFetch('/user', { accessToken: tokenData.access_token });
-    if (!ghUser?.id || !ghUser?.login) {
-      return `${targetPath}?github=error&reason=profile_fetch_failed`;
-    }
-
-    const encryptedAccessToken = encrypt(String(tokenData.access_token));
-    const scopes = typeof tokenData.scope === 'string'
-      ? tokenData.scope.split(/[,\s]+/).map(s => s.trim()).filter(Boolean)
-      : cfg.scopes;
-
-    await GitHubConnection.findOneAndUpdate(
-      { user: stored.userId },
-      {
-        $set: {
-          githubUserId: String(ghUser.id),
-          githubLogin: String(ghUser.login),
-          displayName: String(ghUser.name || ghUser.login),
-          avatarUrl: String(ghUser.avatar_url || ''),
-          profileUrl: String(ghUser.html_url || ''),
-          encryptedAccessToken,
-          tokenType: String(tokenData.token_type || 'bearer'),
-          scopes,
-          status: 'connected',
-          lastError: null,
-          connectedAt: new Date(),
-          lastVerifiedAt: new Date(),
-          disconnectedAt: null
-        }
-      },
-      { upsert: true, returnDocument: 'after' }
-    );
 
     return `${targetPath}?github=connected`;
   } catch (err) {
@@ -892,6 +953,7 @@ module.exports = {
   sanitizeConnection,
   getConnectionStatus,
   buildOAuthStartUrl,
+  completeOAuthFromClient,
   handleOAuthCallback,
   disconnectGitHub,
   listAccessibleRepos,

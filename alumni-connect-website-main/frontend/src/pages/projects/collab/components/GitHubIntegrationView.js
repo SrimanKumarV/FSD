@@ -49,6 +49,7 @@ const GitHubIntegrationView = ({ projectKey }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [repoSearch, setRepoSearch] = useState('');
   const [repoVisibility, setRepoVisibility] = useState('all');
+  const [repoPage, setRepoPage] = useState(1);
   const [connecting, setConnecting] = useState(false);
 
   useEffect(() => {
@@ -78,8 +79,8 @@ const GitHubIntegrationView = ({ projectKey }) => {
     { staleTime: 10000 }
   );
   const discoverQuery = useQuery(
-    ['github-discover-repos', repoSearch, repoVisibility, pickerOpen],
-    () => workspaceApi.listGitHubRepos({ search: repoSearch, visibility: repoVisibility }),
+    ['github-discover-repos', repoSearch, repoVisibility, repoPage, pickerOpen],
+    () => workspaceApi.listGitHubRepos({ search: repoSearch, visibility: repoVisibility, page: repoPage, perPage: 100 }),
     { enabled: Boolean(pickerOpen && statusQuery.data?.connected), staleTime: 15000 }
   );
 
@@ -127,13 +128,36 @@ const GitHubIntegrationView = ({ projectKey }) => {
   const handleConnectRepo = async (repo) => {
     setConnecting(true);
     try {
-      await workspaceApi.connectProjectGitHubRepo(projectKey, { owner: repo.owner, name: repo.name });
-      toast.success(`Connected ${repo.fullName}.`);
+      const res = await workspaceApi.connectProjectGitHubRepo(projectKey, { owner: repo.owner, name: repo.name });
+      const s = res.initialSync;
+      if (s && !s.error) {
+        toast.success(`Connected ${repo.fullName} — synced ${s.commits || 0} commits, ${s.issues || 0} issues, ${s.pullRequests || 0} PRs, ${s.releases || 0} releases, ${s.workflows || 0} runs, ${s.contributors || 0} contributors.`);
+      } else if (s?.error) {
+        toast.success(`Connected ${repo.fullName}. Initial sync warning: ${s.error}`);
+      } else {
+        toast.success(`Connected ${repo.fullName}.`);
+      }
       refreshAll();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Unable to connect repository.');
     } finally {
       setConnecting(false);
+    }
+  };
+
+  const handleSyncAll = async () => {
+    if (connectedRepos.length === 0) return;
+    setSyncingId('ALL');
+    try {
+      for (const repo of connectedRepos) {
+        await workspaceApi.syncProjectGitHubRepo(projectKey, repo._id);
+      }
+      toast.success(`Synced ${connectedRepos.length} connected repositor${connectedRepos.length === 1 ? 'y' : 'ies'}.`);
+      refreshAll();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Synchronization failed.');
+    } finally {
+      setSyncingId(null);
     }
   };
 
@@ -160,7 +184,7 @@ const GitHubIntegrationView = ({ projectKey }) => {
     try {
       const res = await workspaceApi.syncProjectGitHubRepo(projectKey, repo._id);
       const s = res.synced || {};
-      toast.success(`Synced ${repo.fullName}: ${s.commits || 0} commits, ${s.issues || 0} issues, ${s.pullRequests || 0} PRs.`);
+      toast.success(`Synced ${repo.fullName}: ${s.commits || 0} commits, ${s.issues || 0} issues, ${s.pullRequests || 0} PRs, ${s.releases || 0} releases, ${s.workflows || 0} runs, ${s.contributors || 0} contributors.`);
       refreshAll();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Synchronization failed.');
@@ -183,13 +207,26 @@ const GitHubIntegrationView = ({ projectKey }) => {
           </p>
         </div>
         {status.connected && (
-          <button
-            type="button"
-            onClick={() => setPickerOpen(true)}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold shrink-0"
-          >
-            <Plus className="w-4 h-4" /> Connect Repository
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {connectedRepos.length > 0 && (
+              <button
+                type="button"
+                disabled={syncingId !== null}
+                onClick={handleSyncAll}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingId === 'ALL' ? 'animate-spin' : ''}`} />
+                {syncingId === 'ALL' ? 'Syncing...' : 'Sync Now'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => { setRepoPage(1); setPickerOpen(true); }}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-white text-xs font-semibold"
+            >
+              <Plus className="w-4 h-4" /> Connect Repository
+            </button>
+          </div>
         )}
       </div>
 
@@ -258,7 +295,12 @@ const GitHubIntegrationView = ({ projectKey }) => {
         <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
           Connected Repositories ({connectedRepos.length})
         </h2>
-        {connectedRepos.length === 0 ? (
+        {connectedReposQuery.isError ? (
+          <div className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/20 p-4 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+            <span>{connectedReposQuery.error?.response?.data?.message || 'Unable to load connected repositories.'}</span>
+            <button type="button" onClick={() => connectedReposQuery.refetch()} className="underline font-semibold shrink-0">Retry</button>
+          </div>
+        ) : connectedRepos.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-xs text-slate-500">
             No repositories connected to <strong>{projectKey}</strong> yet.
           </div>
@@ -363,9 +405,14 @@ const GitHubIntegrationView = ({ projectKey }) => {
           </div>
         </div>
 
-        {tab === 'contributors' ? (
+        {activityQuery.isError ? (
+          <div className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/20 p-4 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+            <span>{activityQuery.error?.response?.data?.message || 'Unable to load GitHub activity.'}</span>
+            <button type="button" onClick={() => activityQuery.refetch()} className="underline font-semibold shrink-0">Retry</button>
+          </div>
+        ) : tab === 'contributors' ? (
           contributors.length === 0 ? (
-            <p className="text-xs text-slate-500 py-6 text-center">No commit contributors synced yet.</p>
+            <p className="text-xs text-slate-500 py-6 text-center">No contributors synced yet. Click Sync Now to refresh.</p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {contributors.map(c => (
@@ -376,8 +423,12 @@ const GitHubIntegrationView = ({ projectKey }) => {
                     <div className="w-9 h-9 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center text-xs font-bold">{c.login[0]}</div>
                   )}
                   <div className="min-w-0">
-                    <div className="text-xs font-bold truncate">{c.login}</div>
-                    <div className="text-[11px] text-slate-500">{c.commits} synced commit{c.commits === 1 ? '' : 's'}</div>
+                    {c.htmlUrl ? (
+                      <a href={c.htmlUrl} target="_blank" rel="noreferrer" className="text-xs font-bold truncate hover:underline block">{c.login}</a>
+                    ) : (
+                      <div className="text-xs font-bold truncate">{c.login}</div>
+                    )}
+                    <div className="text-[11px] text-slate-500">{c.commits} contribution{c.commits === 1 ? '' : 's'}</div>
                   </div>
                 </div>
               ))}
@@ -422,13 +473,13 @@ const GitHubIntegrationView = ({ projectKey }) => {
               <input
                 type="text"
                 value={repoSearch}
-                onChange={(e) => setRepoSearch(e.target.value)}
-                placeholder="Search repositories..."
+                onChange={(e) => { setRepoSearch(e.target.value); setRepoPage(1); }}
+                placeholder="Search repositories (e.g. SrimanKumarV/FSD)..."
                 className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
               />
               <select
                 value={repoVisibility}
-                onChange={(e) => setRepoVisibility(e.target.value)}
+                onChange={(e) => { setRepoVisibility(e.target.value); setRepoPage(1); }}
                 aria-label="Filter visibility"
                 className="h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
               >
@@ -440,6 +491,15 @@ const GitHubIntegrationView = ({ projectKey }) => {
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
               {discoverQuery.isLoading ? (
                 <p className="p-6 text-center text-xs text-slate-500">Loading accessible repositories...</p>
+              ) : discoverQuery.isError ? (
+                <div className="p-6 text-center space-y-2">
+                  <p className="text-xs text-red-600 dark:text-red-400">
+                    {discoverQuery.error?.response?.data?.message || 'Unable to load GitHub repositories. Please reconnect or retry.'}
+                  </p>
+                  <button type="button" onClick={() => discoverQuery.refetch()} className="h-8 px-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold">
+                    Retry
+                  </button>
+                </div>
               ) : discoveredRepos.length === 0 ? (
                 <p className="p-6 text-center text-xs text-slate-500">No matching repositories found.</p>
               ) : (
@@ -460,13 +520,34 @@ const GitHubIntegrationView = ({ projectKey }) => {
                         onClick={() => handleConnectRepo(r)}
                         className="h-8 px-3 rounded-lg bg-primary-600 hover:bg-primary-700 disabled:bg-slate-200 dark:disabled:bg-slate-700 disabled:text-slate-500 text-white font-semibold shrink-0"
                       >
-                        {already ? 'Connected' : 'Connect'}
+                        {already ? 'Connected' : connecting ? 'Connecting...' : 'Connect'}
                       </button>
                     </div>
                   );
                 })
               )}
             </div>
+            {(repoPage > 1 || discoverQuery.data?.hasMore) && (
+              <div className="flex items-center justify-between text-xs pt-1">
+                <button
+                  type="button"
+                  disabled={repoPage <= 1 || discoverQuery.isFetching}
+                  onClick={() => setRepoPage(p => Math.max(1, p - 1))}
+                  className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <span className="text-slate-500">Page {repoPage}</span>
+                <button
+                  type="button"
+                  disabled={!discoverQuery.data?.hasMore || discoverQuery.isFetching}
+                  onClick={() => setRepoPage(p => p + 1)}
+                  className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -373,27 +373,44 @@ async function getDecryptedTokenForConnection(connectionIdOrUser, { byUser = fal
 /**
  * Lists accessible GitHub repositories for the authenticated user without auto-importing private repos.
  */
-async function listAccessibleRepos(userId, { search = '', owner = '', visibility = 'all', page = 1, perPage = 30 } = {}) {
+async function listAccessibleRepos(userId, { search = '', owner = '', visibility = 'all', page = 1, perPage = 100 } = {}) {
   const { conn, accessToken } = await getDecryptedTokenForConnection(userId, { byUser: true });
   const safePage = Math.max(1, Math.min(20, Number(page) || 1));
-  const safePerPage = Math.max(1, Math.min(50, Number(perPage) || 30));
-
-  const query = new URLSearchParams({
-    sort: 'updated',
-    direction: 'desc',
-    per_page: String(safePerPage),
-    page: String(safePage),
-    affiliation: 'owner,collaborator,organization_member'
-  });
+  const safePerPage = Math.max(1, Math.min(100, Number(perPage) || 100));
+  const s = String(search || '').trim().toLowerCase();
+  const o = String(owner || '').trim().toLowerCase();
 
   try {
-    const { data, rateLimit } = await githubFetch(`/user/repos?${query.toString()}`, { accessToken });
-    const list = Array.isArray(data) ? data : [];
-    const s = String(search || '').trim().toLowerCase();
-    const o = String(owner || '').trim().toLowerCase();
+    // When searching, scan up to 3 pages (300 repos) so older repos like SrimanKumarV/FSD are always discovered.
+    const maxPagesToScan = s ? 3 : 1;
+    let combined = [];
+    let lastRateLimit = { remaining: null, resetAt: null };
+    let hasMore = false;
+    let currentPage = safePage;
 
-    const repositories = list
+    for (let i = 0; i < maxPagesToScan; i++) {
+      const query = new URLSearchParams({
+        sort: 'updated',
+        direction: 'desc',
+        per_page: String(safePerPage),
+        page: String(currentPage),
+        affiliation: 'owner,collaborator,organization_member'
+      });
+      const { data, rateLimit } = await githubFetch(`/user/repos?${query.toString()}`, { accessToken });
+      lastRateLimit = rateLimit;
+      const batch = Array.isArray(data) ? data : [];
+      combined = combined.concat(batch);
+      hasMore = batch.length === safePerPage;
+      if (!hasMore) break;
+      currentPage += 1;
+    }
+
+    const seen = new Set();
+    const repositories = combined
       .filter((r) => {
+        const idStr = String(r.id);
+        if (seen.has(idStr)) return false;
+        seen.add(idStr);
         if (visibility === 'public' && r.private) return false;
         if (visibility === 'private' && !r.private) return false;
         if (o && String(r.owner?.login || '').toLowerCase() !== o) return false;
@@ -420,7 +437,8 @@ async function listAccessibleRepos(userId, { search = '', owner = '', visibility
       repositories,
       page: safePage,
       perPage: safePerPage,
-      rateLimit,
+      hasMore,
+      rateLimit: lastRateLimit,
       connection: sanitizeConnection(conn)
     };
   } catch (err) {
@@ -495,7 +513,19 @@ async function connectRepositoryToProject(projectIdentifier, repoPayload, user) 
   });
 
   emitWorkspaceEvent(access.project._id, 'github:repoConnected', { repoId: String(doc._id), fullName: doc.fullName });
-  return { repository: doc };
+
+  // Immediately run an initial sync (best-effort; webhooks are optional) so all 6 tabs populate on connect.
+  let initialSync = null;
+  let finalRepo = doc;
+  try {
+    const syncRes = await syncRepository(String(access.project._id), String(doc._id), user);
+    initialSync = syncRes.synced;
+    finalRepo = syncRes.repository;
+  } catch (syncErr) {
+    initialSync = { error: String(syncErr.message || 'Initial sync failed').slice(0, 300) };
+  }
+
+  return { repository: finalRepo, initialSync };
 }
 
 async function disconnectRepositoryFromProject(projectIdentifier, repoId, user) {
@@ -543,7 +573,8 @@ async function syncRepository(projectIdentifier, repoId, user) {
     throw makeHttpError(409, 'A synchronization is already running for this repository. Please wait a moment.', 'SYNC_IN_PROGRESS');
   }
 
-  const counts = { commits: 0, issues: 0, pullRequests: 0, releases: 0, workflows: 0 };
+  const counts = { commits: 0, issues: 0, pullRequests: 0, releases: 0, workflows: 0, contributors: 0 };
+  const warnings = [];
   try {
     repo.syncStatus = 'syncing';
     repo.lastSyncError = null;
@@ -623,67 +654,104 @@ async function syncRepository(projectIdentifier, repoId, user) {
       }
     }
 
-    // 3. Releases
+    // 3. Releases (best-effort, surface warnings instead of silently swallowing)
     if (repo.syncConfig?.releases !== false) {
-      const { data: releases } = await githubFetch(`${base}/releases?per_page=15`, { accessToken }).catch(() => ({ data: [] }));
-      for (const rel of Array.isArray(releases) ? releases : []) {
-        await GitHubObjectMapping.findOneAndUpdate(
-          { repo: repo._id, objectType: 'release', githubId: String(rel.id) },
-          {
-            $set: {
-              project: repo.project,
-              htmlUrl: rel.html_url || '',
-              title: String(rel.name || rel.tag_name || '').slice(0, 500),
-              state: rel.prerelease ? 'prerelease' : (rel.draft ? 'draft' : 'published'),
-              authorLogin: rel.author?.login || 'unknown',
-              authorAvatar: rel.author?.avatar_url || '',
-              branch: rel.tag_name || '',
-              eventTimestamp: rel.published_at ? new Date(rel.published_at) : new Date(),
-              lastOrigin: 'github',
-              lastSyncedAt: new Date()
-            }
-          },
-          { upsert: true }
-        );
-        counts.releases += 1;
+      try {
+        const { data: releases } = await githubFetch(`${base}/releases?per_page=15`, { accessToken });
+        for (const rel of Array.isArray(releases) ? releases : []) {
+          await GitHubObjectMapping.findOneAndUpdate(
+            { repo: repo._id, objectType: 'release', githubId: String(rel.id) },
+            {
+              $set: {
+                project: repo.project,
+                htmlUrl: rel.html_url || '',
+                title: String(rel.name || rel.tag_name || '').slice(0, 500),
+                state: rel.prerelease ? 'prerelease' : (rel.draft ? 'draft' : 'published'),
+                authorLogin: rel.author?.login || 'unknown',
+                authorAvatar: rel.author?.avatar_url || '',
+                branch: rel.tag_name || '',
+                eventTimestamp: rel.published_at ? new Date(rel.published_at) : new Date(),
+                lastOrigin: 'github',
+                lastSyncedAt: new Date()
+              }
+            },
+            { upsert: true }
+          );
+          counts.releases += 1;
+        }
+      } catch (relErr) {
+        warnings.push(`Releases: ${relErr.message || 'unavailable'}`);
       }
     }
 
     // 4. GitHub Actions workflow runs (best-effort; never touches secrets)
     if (repo.syncConfig?.workflows !== false) {
-      const { data: wfData } = await githubFetch(`${base}/actions/runs?per_page=15`, { accessToken }).catch(() => ({ data: { workflow_runs: [] } }));
-      for (const run of Array.isArray(wfData?.workflow_runs) ? wfData.workflow_runs : []) {
+      try {
+        const { data: wfData } = await githubFetch(`${base}/actions/runs?per_page=15`, { accessToken });
+        for (const run of Array.isArray(wfData?.workflow_runs) ? wfData.workflow_runs : []) {
+          await GitHubObjectMapping.findOneAndUpdate(
+            { repo: repo._id, objectType: 'workflow_run', githubId: String(run.id) },
+            {
+              $set: {
+                project: repo.project,
+                githubNumber: Number(run.run_number) || null,
+                htmlUrl: run.html_url || '',
+                title: String(run.name || run.display_title || 'Workflow').slice(0, 500),
+                state: String(run.conclusion || run.status || 'unknown'),
+                authorLogin: run.actor?.login || 'unknown',
+                authorAvatar: run.actor?.avatar_url || '',
+                branch: run.head_branch || '',
+                eventTimestamp: run.updated_at ? new Date(run.updated_at) : new Date(),
+                metadata: { status: run.status, conclusion: run.conclusion, event: run.event },
+                lastOrigin: 'github',
+                lastSyncedAt: new Date()
+              }
+            },
+            { upsert: true }
+          );
+          counts.workflows += 1;
+        }
+      } catch (wfErr) {
+        warnings.push(`Actions: ${wfErr.message || 'unavailable'}`);
+      }
+    }
+
+    // 5. Repository Contributors (best-effort; populates full contributor counts beyond latest 30 commits)
+    try {
+      const { data: contribs } = await githubFetch(`${base}/contributors?per_page=30`, { accessToken });
+      for (const c of Array.isArray(contribs) ? contribs : []) {
+        if (!c?.login) continue;
         await GitHubObjectMapping.findOneAndUpdate(
-          { repo: repo._id, objectType: 'workflow_run', githubId: String(run.id) },
+          { repo: repo._id, objectType: 'contributor', githubId: String(c.id || c.login) },
           {
             $set: {
               project: repo.project,
-              githubNumber: Number(run.run_number) || null,
-              htmlUrl: run.html_url || '',
-              title: String(run.name || run.display_title || 'Workflow').slice(0, 500),
-              state: String(run.conclusion || run.status || 'unknown'),
-              authorLogin: run.actor?.login || 'unknown',
-              authorAvatar: run.actor?.avatar_url || '',
-              branch: run.head_branch || '',
-              eventTimestamp: run.updated_at ? new Date(run.updated_at) : new Date(),
-              metadata: { status: run.status, conclusion: run.conclusion, event: run.event },
+              htmlUrl: c.html_url || '',
+              title: String(c.login).slice(0, 500),
+              state: 'contributor',
+              authorLogin: String(c.login),
+              authorAvatar: c.avatar_url || '',
+              metadata: { contributions: Number(c.contributions) || 0, type: c.type || 'User' },
+              eventTimestamp: new Date(),
               lastOrigin: 'github',
               lastSyncedAt: new Date()
             }
           },
           { upsert: true }
         );
-        counts.workflows += 1;
+        counts.contributors += 1;
       }
+    } catch (contribErr) {
+      warnings.push(`Contributors: ${contribErr.message || 'unavailable'}`);
     }
 
     repo.syncStatus = 'synced';
     repo.lastSyncedAt = new Date();
-    repo.lastSyncError = null;
+    repo.lastSyncError = warnings.length > 0 ? warnings.join(' · ').slice(0, 500) : null;
     await repo.save();
 
     emitWorkspaceEvent(repo.project, 'github:synced', { repoId: String(repo._id), fullName: repo.fullName, counts });
-    return { repository: repo, synced: counts };
+    return { repository: repo, synced: counts, warnings };
   } catch (err) {
     repo.syncStatus = 'error';
     repo.lastSyncError = String(err.message || 'Sync failed').slice(0, 500);
@@ -699,7 +767,7 @@ async function getProjectGitHubActivity(projectIdentifier, { objectType = '', re
   if (!access.allowed) throw makeHttpError(access.status, access.message);
 
   const filter = { project: access.project._id };
-  if (['commit', 'issue', 'pull_request', 'release', 'workflow_run'].includes(objectType)) {
+  if (['commit', 'issue', 'pull_request', 'release', 'workflow_run', 'contributor'].includes(objectType)) {
     filter.objectType = objectType;
   }
   if (repoId && mongoose.Types.ObjectId.isValid(String(repoId))) {
@@ -707,6 +775,7 @@ async function getProjectGitHubActivity(projectIdentifier, { objectType = '', re
   }
 
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+  const q = String(search || '').trim().toLowerCase();
   let items = await GitHubObjectMapping.find(filter)
     .populate('repo', 'fullName htmlUrl isPrivate')
     .populate('workspaceIssue', 'key status statusCategory')
@@ -714,34 +783,60 @@ async function getProjectGitHubActivity(projectIdentifier, { objectType = '', re
     .limit(safeLimit)
     .lean();
 
-  if (search && String(search).trim()) {
-    const q = String(search).trim().toLowerCase();
+  if (q) {
     items = items.filter(i => `${i.title} ${i.authorLogin} ${i.commitSha || ''} ${i.branch || ''}`.toLowerCase().includes(q));
   }
 
-  const contributors = await GitHubObjectMapping.aggregate([
-    { $match: { project: access.project._id, objectType: 'commit' } },
+  const contribMatch = { project: access.project._id, objectType: 'contributor' };
+  if (repoId && mongoose.Types.ObjectId.isValid(String(repoId))) {
+    contribMatch.repo = new mongoose.Types.ObjectId(String(repoId));
+  }
+  let syncedContribs = await GitHubObjectMapping.aggregate([
+    { $match: contribMatch },
     {
       $group: {
         _id: '$authorLogin',
-        commits: { $sum: 1 },
+        commits: { $sum: { $ifNull: ['$metadata.contributions', 0] } },
         avatarUrl: { $first: '$authorAvatar' },
+        htmlUrl: { $first: '$htmlUrl' },
         lastCommitAt: { $max: '$eventTimestamp' }
       }
     },
     { $sort: { commits: -1 } },
-    { $limit: 20 }
+    { $limit: 50 }
   ]);
 
-  return {
-    items,
-    contributors: contributors.map(c => ({
+  if (syncedContribs.length === 0) {
+    const commitMatch = { project: access.project._id, objectType: 'commit' };
+    if (repoId && mongoose.Types.ObjectId.isValid(String(repoId))) {
+      commitMatch.repo = new mongoose.Types.ObjectId(String(repoId));
+    }
+    syncedContribs = await GitHubObjectMapping.aggregate([
+      { $match: commitMatch },
+      {
+        $group: {
+          _id: '$authorLogin',
+          commits: { $sum: 1 },
+          avatarUrl: { $first: '$authorAvatar' },
+          lastCommitAt: { $max: '$eventTimestamp' }
+        }
+      },
+      { $sort: { commits: -1 } },
+      { $limit: 50 }
+    ]);
+  }
+
+  const contributors = syncedContribs
+    .filter(c => !q || String(c._id || '').toLowerCase().includes(q))
+    .map(c => ({
       login: c._id,
       commits: c.commits,
       avatarUrl: c.avatarUrl || '',
+      htmlUrl: c.htmlUrl || '',
       lastCommitAt: c.lastCommitAt
-    }))
-  };
+    }));
+
+  return { items, contributors };
 }
 
 /**

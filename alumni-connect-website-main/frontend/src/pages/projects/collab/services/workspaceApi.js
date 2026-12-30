@@ -211,8 +211,8 @@ export const workspaceApi = {
     api.get(`/github/oauth/start${projectKey ? `?projectKey=${encodeURIComponent(projectKey)}` : ''}`).then(res => res.data),
   disconnectGitHub: () =>
     api.post('/github/disconnect').then(res => res.data),
-  listGitHubRepos: ({ search = '', owner = '', visibility = 'all', page = 1 } = {}) => {
-    const q = new URLSearchParams({ visibility, page: String(page) });
+  listGitHubRepos: ({ search = '', owner = '', visibility = 'all', page = 1, perPage = 100 } = {}) => {
+    const q = new URLSearchParams({ visibility, page: String(page), perPage: String(perPage) });
     if (search) q.set('search', search);
     if (owner) q.set('owner', owner);
     return api.get(`/github/repos?${q.toString()}`).then(res => res.data);

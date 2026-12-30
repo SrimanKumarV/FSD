@@ -171,9 +171,50 @@ module.exports = (io, deps = {}) => {
     callDelivered: 0,
     missedTimeouts: 0,
     heartbeatsReceived: 0,
+    presenceEmitsQueued: 0,
+    presenceEmitsFlushed: 0,
+    presenceFlushes: 0,
     callFailuresByCode: {},
     recentCallEvents: []
   };
+
+  // Batch/coalesce global presence deltas to eliminate O(N^2) reconnect/disconnect fan-out storms.
+  // Preserves exact event names and payload shapes expected by SocketContext.js.
+  const presenceFlushIntervalMs = Math.max(
+    0,
+    Number(deps.presenceFlushIntervalMs ?? process.env.PRESENCE_FLUSH_INTERVAL_MS ?? 1200)
+  );
+  const pendingPresenceEvents = new Map();
+  let presenceFlushTimer = null;
+
+  function flushPresenceEvents() {
+    presenceFlushTimer = null;
+    if (pendingPresenceEvents.size === 0) return;
+    const batch = Array.from(pendingPresenceEvents.values());
+    pendingPresenceEvents.clear();
+    commRuntimeStats.presenceFlushes += 1;
+    for (const item of batch) {
+      commRuntimeStats.presenceEmitsFlushed += 1;
+      io.emit(item.event, item.payload);
+    }
+  }
+
+  function queuePresenceEmit(event, payload) {
+    const uid = payload?.userId ? String(payload.userId).trim() : '';
+    if (!uid || presenceFlushIntervalMs <= 0) {
+      commRuntimeStats.presenceEmitsFlushed += 1;
+      io.emit(event, payload);
+      return;
+    }
+    if (event === 'user:online') pendingPresenceEvents.delete(`user:offline::${uid}`);
+    if (event === 'user:offline') pendingPresenceEvents.delete(`user:online::${uid}`);
+    pendingPresenceEvents.set(`${event}::${uid}`, { event, payload });
+    commRuntimeStats.presenceEmitsQueued += 1;
+    if (!presenceFlushTimer) {
+      presenceFlushTimer = setTimeout(flushPresenceEvents, presenceFlushIntervalMs);
+      if (typeof presenceFlushTimer.unref === 'function') presenceFlushTimer.unref();
+    }
+  }
 
   function clearRingTimer(callId) {
     if (!callId) return;
@@ -210,7 +251,7 @@ module.exports = (io, deps = {}) => {
       }
       const status = p?.status || p?.availability || null;
       if (status) {
-        io.emit('user:presence', {
+        queuePresenceEmit('user:presence', {
           userId: uid,
           userName: p?.userName || null,
           status,
@@ -257,6 +298,7 @@ module.exports = (io, deps = {}) => {
 
   io._getCommunicationStats = () => ({
     ...commRuntimeStats,
+    pendingPresenceEvents: pendingPresenceEvents.size,
     activeRingTimers: ringTimers.size,
     connectedLocalSockets: io?.sockets?.sockets?.size || 0
   });
@@ -337,7 +379,7 @@ module.exports = (io, deps = {}) => {
           : (typeof coordRedis.getUserPresence === 'function' ? await coordRedis.getUserPresence(uid) : null);
         // Never invent 'online' when presence lookup returns null
         const status = forcedStatus || p?.status || p?.availability || 'offline';
-        io.emit('user:presence', {
+        queuePresenceEmit('user:presence', {
           userId: uid,
           userName: p?.userName || (uid === userId ? userName : null),
           status,
@@ -394,7 +436,7 @@ module.exports = (io, deps = {}) => {
       const regRes = await setActivePresence(userId, userData).catch(() => ({ becameOnline: true, presence: userData }));
 
       if (regRes?.becameOnline !== false) {
-        io.emit('user:online', {
+        queuePresenceEmit('user:online', {
           userId,
           userName,
           status: regRes?.presence?.status || 'online',
@@ -447,14 +489,14 @@ module.exports = (io, deps = {}) => {
     socket.on('user:away', async () => {
       const p = await setSessionAvailability(userId, 'away').catch(() => null);
       const aggStatus = p?.status || p?.availability || 'away';
-      io.emit('user:away', { userId, userName, status: aggStatus, lastSeen: new Date().toISOString() });
+      queuePresenceEmit('user:away', { userId, userName, status: aggStatus, lastSeen: new Date().toISOString() });
       await broadcastPresenceUpdate(userId, aggStatus);
     });
 
     socket.on('user:back', async () => {
       const p = await setSessionAvailability(userId, 'online').catch(() => null);
       const aggStatus = p?.status || p?.availability || 'online';
-      io.emit('user:back', { userId, userName, status: aggStatus, lastSeen: new Date().toISOString() });
+      queuePresenceEmit('user:back', { userId, userName, status: aggStatus, lastSeen: new Date().toISOString() });
       await broadcastPresenceUpdate(userId, aggStatus);
     });
 
@@ -1490,7 +1532,7 @@ module.exports = (io, deps = {}) => {
           console.warn('Call cleanup on disconnect skipped:', callCleanErr.message);
         }
 
-        io.emit('user:offline', { userId, userName, status: 'offline', lastSeen: offlineTs, timestamp: new Date() });
+        queuePresenceEmit('user:offline', { userId, userName, status: 'offline', lastSeen: offlineTs, timestamp: new Date() });
         await broadcastPresenceUpdate(userId, 'offline', offlineTs);
       } else {
         await broadcastPresenceUpdate(userId, rem.presence?.status || 'online');

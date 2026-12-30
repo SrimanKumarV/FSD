@@ -281,4 +281,146 @@ describe('GitHub Integration & Webhook Engine', () => {
       if (prevFrontend !== undefined) process.env.FRONTEND_URL = prevFrontend; else delete process.env.FRONTEND_URL;
     }
   });
+
+  test('lists paginated repos (including private/org) and immediately syncs all 6 data types on connect without webhooks', async () => {
+    const origFetch = global.fetch;
+    const prevWebhook = process.env.GITHUB_WEBHOOK_SECRET;
+    delete process.env.GITHUB_WEBHOOK_SECRET;
+
+    await GitHubConnection.create({
+      user: owner._id,
+      githubUserId: '55501',
+      githubLogin: 'SrimanKumarV',
+      encryptedAccessToken: encrypt('gho_test_sync_token'),
+      scopes: ['read:user', 'user:email', 'repo'],
+      status: 'connected'
+    });
+
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      id: 1000 + i,
+      owner: { login: i % 2 === 0 ? 'SrimanKumarV' : 'my-org' },
+      name: `repo-${i}`,
+      full_name: `${i % 2 === 0 ? 'SrimanKumarV' : 'my-org'}/repo-${i}`,
+      description: 'Sample repo',
+      html_url: `https://github.com/SrimanKumarV/repo-${i}`,
+      private: i === 0,
+      default_branch: 'main',
+      language: 'JavaScript',
+      open_issues_count: 1,
+      stargazers_count: 2,
+      forks_count: 0,
+      pushed_at: '2026-12-01T00:00:00Z'
+    }));
+
+    const targetRepo = {
+      id: 9001,
+      owner: { login: 'SrimanKumarV' },
+      name: 'FSD',
+      full_name: 'SrimanKumarV/FSD',
+      description: 'Alumnex Connect monorepo',
+      html_url: 'https://github.com/SrimanKumarV/FSD',
+      private: false,
+      default_branch: 'master',
+      language: 'JavaScript',
+      open_issues_count: 3,
+      stargazers_count: 10,
+      forks_count: 2,
+      pushed_at: '2026-12-30T00:00:00Z'
+    };
+
+    const jsonRes = (body, status = 200, headers = {}) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      headers: { get: (k) => headers[String(k).toLowerCase()] ?? null },
+      text: async () => JSON.stringify(body)
+    });
+
+    global.fetch = jest.fn(async (url) => {
+      const u = String(url);
+      const parsed = new URL(u);
+      if (parsed.pathname === '/user/repos' && parsed.searchParams.get('page') === '1') return jsonRes(page1);
+      if (parsed.pathname === '/user/repos' && parsed.searchParams.get('page') === '2') return jsonRes([targetRepo]);
+      if (u.endsWith('/repos/SrimanKumarV/FSD')) return jsonRes(targetRepo);
+      if (u.includes('/commits?')) {
+        return jsonRes([{
+          sha: 'abc1234567890',
+          html_url: 'https://github.com/SrimanKumarV/FSD/commit/abc1234',
+          commit: { message: 'feat: live sync test\nbody', author: { name: 'Sriman', date: '2026-12-30T01:00:00Z' } },
+          author: { login: 'SrimanKumarV', avatar_url: 'https://avatars.example/s' }
+        }]);
+      }
+      if (u.includes('/issues?')) {
+        return jsonRes([
+          { id: 101, number: 1, title: 'Sample Issue', state: 'open', html_url: 'https://github.com/SrimanKumarV/FSD/issues/1', user: { login: 'SrimanKumarV' }, labels: [{ name: 'bug' }], updated_at: '2026-12-30T02:00:00Z' },
+          { id: 102, number: 2, title: 'Sample PR', state: 'open', html_url: 'https://github.com/SrimanKumarV/FSD/pull/2', user: { login: 'teammate' }, pull_request: { url: 'x' }, updated_at: '2026-12-30T02:05:00Z' }
+        ]);
+      }
+      if (u.includes('/releases?')) {
+        return jsonRes([{ id: 201, name: 'v1.0.0', tag_name: 'v1.0.0', html_url: 'https://github.com/SrimanKumarV/FSD/releases/tag/v1.0.0', author: { login: 'SrimanKumarV' }, published_at: '2026-12-29T00:00:00Z' }]);
+      }
+      if (u.includes('/actions/runs?')) {
+        return jsonRes({ workflow_runs: [{ id: 301, run_number: 7, name: 'Build APK', conclusion: 'success', status: 'completed', head_branch: 'master', html_url: 'https://github.com/SrimanKumarV/FSD/actions/runs/301', actor: { login: 'SrimanKumarV' }, updated_at: '2026-12-30T03:00:00Z' }] });
+      }
+      if (u.includes('/contributors?')) {
+        return jsonRes([
+          { id: 11, login: 'SrimanKumarV', contributions: 420, avatar_url: 'https://avatars.example/s', html_url: 'https://github.com/SrimanKumarV', type: 'User' },
+          { id: 12, login: 'teammate', contributions: 35, avatar_url: 'https://avatars.example/t', html_url: 'https://github.com/teammate', type: 'User' }
+        ]);
+      }
+      return jsonRes({ message: 'Not found' }, 404);
+    });
+
+    try {
+      // 1. Search scans page 2 and finds SrimanKumarV/FSD
+      const searchRes = await request(app)
+        .get('/api/github/repos?search=FSD')
+        .set('Authorization', `Bearer ${ownerTok}`);
+      expect(searchRes.status).toBe(200);
+      expect(searchRes.body.repositories).toHaveLength(1);
+      expect(searchRes.body.repositories[0].fullName).toBe('SrimanKumarV/FSD');
+
+      // 2. Connect repo triggers immediate initial sync of all 6 types without GITHUB_WEBHOOK_SECRET
+      const connRes = await request(app)
+        .post('/api/github/projects/GHSY/repos')
+        .set('Authorization', `Bearer ${ownerTok}`)
+        .set('x-mobile-app', 'capacitor')
+        .send({ owner: 'SrimanKumarV', name: 'FSD' });
+      expect(connRes.status).toBe(201);
+      expect(connRes.body.repository.syncStatus).toBe('synced');
+      expect(connRes.body.initialSync).toEqual({
+        commits: 1,
+        issues: 1,
+        pullRequests: 1,
+        releases: 1,
+        workflows: 1,
+        contributors: 2
+      });
+
+      // 3. Verify all 6 activity tabs return synced data + search filters contributors
+      for (const tabType of ['commit', 'issue', 'pull_request', 'release', 'workflow_run']) {
+        const actRes = await request(app)
+          .get(`/api/github/projects/GHSY/activity?objectType=${tabType}`)
+          .set('Authorization', `Bearer ${ownerTok}`);
+        expect(actRes.status).toBe(200);
+        expect(actRes.body.items).toHaveLength(1);
+      }
+      const contribRes = await request(app)
+        .get('/api/github/projects/GHSY/activity?objectType=commit&search=team')
+        .set('Authorization', `Bearer ${ownerTok}`);
+      expect(contribRes.status).toBe(200);
+      expect(contribRes.body.contributors).toHaveLength(1);
+      expect(contribRes.body.contributors[0].login).toBe('teammate');
+      expect(contribRes.body.contributors[0].commits).toBe(35);
+
+      // 4. Rate-limit error from GitHub surfaces clearly (429), not empty list
+      global.fetch = jest.fn(async () => jsonRes({ message: 'API rate limit exceeded' }, 429, { 'x-ratelimit-remaining': '0' }));
+      const rlRes = await request(app)
+        .get('/api/github/repos')
+        .set('Authorization', `Bearer ${ownerTok}`);
+      expect(rlRes.status).toBe(429);
+    } finally {
+      global.fetch = origFetch;
+      if (prevWebhook !== undefined) process.env.GITHUB_WEBHOOK_SECRET = prevWebhook;
+    }
+  });
 });

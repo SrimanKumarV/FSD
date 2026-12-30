@@ -13,7 +13,7 @@ const githubObjectMappingSchema = new mongoose.Schema({
   },
   objectType: {
     type: String,
-    enum: ['issue', 'pull_request', 'commit', 'release', 'workflow_run'],
+    enum: ['issue', 'pull_request', 'commit', 'release', 'workflow_run', 'contributor'],
     required: true
   },
   githubId: {

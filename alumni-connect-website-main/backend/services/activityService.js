@@ -1,6 +1,8 @@
 const DevProfile = require('../models/DevProfile');
 const ActivityGoal = require('../models/ActivityGoal');
 const ActivityRecord = require('../models/ActivityRecord');
+const PlatformIntegration = require('../models/PlatformIntegration');
+const ActivityEvent = require('../models/ActivityEvent');
 const Notification = require('../models/Notification');
 const cache = require('../utils/cache');
 const calendarSyncService = require('./calendarSyncService');
@@ -233,9 +235,18 @@ async function getUserIntegrations(userId) {
   const cached = await cache.get(cacheKey);
   if (cached) return cached;
 
-  const devProfile = await DevProfile.findOne({ user: userId });
+  const [devProfile, customIntegrations] = await Promise.all([
+    DevProfile.findOne({ user: userId }),
+    PlatformIntegration.find({ userId }).sort({ createdAt: -1 }).lean().catch(() => [])
+  ]);
+
   if (!devProfile) {
-    return { platforms: [], connected: 0, total: Object.keys(PLATFORM_INFO).length };
+    return {
+      platforms: [],
+      connected: 0,
+      total: Object.keys(PLATFORM_INFO).length,
+      customPlatforms: customIntegrations || []
+    };
   }
 
   const platforms = [];
@@ -261,7 +272,8 @@ async function getUserIntegrations(userId) {
   const result = {
     platforms,
     connected: platforms.filter(p => p.status === 'connected').length,
-    total: Object.keys(PLATFORM_INFO).length
+    total: Object.keys(PLATFORM_INFO).length,
+    customPlatforms: customIntegrations || []
   };
 
   await cache.set(cacheKey, result, 600);
@@ -687,6 +699,7 @@ async function getActivityTimeline(userId, options = {}) {
   const page = parseInt(options.page, 10) || 1;
   const limit = parseInt(options.limit, 10) || 20;
   const skip = (page - 1) * limit;
+  const windowSize = skip + limit;
 
   const query = { userId, completed: true };
   if (options.category && options.category !== 'all') {
@@ -696,28 +709,86 @@ async function getActivityTimeline(userId, options = {}) {
     query.platform = options.platform;
   }
 
-  const [records, total] = await Promise.all([
+  const includeCustomEvents = (
+    (!options.category || options.category === 'all' || options.category === 'custom') &&
+    (!options.platform || options.platform === 'all' || options.platform === 'custom' || options.platform === 'others')
+  );
+
+  const eventQuery = {
+    userId,
+    surface: { $in: ['activity_hub', 'both'] }
+  };
+
+  const [records, recordTotal, customEvents, customTotal] = await Promise.all([
     ActivityRecord.find(query)
       .sort({ date: -1, createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
+      .limit(windowSize)
       .populate('goalId', 'title category platform trackingMode')
       .lean(),
-    ActivityRecord.countDocuments(query)
+    ActivityRecord.countDocuments(query),
+    includeCustomEvents && typeof ActivityEvent.find === 'function'
+      ? ActivityEvent.find(eventQuery)
+        .sort({ occurredAt: -1, createdAt: -1 })
+        .limit(windowSize)
+        .populate('integrationId', 'platformName profileUrl domain connectorType')
+        .lean()
+        .catch(() => [])
+      : Promise.resolve([]),
+    includeCustomEvents && typeof ActivityEvent.countDocuments === 'function'
+      ? ActivityEvent.countDocuments(eventQuery).catch(() => 0)
+      : Promise.resolve(0)
   ]);
 
-  const items = records.map(r => ({
-    id: r._id,
-    title: r.sourceTitle || r.title || r.goalId?.title || `${r.platform} Activity`,
-    date: r.date,
-    platform: r.platform,
-    category: r.category || r.goalId?.category || 'coding',
-    completionType: r.completionType || 'manual', // 'api-verified', 'auto-detected', 'manual'
-    source: r.completionType || 'manual',
-    createdAt: r.createdAt || r.detectedAt,
-    notes: r.notes || '',
-    goalTitle: r.goalId?.title || null
-  }));
+  const mappedRecords = records.map(r => {
+    const completionType = r.completionType || 'manual';
+    const ts = r.createdAt || r.detectedAt || (r.date ? new Date(`${r.date}T12:00:00Z`) : new Date());
+    return {
+      id: r._id,
+      title: r.sourceTitle || r.title || r.goalId?.title || `${r.platform} Activity`,
+      date: r.date,
+      platform: r.platform,
+      category: r.category || r.goalId?.category || 'coding',
+      completionType, // 'api-verified', 'auto-detected', 'manual'
+      source: completionType,
+      sourceType: completionType === 'manual' ? 'self_reported' : 'auto',
+      occurredAt: ts,
+      createdAt: ts,
+      notes: r.notes || '',
+      goalTitle: r.goalId?.title || null
+    };
+  });
+
+  const mappedCustomEvents = (customEvents || []).map(ev => {
+    const ts = ev.occurredAt || ev.createdAt || new Date();
+    const dateStr = new Date(ts).toISOString().split('T')[0];
+    const platName = ev.integrationId?.platformName || 'Others';
+    return {
+      id: ev._id,
+      title: ev.title,
+      date: dateStr,
+      platform: platName,
+      category: 'custom',
+      completionType: ev.sourceType === 'auto' ? 'auto-detected' : 'manual',
+      source: ev.sourceType === 'auto' ? 'auto-detected' : 'manual',
+      sourceType: ev.sourceType || 'auto',
+      kind: ev.kind,
+      url: ev.url || ev.integrationId?.profileUrl || null,
+      occurredAt: ts,
+      createdAt: ts,
+      notes: '',
+      goalTitle: null,
+      isCustomPlatform: true
+    };
+  });
+
+  const merged = [...mappedRecords, ...mappedCustomEvents].sort((a, b) => {
+    const ta = new Date(a.occurredAt || a.createdAt || a.date || 0).getTime();
+    const tb = new Date(b.occurredAt || b.createdAt || b.date || 0).getTime();
+    return tb - ta;
+  });
+
+  const items = merged.slice(skip, skip + limit);
+  const total = recordTotal + (customTotal || 0);
 
   return {
     timeline: items,

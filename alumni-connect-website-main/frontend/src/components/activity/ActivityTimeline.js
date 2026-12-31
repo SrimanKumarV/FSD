@@ -1,9 +1,10 @@
 import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  ShieldCheck, CheckCircle2, Zap, Clock, Code, BookOpen, Globe, TrendingUp, Target, Filter
+  ShieldCheck, CheckCircle2, Zap, Clock, Code, BookOpen, Globe, TrendingUp, Target, Filter, ExternalLink
 } from 'lucide-react';
 import PlatformIcon from '../PlatformIcon';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
 
 const categoryIcons = {
   coding: Code,
@@ -32,6 +33,7 @@ const ActivityTimeline = ({ items, timeline, isCompact = false, compact = false,
     { id: 'learning', label: 'Learning' },
     { id: 'project', label: 'Projects' },
     { id: 'career', label: 'Career' },
+    { id: 'custom', label: 'Others' },
   ];
 
   const filteredRecords = useMemo(() => {
@@ -97,7 +99,9 @@ const ActivityTimeline = ({ items, timeline, isCompact = false, compact = false,
   const renderItem = (item, idx) => {
     const CategoryIcon = categoryIcons[item.category] || Target;
     const isApiVerified = item.completionType === 'api-verified';
-    const isAuto = item.completionType === 'auto-detected';
+    const isAuto = item.completionType === 'auto-detected' || item.sourceType === 'auto';
+    const isSelfReported = item.sourceType === 'self_reported';
+    const safeUrl = getSafeExternalUrl(item.url);
 
     return (
       <motion.div
@@ -121,14 +125,26 @@ const ActivityTimeline = ({ items, timeline, isCompact = false, compact = false,
         <div className="p-3.5 rounded-xl bg-gray-50/80 dark:bg-gray-800/40 border border-gray-200/50 dark:border-gray-700/50 hover:bg-gray-100/80 dark:hover:bg-gray-800/80 transition-all min-w-0">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 mb-1 min-w-0">
             <div className="flex items-center gap-2 min-w-0 flex-1">
-              {item.platform && item.platform !== 'custom' ? (
+              {item.platform && item.platform !== 'custom' && !item.isCustomPlatform ? (
                 <PlatformIcon platform={item.platform} className="w-4 h-4 shrink-0" />
               ) : (
                 <CategoryIcon className="w-4 h-4 text-indigo-500 shrink-0" />
               )}
-              <span className="text-sm font-bold text-gray-900 dark:text-white truncate min-w-0">
-                {item.title}
-              </span>
+              {safeUrl ? (
+                <a
+                  href={safeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm font-bold text-gray-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 truncate min-w-0 inline-flex items-center gap-1"
+                >
+                  <span className="truncate">{item.title}</span>
+                  <ExternalLink className="w-3 h-3 shrink-0 opacity-60" />
+                </a>
+              ) : (
+                <span className="text-sm font-bold text-gray-900 dark:text-white truncate min-w-0">
+                  {item.title}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
@@ -138,6 +154,8 @@ const ActivityTimeline = ({ items, timeline, isCompact = false, compact = false,
                   ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
                   : isAuto
                   ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20'
+                  : isSelfReported
+                  ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20'
                   : 'bg-gray-500/10 text-gray-600 dark:text-gray-400 border border-gray-500/20'
               }`}>
                 {isApiVerified ? (
@@ -149,6 +167,11 @@ const ActivityTimeline = ({ items, timeline, isCompact = false, compact = false,
                   <>
                     <Zap className="w-3 h-3 text-amber-500" />
                     <span>{item.platform ? `${item.platform.charAt(0).toUpperCase() + item.platform.slice(1)} Auto detected` : 'Auto detected'}</span>
+                  </>
+                ) : isSelfReported && item.isCustomPlatform ? (
+                  <>
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>{item.platform ? `${item.platform} · Self-Reported` : 'Self-Reported'}</span>
                   </>
                 ) : (
                   <>

@@ -1,14 +1,20 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
-import { CheckCircle, AlertCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { CheckCircle, AlertCircle, RefreshCw, Trash2, Globe, Plus } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '../../utils/api';
 import { useAuth } from '../../contexts/AuthContext';
 import PlatformIcon from '../PlatformIcon';
+import AddCustomPlatformModal from '../integrations/AddCustomPlatformModal';
+import LogCustomActivityModal from '../integrations/LogCustomActivityModal';
+import CustomPlatformCard from '../integrations/CustomPlatformCard';
 
 const DevProfileSettings = () => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [showAddCustomModal, setShowAddCustomModal] = useState(false);
+  const [loggingIntegration, setLoggingIntegration] = useState(null);
+  const [deletingCustomId, setDeletingCustomId] = useState(null);
   
   const [usernames, setUsernames] = useState({
     github: { username: '', isVerified: false },
@@ -213,6 +219,109 @@ const DevProfileSettings = () => {
           </button>
         </div>
       </form>
+
+      {/* Others (Custom Platforms) Section */}
+      <CustomPlatformsSection
+        userEmail={user?.email}
+        queryClient={queryClient}
+        showAddCustomModal={showAddCustomModal}
+        setShowAddCustomModal={setShowAddCustomModal}
+        loggingIntegration={loggingIntegration}
+        setLoggingIntegration={setLoggingIntegration}
+        deletingCustomId={deletingCustomId}
+        setDeletingCustomId={setDeletingCustomId}
+      />
+    </div>
+  );
+};
+
+const CustomPlatformsSection = ({
+  userEmail,
+  queryClient,
+  showAddCustomModal,
+  setShowAddCustomModal,
+  loggingIntegration,
+  setLoggingIntegration,
+  deletingCustomId,
+  setDeletingCustomId
+}) => {
+  const { data: customData, refetch: refetchCustom } = useQuery(
+    ['custom-integrations'],
+    () => api.get('/integrations/custom').then(r => r.data?.integrations || []),
+    { enabled: Boolean(userEmail), retry: false }
+  );
+
+  const customList = Array.isArray(customData) ? customData : [];
+
+  const refreshAllIntegrationCaches = async () => {
+    await refetchCustom();
+    queryClient.invalidateQueries(['dev-activity', userEmail]);
+    queryClient.invalidateQueries(['custom-integrations']);
+    queryClient.invalidateQueries(['activity-dashboard']);
+  };
+
+  const handleDeleteCustom = async (integration) => {
+    setDeletingCustomId(integration._id);
+    try {
+      await api.delete(`/integrations/custom/${integration._id}`);
+      toast.success(`Removed ${integration.platformName}`);
+      await refreshAllIntegrationCaches();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Failed to remove custom platform');
+    } finally {
+      setDeletingCustomId(null);
+    }
+  };
+
+  return (
+    <div className="mt-8 pt-6 border-t border-gray-200/70 dark:border-gray-700/70 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h4 className="text-base font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+            <Globe className="w-4 h-4 text-indigo-500" />
+            <span>Others (Custom Platforms)</span>
+          </h4>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+            Connect Codeberg, Substack, Kaggle, personal blogs, or any other profile URL.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowAddCustomModal(true)}
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Others / Add Custom</span>
+        </button>
+      </div>
+
+      {customList.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {customList.map((integ) => (
+            <CustomPlatformCard
+              key={integ._id}
+              integration={integ}
+              onLogActivity={(item) => setLoggingIntegration(item)}
+              onDelete={handleDeleteCustom}
+              isDeleting={deletingCustomId === integ._id}
+            />
+          ))}
+        </div>
+      )}
+
+      <AddCustomPlatformModal
+        isOpen={showAddCustomModal}
+        onClose={() => setShowAddCustomModal(false)}
+        onSuccess={refreshAllIntegrationCaches}
+      />
+
+      <LogCustomActivityModal
+        integration={loggingIntegration}
+        isOpen={Boolean(loggingIntegration)}
+        onClose={() => setLoggingIntegration(null)}
+        onSuccess={refreshAllIntegrationCaches}
+      />
     </div>
   );
 };

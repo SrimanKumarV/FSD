@@ -265,6 +265,7 @@ app.use('/api/ai', require('./routes/ai'));
 app.use('/api/tech-hub', require('./routes/tech-hub'));
 app.use('/api/business', require('./routes/business'));
 app.use('/api/activity', require('./routes/activity'));
+app.use('/api/integrations/custom', require('./routes/customIntegrations'));
 app.use('/api/google-calendar', require('./routes/googleCalendar'));
 app.use('/api/github', require('./routes/githubIntegration'));
 

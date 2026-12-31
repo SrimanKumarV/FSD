@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from 'react-query';
 import {
   Activity, Code, GitCommit, Trophy, TrendingUp, AlertCircle, Settings,
   ExternalLink, Star, Zap, Target, ArrowLeft, CheckCircle2, XCircle,
-  Loader2, RefreshCw, GitFork, Users, BookOpen, Globe, Heart
+  Loader2, RefreshCw, GitFork, Users, BookOpen, Globe, Heart, Plus
 } from 'lucide-react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -19,6 +19,9 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, LabelList, LineChart, Line
 } from 'recharts';
 import PlatformIcon from '../components/PlatformIcon';
+import AddCustomPlatformModal from '../components/integrations/AddCustomPlatformModal';
+import LogCustomActivityModal from '../components/integrations/LogCustomActivityModal';
+import CustomPlatformCard from '../components/integrations/CustomPlatformCard';
 
 // ── Heatmap styles ─────────────────────────────────────────────────────────
 const heatmapStyles = `
@@ -42,6 +45,7 @@ const PLATFORMS = [
   { key: 'codechef',   label: 'CodeChef',     icon: (props) => <PlatformIcon platform="codechef" {...props} />,     color: '#8b5cf6' },
   { key: 'codeforces', label: 'Codeforces',   icon: (props) => <PlatformIcon platform="codeforces" {...props} />,        color: '#ef4444' },
   { key: 'duolingo',   label: 'Duolingo',     icon: (props) => <PlatformIcon platform="duolingo" {...props} />,      color: '#58CC02' },
+  { key: 'others',     label: 'Others',       icon: Globe,      color: '#6366f1' },
 ];
 
 const GITHUB_LANG_COLOR_MAP = {
@@ -320,6 +324,9 @@ const DevPulse = () => {
   const [activeTab, setActiveTab] = useState('overview');
   const [isForceSyncing, setIsForceSyncing] = useState(false);
   const [showAllLcTopics, setShowAllLcTopics] = useState(false);
+  const [showAddCustomModal, setShowAddCustomModal] = useState(false);
+  const [loggingCustomIntegration, setLoggingCustomIntegration] = useState(null);
+  const [deletingCustomId, setDeletingCustomId] = useState(null);
 
   const queryKey = ['dev-activity', isPublicView ? userId : user?.email];
   const { data, isLoading, error } = useQuery(
@@ -335,9 +342,28 @@ const DevPulse = () => {
 
   const stats = data?.data?.stats;
   const usernames = data?.data?.usernames;
+  const customPlatforms = data?.data?.customPlatforms || { count: 0, items: [], selfReportedLogsCount: 0 };
   const alumnexScore = data?.data?.alumnexScore || 0;
   const profileName = isPublicView ? data?.data?.name : user?.name;
   const profilePhoto = isPublicView ? data?.data?.photo : user?.photo;
+
+  const refreshCustomDevPulse = async () => {
+    await queryClient.invalidateQueries(queryKey);
+    queryClient.invalidateQueries(['custom-integrations']);
+    queryClient.invalidateQueries(['activity-dashboard']);
+  };
+
+  const handleDeleteCustomPlatform = async (integration) => {
+    setDeletingCustomId(integration._id);
+    try {
+      await api.delete(`/integrations/custom/${integration._id}`);
+      await refreshCustomDevPulse();
+    } catch (err) {
+      console.error('Failed to remove custom platform:', err);
+    } finally {
+      setDeletingCustomId(null);
+    }
+  };
 
   const handleForceSync = async () => {
     if (isForceSyncing) return;
@@ -422,7 +448,8 @@ const DevPulse = () => {
     usernames?.gfg?.username ||
     usernames?.codechef?.username ||
     usernames?.codeforces?.username ||
-    usernames?.duolingo?.username
+    usernames?.duolingo?.username ||
+    customPlatforms?.count > 0
   );
   const notFound = error?.response?.status === 404 || !hasAnyLinkedPlatform;
 
@@ -515,6 +542,43 @@ const DevPulse = () => {
                 onClick={() => setActiveTab('duolingo')}
               />
             </div>
+
+            {/* Optional Custom Platforms ("Others") Summary */}
+            {customPlatforms?.count > 0 && (
+              <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-5 border border-gray-200 dark:border-slate-700/50 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Globe className="w-4 h-4 text-indigo-500" />
+                    <h3 className="font-bold text-gray-900 dark:text-white text-sm">
+                      Custom Platforms ({customPlatforms.count})
+                    </h3>
+                    {customPlatforms.selfReportedLogsCount > 0 && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                        {customPlatforms.selfReportedLogsCount} self-reported {customPlatforms.selfReportedLogsCount === 1 ? 'log' : 'logs'}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('others')}
+                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    View all
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {(customPlatforms.items || []).slice(0, 3).map(integ => (
+                    <CustomPlatformCard
+                      key={integ._id}
+                      integration={integ}
+                      onLogActivity={!isPublicView ? (item) => setLoggingCustomIntegration(item) : null}
+                      onDelete={!isPublicView ? handleDeleteCustomPlatform : null}
+                      isDeleting={deletingCustomId === integ._id}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Heatmap */}
             {(() => {
@@ -1441,6 +1505,57 @@ const DevPulse = () => {
         );
       }
 
+      case 'others': {
+        const items = customPlatforms?.items || [];
+        return (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-800/40 rounded-3xl p-6 border border-gray-200 dark:border-slate-700/50">
+              <div>
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                  <Globe className="w-5 h-5 text-indigo-500" />
+                  <span>Others (Custom Platforms)</span>
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-slate-400 mt-1">
+                  {items.length} connected · {customPlatforms?.selfReportedLogsCount || 0} self-reported activity logs
+                </p>
+              </div>
+              {!isPublicView && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddCustomModal(true)}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Custom Platform</span>
+                </button>
+              )}
+            </div>
+
+            {items.length === 0 ? (
+              <div className="bg-white dark:bg-slate-800/40 rounded-3xl p-10 border border-dashed border-gray-300 dark:border-slate-700 text-center space-y-3">
+                <Globe className="w-10 h-10 text-indigo-400 mx-auto opacity-80" />
+                <h4 className="font-bold text-gray-900 dark:text-white">No custom platforms connected yet</h4>
+                <p className="text-xs text-gray-500 dark:text-slate-400 max-w-md mx-auto">
+                  Connect Codeberg, Substack, Kaggle, personal blogs, or any portfolio URL via "Others".
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {items.map((integ) => (
+                  <CustomPlatformCard
+                    key={integ._id}
+                    integration={integ}
+                    onLogActivity={!isPublicView ? (item) => setLoggingCustomIntegration(item) : null}
+                    onDelete={!isPublicView ? handleDeleteCustomPlatform : null}
+                    isDeleting={deletingCustomId === integ._id}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }
+
       default: return null;
     }
   };
@@ -1507,7 +1622,7 @@ const DevPulse = () => {
         <div className="flex gap-2 min-w-max">
           {PLATFORMS.map(({ key, label, icon: Icon, color }) => {
             const isActive = activeTab === key;
-            const hasError = key !== 'overview' && stats?.[key]?.fetchError;
+            const hasError = key !== 'overview' && key !== 'others' && stats?.[key]?.fetchError;
             const isGithubTab = key === 'github';
             return (
               <button
@@ -1543,6 +1658,22 @@ const DevPulse = () => {
           {renderTab()}
         </motion.div>
       </AnimatePresence>
+
+      {!isPublicView && (
+        <>
+          <AddCustomPlatformModal
+            isOpen={showAddCustomModal}
+            onClose={() => setShowAddCustomModal(false)}
+            onSuccess={refreshCustomDevPulse}
+          />
+          <LogCustomActivityModal
+            integration={loggingCustomIntegration}
+            isOpen={Boolean(loggingCustomIntegration)}
+            onClose={() => setLoggingCustomIntegration(null)}
+            onSuccess={refreshCustomDevPulse}
+          />
+        </>
+      )}
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useQueryClient } from 'react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Zap,
@@ -49,6 +50,9 @@ import PersonalRecords from '../components/activity/PersonalRecords';
 import StreakProtectionCard from '../components/activity/StreakProtectionCard';
 import GoalBuilderModal from '../components/activity/GoalBuilderModal';
 import ActivitySettings from '../components/activity/ActivitySettings';
+import AddCustomPlatformModal from '../components/integrations/AddCustomPlatformModal';
+import LogCustomActivityModal from '../components/integrations/LogCustomActivityModal';
+import CustomPlatformCard from '../components/integrations/CustomPlatformCard';
 import PlatformIcon from '../components/PlatformIcon';
 import { useConfirm } from '../contexts/ConfirmContext';
 import notify from '../utils/notify';
@@ -63,6 +67,7 @@ const categoryIcons = {
 
 const ActivityHub = () => {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') || 'overview';
@@ -74,10 +79,14 @@ const ActivityHub = () => {
   const [analytics, setAnalytics] = useState(null);
   const [analyticsDays, setAnalyticsDays] = useState(180);
   const [loading, setLoading] = useState(true);
+  const [customIntegrations, setCustomIntegrations] = useState([]);
 
   // Modals & Action States
   const [showGoalModal, setShowGoalModal] = useState(false);
   const [editingGoal, setEditingGoal] = useState(null);
+  const [showAddCustomModal, setShowAddCustomModal] = useState(false);
+  const [loggingCustomIntegration, setLoggingCustomIntegration] = useState(null);
+  const [deletingCustomId, setDeletingCustomId] = useState(null);
   const [refreshingPlatform, setRefreshingPlatform] = useState(null);
   const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState(null);
@@ -118,8 +127,20 @@ const ActivityHub = () => {
     try {
       const res = await api.get('/activity/dashboard');
       setDashboard(res.data);
+      if (Array.isArray(res.data?.integrations?.customPlatforms)) {
+        setCustomIntegrations(res.data.integrations.customPlatforms);
+      }
     } catch (err) {
       console.error('Dashboard fetch error:', err);
+    }
+  }, []);
+
+  const fetchCustomIntegrations = useCallback(async () => {
+    try {
+      const res = await api.get('/integrations/custom');
+      setCustomIntegrations(res.data?.integrations || []);
+    } catch (err) {
+      // Non-fatal fallback
     }
   }, []);
 
@@ -162,12 +183,32 @@ const ActivityHub = () => {
   const reloadAll = useCallback(async () => {
     await Promise.all([
       fetchDashboard(),
+      fetchCustomIntegrations(),
       fetchGoals(),
       fetchPreferences(),
       fetchTimeline(),
       fetchAnalytics(analyticsDays)
     ]);
-  }, [fetchDashboard, fetchGoals, fetchPreferences, fetchTimeline, fetchAnalytics, analyticsDays]);
+  }, [fetchDashboard, fetchCustomIntegrations, fetchGoals, fetchPreferences, fetchTimeline, fetchAnalytics, analyticsDays]);
+
+  const handleCustomIntegrationUpdated = useCallback(async () => {
+    await Promise.all([fetchDashboard(), fetchCustomIntegrations(), fetchTimeline()]);
+    queryClient.invalidateQueries(['dev-activity']);
+    queryClient.invalidateQueries(['custom-integrations']);
+  }, [fetchDashboard, fetchCustomIntegrations, fetchTimeline, queryClient]);
+
+  const handleDeleteCustomIntegration = useCallback(async (integration) => {
+    setDeletingCustomId(integration._id);
+    try {
+      await api.delete(`/integrations/custom/${integration._id}`);
+      toast.success(`Removed ${integration.platformName}`);
+      await handleCustomIntegrationUpdated();
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Failed to remove custom platform');
+    } finally {
+      setDeletingCustomId(null);
+    }
+  }, [handleCustomIntegrationUpdated]);
 
   useEffect(() => {
     let isSubscribed = true;
@@ -1941,14 +1982,25 @@ const ActivityHub = () => {
               </p>
             </div>
 
-            <button
-              onClick={handleSyncAll}
-              disabled={isSyncingAll}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md shadow-indigo-600/20 transition-all active:scale-95 w-full sm:w-auto shrink-0 whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isSyncingAll ? 'animate-spin' : ''}`} />
-              <span>{isSyncingAll ? 'Syncing...' : 'Sync All Now'}</span>
-            </button>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowAddCustomModal(true)}
+                className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:border-indigo-500 text-gray-800 dark:text-white text-xs font-bold shadow-sm transition-all active:scale-95 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                <span>Others</span>
+              </button>
+
+              <button
+                onClick={handleSyncAll}
+                disabled={isSyncingAll}
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md shadow-indigo-600/20 transition-all active:scale-95 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isSyncingAll ? 'animate-spin' : ''}`} />
+                <span>{isSyncingAll ? 'Syncing...' : 'Sync All Now'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Platform Rows Grid */}
@@ -1961,6 +2013,28 @@ const ActivityHub = () => {
                 isRefreshing={refreshingPlatform === p.platform}
               />
             ))}
+
+            {customIntegrations.map(integ => (
+              <CustomPlatformCard
+                key={integ._id}
+                integration={integ}
+                onLogActivity={(item) => setLoggingCustomIntegration(item)}
+                onDelete={handleDeleteCustomIntegration}
+                isDeleting={deletingCustomId === integ._id}
+              />
+            ))}
+
+            <button
+              type="button"
+              onClick={() => setShowAddCustomModal(true)}
+              className="glass-card rounded-2xl p-5 border border-dashed border-gray-300 dark:border-gray-700 hover:border-indigo-500 dark:hover:border-indigo-400 transition-all flex flex-col items-center justify-center text-center gap-2 min-h-[140px] group"
+            >
+              <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <Globe className="w-5 h-5" />
+              </div>
+              <span className="text-sm font-bold text-gray-800 dark:text-white">Others (Custom Platform)</span>
+              <span className="text-xs text-gray-500 dark:text-gray-400">Add Codeberg, Substack, Kaggle, or any profile URL</span>
+            </button>
           </div>
         </div>
       )}
@@ -2011,6 +2085,19 @@ const ActivityHub = () => {
         }}
         onSave={handleSaveGoal}
         initialGoal={editingGoal}
+      />
+
+      <AddCustomPlatformModal
+        isOpen={showAddCustomModal}
+        onClose={() => setShowAddCustomModal(false)}
+        onSuccess={handleCustomIntegrationUpdated}
+      />
+
+      <LogCustomActivityModal
+        integration={loggingCustomIntegration}
+        isOpen={Boolean(loggingCustomIntegration)}
+        onClose={() => setLoggingCustomIntegration(null)}
+        onSuccess={handleCustomIntegrationUpdated}
       />
     </div>
   );

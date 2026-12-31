@@ -3,7 +3,33 @@ const mongoose = require('mongoose');
 const router = express.Router();
 const crypto = require('crypto');
 const DevProfile = require('../models/DevProfile');
+const PlatformIntegration = require('../models/PlatformIntegration');
+const ActivityEvent = require('../models/ActivityEvent');
 const { protect } = require('../middleware/auth');
+
+async function buildCustomPlatformsSummary(userId) {
+  if (!userId) {
+    return { count: 0, items: [], selfReportedLogsCount: 0 };
+  }
+  try {
+    const [items, selfReportedLogsCount] = await Promise.all([
+      PlatformIntegration.find({ userId }).sort({ createdAt: -1 }).lean(),
+      ActivityEvent.countDocuments({
+        userId,
+        kind: 'manual_log',
+        sourceType: 'self_reported',
+        surface: { $in: ['devpulse', 'both'] }
+      })
+    ]);
+    return {
+      count: Array.isArray(items) ? items.length : 0,
+      items: Array.isArray(items) ? items : [],
+      selfReportedLogsCount: Number(selfReportedLogsCount || 0)
+    };
+  } catch {
+    return { count: 0, items: [], selfReportedLogsCount: 0 };
+  }
+}
 const {
   cleanUsername,
   fetchGitHubStats,
@@ -44,6 +70,8 @@ router.get('/public/:userId', protect, async (req, res) => {
     const profile = await DevProfile.findOne({ email: targetUser.email });
     if (!profile) return res.status(404).json({ message: 'No dev profile found' });
 
+    const customPlatforms = await buildCustomPlatformsSummary(targetUser._id);
+
     // Return cached stats only (no background refresh for other users' profiles)
     return res.json({
       name: targetUser.name,
@@ -52,6 +80,7 @@ router.get('/public/:userId', protect, async (req, res) => {
       stats: profile.stats,
       lastUpdated: profile.lastUpdated,
       alumnexScore: profile.alumnexScore,
+      customPlatforms
     });
   } catch (error) {
     if (error && error.name === 'CastError') {
@@ -103,12 +132,14 @@ router.get('/:email', protect, async (req, res) => {
     const forceRefresh = req.query.force === 'true';
 
     if (isCacheValid && !forceRefresh) {
+      const customPlatforms = await buildCustomPlatformsSummary(profile.user);
       return res.json({
         usernames: profile.usernames,
         stats: profile.stats,
         lastUpdated: profile.lastUpdated,
         alumnexScore: profile.alumnexScore,
         verificationCode: profile.verificationCode,
+        customPlatforms,
         fromCache: true
       });
     }
@@ -188,12 +219,15 @@ router.get('/:email', protect, async (req, res) => {
     
     await profile.save();
 
+    const customPlatforms = await buildCustomPlatformsSummary(profile.user);
+
     res.json({
       usernames: profile.usernames,
       stats: profile.stats,
       lastUpdated: profile.lastUpdated,
       alumnexScore: profile.alumnexScore,
       verificationCode: profile.verificationCode,
+      customPlatforms,
       fromCache: false
     });
 
